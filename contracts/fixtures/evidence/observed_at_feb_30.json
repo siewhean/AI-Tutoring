@@ -1,0 +1,28 @@
+{
+  "context": {
+    "earlier_event_ids": [
+      "e-1"
+    ]
+  },
+  "doc": {
+    "assessment_type": "transfer",
+    "assistance_count": 0,
+    "assistance_source": "server_ledger",
+    "concept_id": "math.algebra.linear.inverse_ops",
+    "correction_of": null,
+    "event_id": "e-2",
+    "independent": true,
+    "item_id": "transfer-01",
+    "item_version": "1",
+    "observed_at": "2026-02-30T04:00:00Z",
+    "policy_version": "policy-0.1",
+    "rubric_version": "1",
+    "schema_version": "2.1",
+    "turn_id": "turn-9",
+    "verdict": "correct",
+    "verdict_id": "v-9",
+    "verification": "verified"
+  },
+  "expect": "schema",
+  "name": "observed_at_feb_30"
+}
