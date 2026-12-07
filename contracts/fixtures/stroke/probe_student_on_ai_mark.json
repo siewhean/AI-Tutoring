@@ -1,0 +1,36 @@
+{
+  "context": {},
+  "doc": {
+    "author": "student",
+    "brush_version": "pen-1",
+    "color": "#1C1C1E",
+    "document_id": "d-1",
+    "layer": "ai_mark",
+    "page_id": "p1",
+    "page_size": {
+      "height": 1024,
+      "width": 768
+    },
+    "parent_stroke_ids": [],
+    "points": [
+      {
+        "pressure": 0.7,
+        "t_ms": 0,
+        "x": 120,
+        "y": 240
+      },
+      {
+        "pressure": 0.75,
+        "t_ms": 16,
+        "x": 124,
+        "y": 246
+      }
+    ],
+    "schema_version": "2.1",
+    "stroke_id": "s-1",
+    "tool": "stylus",
+    "width": 2.5
+  },
+  "expect": "schema",
+  "name": "probe_student_on_ai_mark"
+}

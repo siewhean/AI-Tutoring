@@ -1,0 +1,110 @@
+{
+  "context": {
+    "cancel_epoch": 0,
+    "cards": {
+      "math.algebra.linear.inverse_ops": {
+        "slots": [
+          "ack.correct_step",
+          "fallback.unsupported",
+          "hint.inverse_operation",
+          "probe.why_operation",
+          "example.equation",
+          "example.step_subtract",
+          "example.balance",
+          "return.try_original",
+          "assess.transfer"
+        ],
+        "version": 1
+      }
+    },
+    "objects": {
+      "line-a": {
+        "created_rev": 10,
+        "invalidated_rev": null,
+        "kind": "line"
+      },
+      "line-b": {
+        "created_rev": 12,
+        "invalidated_rev": null,
+        "kind": "line"
+      },
+      "line-old": {
+        "created_rev": 5,
+        "invalidated_rev": 11,
+        "kind": "line"
+      },
+      "qr-1": {
+        "created_rev": 0,
+        "invalidated_rev": null,
+        "kind": "question_region"
+      },
+      "rgn-ex-1": {
+        "created_rev": 12,
+        "invalidated_rev": null,
+        "kind": "example_region"
+      }
+    },
+    "pack_sha256": "468308150ea4ede5f0d5001a9c2399d5f2755887a3985a544213119aba556600",
+    "page_id": "p1",
+    "page_revision": 12
+  },
+  "doc": {
+    "actions": [
+      {
+        "duration_ms": 600,
+        "seq": 1,
+        "start_ms": 0,
+        "target_id": "line-b",
+        "type": "POINT"
+      },
+      {
+        "duration_ms": 900,
+        "seq": 2,
+        "start_ms": 700,
+        "target_id": "line-b",
+        "type": "CIRCLE"
+      },
+      {
+        "card": {
+          "id": "math.algebra.linear.inverse_ops",
+          "params": {},
+          "slot": "probe.why_operation",
+          "version": 1
+        },
+        "checkpoint_id": "cp-1",
+        "duration_ms": 2500,
+        "seq": 3,
+        "start_ms": 1700,
+        "type": "ASK"
+      },
+      {
+        "accepted_inputs": [
+          "ink",
+          "text"
+        ],
+        "checkpoint_id": "cp-1",
+        "seq": 4,
+        "start_ms": 4300,
+        "type": "WAIT"
+      }
+    ],
+    "cancel_epoch": 0,
+    "confidence": "high",
+    "event_id": "evt-3",
+    "gate_decision_id": "gd-3",
+    "gate_version": "gate-0.1",
+    "interrupt_policy": "cancel_on_edit_or_stop",
+    "model_version": "none",
+    "pack_sha256": "468308150ea4ede5f0d5001a9c2399d5f2755887a3985a544213119aba556600",
+    "page_id": "p2",
+    "page_revision": 12,
+    "policy_version": "policy-0.1",
+    "protocol_version": "2.1",
+    "purpose": "diagnose",
+    "session_id": "s-1",
+    "turn_id": "turn-3",
+    "verification_status": "verified"
+  },
+  "expect": "stale",
+  "name": "stale_page"
+}

@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/contracts/lesson-event-2.1.schema.json",
+  "title": "Approved lesson event envelope, protocol 2.1",
+  "description": "Server to client. Carries card references and typed parameters only; the client renders all words, ink and narration from its own signed content pack. Cross field rules (revision, epoch, live objects, purpose, WAIT barrier) live in contracts/validate.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol_version", "event_id", "session_id", "turn_id", "page_id", "page_revision", "cancel_epoch", "purpose", "policy_version", "model_version", "gate_version", "gate_decision_id", "pack_sha256", "verification_status", "confidence", "interrupt_policy", "actions"],
+  "properties": {
+    "protocol_version": {"const": "2.1"},
+    "event_id": {"$ref": "#/$defs/id"},
+    "session_id": {"$ref": "#/$defs/id"},
+    "turn_id": {"$ref": "#/$defs/id"},
+    "page_id": {"$ref": "#/$defs/id"},
+    "page_revision": {"$ref": "#/$defs/count"},
+    "cancel_epoch": {"$ref": "#/$defs/count"},
+    "purpose": {"enum": ["acknowledge", "mark", "clarify", "diagnose", "hint", "example", "return", "assessment", "fallback"]},
+    "policy_version": {"$ref": "#/$defs/id"},
+    "model_version": {"$ref": "#/$defs/id"},
+    "gate_version": {"$ref": "#/$defs/id"},
+    "gate_decision_id": {"$ref": "#/$defs/id"},
+    "pack_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "verification_status": {"enum": ["verified", "not_applicable", "uncertain"]},
+    "confidence": {"enum": ["high", "medium", "low", "not_applicable"]},
+    "interrupt_policy": {"const": "cancel_on_edit_or_stop"},
+    "actions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 24,
+      "items": {
+        "oneOf": [
+          {"$ref": "#/$defs/target_action"},
+          {"$ref": "#/$defs/content_action"},
+          {"$ref": "#/$defs/draw_action"},
+          {"$ref": "#/$defs/speak_action"},
+          {"$ref": "#/$defs/ask_action"},
+          {"$ref": "#/$defs/wait_action"},
+          {"$ref": "#/$defs/return_action"}
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]+$"},
+    "count": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+    "seq": {"type": "integer", "minimum": 1, "maximum": 24},
+    "start_ms": {"type": "integer", "minimum": 0, "maximum": 120000},
+    "duration_ms": {"type": "integer", "minimum": 0, "maximum": 30000},
+    "param_value": {
+      "oneOf": [
+        {"type": "integer", "minimum": -10000, "maximum": 10000},
+        {"type": "string", "pattern": "^[a-z]$"}
+      ]
+    },
+    "card_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version", "slot", "params"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "version": {"type": "integer", "minimum": 1, "maximum": 100000},
+        "slot": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$", "maxLength": 64},
+        "params": {
+          "type": "object",
+          "maxProperties": 8,
+          "propertyNames": {"pattern": "^[a-z][a-z0-9_]{0,15}$"},
+          "additionalProperties": {"$ref": "#/$defs/param_value"}
+        }
+      }
+    },
+    "target_action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "start_ms", "duration_ms", "target_id"],
+      "properties": {
+        "seq": {"$ref": "#/$defs/seq"},
+        "type": {"enum": ["POINT", "CIRCLE", "HIGHLIGHT"]},
+        "start_ms": {"$ref": "#/$defs/start_ms"},
+        "duration_ms": {"$ref": "#/$defs/duration_ms"},
+        "target_id": {"$ref": "#/$defs/id"}
+      }
+    },
+    "content_action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "start_ms", "duration_ms", "region_id", "placement", "card"],
+      "properties": {
+        "seq": {"$ref": "#/$defs/seq"},
+        "type": {"enum": ["WRITE", "EQUATION"]},
+        "start_ms": {"$ref": "#/$defs/start_ms"},
+        "duration_ms": {"$ref": "#/$defs/duration_ms"},
+        "region_id": {"$ref": "#/$defs/id"},
+        "placement": {"enum": ["reserved_example", "concept_note"]},
+        "card": {"$ref": "#/$defs/card_ref"}
+      }
+    },
+    "draw_action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "start_ms", "duration_ms", "region_id", "placement", "template", "card"],
+      "properties": {
+        "seq": {"$ref": "#/$defs/seq"},
+        "type": {"const": "DRAW"},
+        "start_ms": {"$ref": "#/$defs/start_ms"},
+        "duration_ms": {"$ref": "#/$defs/duration_ms"},
+        "region_id": {"$ref": "#/$defs/id"},
+        "placement": {"const": "reserved_example"},
+        "template": {"enum": ["number_line", "balance_scale"]},
+        "card": {"$ref": "#/$defs/card_ref"}
+      }
+    },
+    "speak_action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "start_ms", "duration_ms", "card"],
+      "properties": {
+        "seq": {"$ref": "#/$defs/seq"},
+        "type": {"const": "SPEAK"},
+        "start_ms": {"$ref": "#/$defs/start_ms"},
+        "duration_ms": {"$ref": "#/$defs/duration_ms"},
+        "card": {"$ref": "#/$defs/card_ref"}
+      }
+    },
+    "ask_action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "start_ms", "duration_ms", "checkpoint_id", "card"],
+      "properties": {
+        "seq": {"$ref": "#/$defs/seq"},
+        "type": {"const": "ASK"},
+        "start_ms": {"$ref": "#/$defs/start_ms"},
+        "duration_ms": {"$ref": "#/$defs/duration_ms"},
+        "checkpoint_id": {"$ref": "#/$defs/id"},
+        "card": {"$ref": "#/$defs/card_ref"}
+      }
+    },
+    "wait_action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "start_ms", "checkpoint_id", "accepted_inputs"],
+      "properties": {
+        "seq": {"$ref": "#/$defs/seq"},
+        "type": {"const": "WAIT"},
+        "start_ms": {"$ref": "#/$defs/start_ms"},
+        "checkpoint_id": {"$ref": "#/$defs/id"},
+        "accepted_inputs": {
+          "type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true,
+          "items": {"enum": ["ink", "voice", "text"]}
+        }
+      }
+    },
+    "return_action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "type", "start_ms", "duration_ms", "target_id"],
+      "properties": {
+        "seq": {"$ref": "#/$defs/seq"},
+        "type": {"const": "RETURN_TO_ORIGINAL"},
+        "start_ms": {"$ref": "#/$defs/start_ms"},
+        "duration_ms": {"$ref": "#/$defs/duration_ms"},
+        "target_id": {"$ref": "#/$defs/id"}
+      }
+    }
+  }
+}

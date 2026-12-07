@@ -1,0 +1,101 @@
+import 'package:flutter/cupertino.dart';
+
+import '../design/tokens.dart';
+
+/// What the tutor is doing. The strip is hidden in [idle].
+enum TutorPhase { idle, reading, checking, speaking, yourTurn, unavailable }
+
+/// The caption strip under the toolbar. It always says "AI tutor" first
+/// (HIG generative-ai.md: communicate where your app uses AI), names what is
+/// happening instead of a vague spinner, and keeps Stop one tap away.
+class TutorCaption extends StatelessWidget {
+  const TutorCaption({
+    super.key,
+    required this.phase,
+    this.message,
+    this.onStop,
+    this.onTypeReply,
+    this.onNotWhatIWrote,
+  });
+
+  final TutorPhase phase;
+  final String? message; // rendered from the content pack, never model text
+  final VoidCallback? onStop;
+  final VoidCallback? onTypeReply;
+  final VoidCallback? onNotWhatIWrote;
+
+  String get _status => switch (phase) {
+        TutorPhase.idle => '',
+        TutorPhase.reading => 'Reading your line',
+        TutorPhase.checking => 'Checking each step',
+        TutorPhase.speaking => '',
+        TutorPhase.yourTurn => 'Your turn',
+        TutorPhase.unavailable => 'The tutor is offline. Your notebook still works.',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    if (phase == TutorPhase.idle) return const SizedBox.shrink();
+    final theme = CupertinoTheme.of(context);
+    final body = theme.textTheme.textStyle; // Body style, scales with the text size setting
+    final secondary = body.copyWith(color: CupertinoColors.secondaryLabel.resolveFrom(context));
+    final active = phase == TutorPhase.reading || phase == TutorPhase.checking || phase == TutorPhase.speaking;
+
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      label: 'AI tutor',
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: Tokens.gapL, vertical: Tokens.gap),
+        color: CupertinoColors.secondarySystemBackground.resolveFrom(context),
+        child: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: Tokens.gapL,
+          runSpacing: Tokens.gap,
+          children: [
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(CupertinoIcons.pencil, size: 20, color: Tokens.tutorAccent.resolveFrom(context)),
+              const SizedBox(width: Tokens.gap),
+              Text('AI tutor', style: body.copyWith(fontWeight: FontWeight.w600)),
+            ]),
+            if (_status.isNotEmpty) Text(_status, style: secondary),
+            if (message != null) Text(message!, style: body),
+            if (phase == TutorPhase.yourTurn && onTypeReply != null)
+              CupertinoButton(
+                minSize: Tokens.minTarget,
+                padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
+                onPressed: onTypeReply,
+                child: const Text('Type Reply'),
+              ),
+            if (onNotWhatIWrote != null)
+              CupertinoButton(
+                minSize: Tokens.minTarget,
+                padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
+                onPressed: onNotWhatIWrote,
+                child: const Text("That's Not What I Wrote"),
+              ),
+            if (phase == TutorPhase.unavailable && onStop != null)
+              CupertinoButton(
+                minSize: Tokens.minTarget,
+                padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
+                onPressed: onStop,
+                child: const Text('Close'),
+              ),
+            if (active && onStop != null)
+              CupertinoButton(
+                minSize: Tokens.minTarget,
+                padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
+                onPressed: onStop,
+                child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(CupertinoIcons.stop_fill, size: 18),
+                  SizedBox(width: 6),
+                  Text('Stop'),
+                ]),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

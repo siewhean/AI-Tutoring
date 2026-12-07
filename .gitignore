@@ -1,0 +1,16 @@
+# Dart and Flutter
+.dart_tool/
+.packages
+build/
+pubspec.lock
+*.iml
+.flutter-plugins
+.flutter-plugins-dependencies
+# Python
+__pycache__/
+.pytest_cache/
+.venv/
+# Secrets and local data never go in the repo
+.env
+*.jsonl
+ios/Pods/

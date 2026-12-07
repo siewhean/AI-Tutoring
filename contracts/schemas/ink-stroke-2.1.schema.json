@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/contracts/ink-stroke-2.1.schema.json",
+  "title": "Canonical stroke, schema 2.1",
+  "description": "Export and test format. Coordinates are logical page units with a top left origin. Runtime rules in contracts/validate.py: every point inside page_size, t_ms never decreasing.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "stroke_id", "document_id", "page_id", "page_size", "layer", "author", "brush_version", "width", "color", "tool", "points", "parent_stroke_ids"],
+  "properties": {
+    "schema_version": {"const": "2.1"},
+    "stroke_id": {"$ref": "#/$defs/id"},
+    "document_id": {"$ref": "#/$defs/id"},
+    "page_id": {"$ref": "#/$defs/id"},
+    "page_size": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height"],
+      "properties": {
+        "width": {"type": "number", "exclusiveMinimum": 0, "maximum": 20000},
+        "height": {"type": "number", "exclusiveMinimum": 0, "maximum": 20000}
+      }
+    },
+    "layer": {"enum": ["student_ink", "ai_mark", "ai_teaching"]},
+    "author": {"enum": ["student", "ai"]},
+    "brush_version": {"$ref": "#/$defs/id"},
+    "width": {"type": "number", "exclusiveMinimum": 0, "maximum": 100},
+    "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"},
+    "tool": {"enum": ["stylus", "finger", "mouse", "generated", "unknown"]},
+    "points": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["x", "y", "t_ms"],
+        "properties": {
+          "x": {"type": "number", "minimum": 0},
+          "y": {"type": "number", "minimum": 0},
+          "t_ms": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+          "pressure": {"type": "number", "minimum": 0, "maximum": 1},
+          "tilt_rad": {"type": "number", "minimum": 0, "maximum": 1.571},
+          "azimuth_rad": {"type": "number", "minimum": 0, "maximum": 6.284}
+        }
+      }
+    },
+    "parent_stroke_ids": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/id"}}
+  },
+  "allOf": [
+    {"if": {"properties": {"layer": {"const": "student_ink"}}}, "then": {"properties": {"author": {"const": "student"}}}},
+    {"if": {"properties": {"layer": {"enum": ["ai_mark", "ai_teaching"]}}}, "then": {"properties": {"author": {"const": "ai"}, "tool": {"const": "generated"}}}}
+  ],
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]+$"}
+  }
+}

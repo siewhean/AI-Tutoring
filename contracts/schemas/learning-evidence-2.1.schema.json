@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/contracts/learning-evidence-2.1.schema.json",
+  "title": "Local learning evidence event, schema 2.1",
+  "description": "Written on the device only by the lesson player when a server verdict arrives. independent and assistance_count are copied from the server verdict, never from a UI flag. Runtime rule: correction_of names an earlier event and never the event itself.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "event_id", "turn_id", "verdict_id", "concept_id", "item_id", "item_version", "assessment_type", "independent", "assistance_count", "assistance_source", "verdict", "verification", "observed_at", "policy_version", "rubric_version", "correction_of"],
+  "properties": {
+    "schema_version": {"const": "2.1"},
+    "event_id": {"$ref": "#/$defs/id"},
+    "turn_id": {"$ref": "#/$defs/id"},
+    "verdict_id": {"$ref": "#/$defs/id"},
+    "concept_id": {"$ref": "#/$defs/id"},
+    "item_id": {"$ref": "#/$defs/id"},
+    "item_version": {"$ref": "#/$defs/id"},
+    "assessment_type": {"enum": ["conceptual", "procedural", "discrimination", "retrieval", "transfer"]},
+    "independent": {"type": "boolean"},
+    "assistance_count": {"type": "integer", "minimum": 0, "maximum": 1000},
+    "assistance_source": {"const": "server_ledger"},
+    "verdict": {"enum": ["correct", "incorrect", "partial", "unknown"]},
+    "verification": {"enum": ["verified", "unverified", "reviewed"]},
+    "observed_at": {"type": "string", "format": "date-time"},
+    "policy_version": {"$ref": "#/$defs/id"},
+    "rubric_version": {"$ref": "#/$defs/id"},
+    "correction_of": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]}
+  },
+  "allOf": [
+    {"if": {"properties": {"independent": {"const": true}}}, "then": {"properties": {"assistance_count": {"const": 0}}}}
+  ],
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]+$"}
+  }
+}
