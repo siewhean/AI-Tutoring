@@ -5,7 +5,7 @@ import itertools
 import pytest
 
 from backend.app import planner as planner_mod
-from backend.app.policy import Act, BudgetView, Decision, MarkFacts, Phase, PolicyInput, decide
+from backend.app.policy import Act, BudgetView, Decision, MarkFacts, Phase, PolicyInput, decide, hint_rung
 
 from .harness import T, slots
 
@@ -141,3 +141,89 @@ def test_planner_fault_is_a_fallback(tmp_path, monkeypatch):
     status, body = t.send("mark", ["3x + 7 = 22", "3x = 22 + 7"], typed=True)
     monkeypatch.undo()
     assert status == 200 and slots(body["envelope"]) == ["fallback.try_again"]
+
+
+# ---------------------------------------------------------------- hint ladder (ARCHITECTURE 3.8)
+
+@pytest.mark.parametrize("given,rung", [(0, 1), (1, 2), (2, 3), (3, 3), (7, 3), (-1, 1)])
+def test_hint_rung_from_hints_given(given, rung):
+    assert hint_rung(given) == rung
+
+
+@pytest.mark.parametrize("intent,phase,extra", [
+    ("hint", Phase.OBSERVE, {}),
+    ("ask", Phase.WAIT_MARK, {"ask_label": "unclear"}),
+    ("reply", Phase.WAIT_DIAGNOSE, {"diagnosis": "teach_example"}),   # no region: a hint instead
+])
+@pytest.mark.parametrize("given", [0, 1, 2])
+def test_every_concept_hint_carries_its_rung(intent, phase, extra, given):
+    d = decide(PolicyInput(intent, phase, BudgetView(3, 0, given, hints_given=given), **extra))
+    assert d.act is Act.CONCEPT_HINT and d.hint_rung == given + 1
+
+
+def test_only_concept_hints_carry_a_rung():
+    for p in _all_inputs():
+        d = decide(p)
+        assert (d.hint_rung is not None) == (d.act is Act.CONCEPT_HINT), (p, d)
+
+
+def _hint_card(t):
+    status, body = t.send("hint")
+    assert status == 200
+    env = body["envelope"]
+    return env["purpose"], [(a["type"], a["card"]["slot"]) for a in env["actions"] if "card" in a]
+
+
+def test_ladder_climbs_one_rung_per_hint_then_stops(tmp_path):
+    t = T(tmp_path)
+    t.send("mark", ["5x + 2 = 17", "5x = 17 + 2"])           # moved_term_kept_sign: hint.inverse_operation
+    assert _hint_card(t) == ("hint", [("SPEAK", "hint.inverse_operation")])     # rung 1, error class
+    assert _hint_card(t) == ("hint", [("SPEAK", "hint.balance")])               # rung 2, general balance
+    assert _hint_card(t) == ("hint", [("WRITE", "hint.concept_note")])          # rung 3, concept note
+    assert _hint_card(t) == ("fallback", [("SPEAK", "hint.limit")])
+
+
+def test_rung_two_differs_when_the_error_hint_is_the_balance_hint(tmp_path):
+    t = T(tmp_path)
+    t.send("mark", ["3x + 7 = 22", "3x + 7 = 15"])           # operation_one_side: hint.balance
+    assert _hint_card(t)[1] == [("SPEAK", "hint.balance")]
+    assert _hint_card(t)[1] == [("SPEAK", "hint.inverse_operation")]
+    assert _hint_card(t)[1] == [("WRITE", "hint.concept_note")]
+
+
+def test_rung_three_is_spoken_when_no_region_is_offered(tmp_path):
+    t = T(tmp_path)
+    t.send("mark", ["5x + 2 = 17", "5x = 17 + 2"])
+    t.send("hint")
+    t.send("hint")
+    status, body = t.send("hint", regions=False)
+    assert [(a["type"], a["card"]["slot"]) for a in body["envelope"]["actions"] if "card" in a] == \
+        [("SPEAK", "hint.concept_note")]
+
+
+def test_ladder_survives_a_new_session(tmp_path):
+    t = T(tmp_path)
+    t.send("mark", ["5x + 2 = 17", "5x = 17 + 2"])
+    assert _hint_card(t)[1] == [("SPEAK", "hint.inverse_operation")]
+    t.new_session()
+    t.send("mark", ["5x + 2 = 17", "5x = 17 + 2"])           # the same question, a new session
+    assert _hint_card(t)[1] == [("SPEAK", "hint.balance")]       # rung 2, not back to rung 1
+    assert _hint_card(t)[1] == [("WRITE", "hint.concept_note")]
+    assert _hint_card(t)[0] == "fallback"                        # the budget is shared across sessions
+
+
+def test_recheck_spends_the_budget_but_not_a_rung(tmp_path):
+    t = T(tmp_path)
+    t.send("mark", ["3x + 7 = 22", "3x = 16"])                # arithmetic_slip: a recheck (budget 1 of 3)
+    assert _hint_card(t)[1] == [("SPEAK", "hint.inverse_operation")]   # still rung 1
+    assert _hint_card(t)[1] == [("SPEAK", "hint.balance")]
+    assert _hint_card(t)[0] == "fallback"
+
+
+def test_ladder_starts_again_for_a_new_question(tmp_path):
+    t = T(tmp_path)
+    t.send("mark", ["5x + 2 = 17", "5x = 17 + 2"])
+    t.send("hint")
+    t.send("hint")
+    t.send("mark", ["4x + 1 = 33", "4x = 33 + 1"])
+    assert _hint_card(t)[1] == [("SPEAK", "hint.inverse_operation")]

@@ -25,7 +25,8 @@ class SafeFacts:
     region: str | None = None             # offered example region, or the open example's region
     item: Item | None = None              # example or transfer item, already distinct
     probe_slot: str | None = None
-    hint_slot: str | None = None
+    hint_slot: str | None = None          # the error class hint, rung 1 of the ladder
+    hint_rung: int = 1                    # from Decision.hint_rung
     reask: dict | None = None             # the card of the open ASK, repeated by REFUSE_ANSWER
 
 
@@ -67,6 +68,18 @@ class PlanError(ValueError):
 class Planner:
     def __init__(self, pack: CurriculumPack) -> None:
         self.pack = pack
+
+    @staticmethod
+    def hint_ladder_slot(error_hint: str | None, rung: int) -> str:
+        """The card for each rung of the hint ladder (ARCHITECTURE 3.8). Every rung is a
+        different card: when the error class hint is already the balance hint, rung 2 uses the
+        inverse operation hint instead. No rung card takes a quantity."""
+        first = error_hint or "hint.inverse_operation"
+        if rung <= 1:
+            return first
+        if rung == 2:
+            return "hint.balance" if first != "hint.balance" else "hint.inverse_operation"
+        return "hint.concept_note"
 
     def _ref(self, slot: str, **params) -> dict:
         return self.pack.ref(slot, **params)
@@ -119,8 +132,10 @@ class Planner:
             return EnvelopeDraft("hint", tuple(acts), ("ink",))
         if act is Act.CONCEPT_HINT:
             acts = [{"type": "POINT", "target_id": f.error_target}] if f.error_target else []
-            card = self._ref(f.hint_slot)
-            if f.region:
+            slot = self.hint_ladder_slot(f.hint_slot, f.hint_rung)
+            card = self._ref(slot)
+            if f.hint_rung >= 3 and f.region:
+                # Rung 3: a concept note written in the reserved example region.
                 acts.append({"type": "WRITE", "region_id": f.region, "placement": "concept_note", "card": card})
             else:
                 acts.append({"type": "SPEAK", "card": card})

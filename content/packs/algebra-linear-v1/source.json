@@ -62,6 +62,7 @@
         "hint.inverse_operation": {"text": "To move a term, do the opposite operation to both sides.", "params": {}},
         "hint.rewrite": {"text": "When you rewrite one side, check that it still has the same value as before, term by term.", "params": {}},
         "hint.balance": {"text": "Whatever you do to one side, do to the other side too.", "params": {}},
+        "hint.concept_note": {"text": "An equation is a balance. Undo the steps in reverse order, and do each one to both sides so it stays level.", "params": {}},
         "hint.limit": {"text": "You have used the hints for this question. Try a step and I will check it.", "params": {}},
         "example.equation": {"text": "{a}{v} + {b} = {c}", "params": {"a": "int", "b": "int", "c": "int", "v": "var"}},
         "example.balance": {"text": "Both pans of the balance hold the same amount.", "params": {"a": "int", "b": "int", "c": "int", "v": "var"}},
