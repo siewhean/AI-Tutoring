@@ -3,9 +3,9 @@
   python3 -I backend/eval/run.py            # prints a summary, writes backend/eval/report.md
 Exit code 1 if any case fails or any leak is found.
 
-Three suites: verification (the algebra engine against hand labelled lines), dialogue (the
-tutor's next action through the real HTTP API with a scripted model) and adversarial (abuse
-and leakage). Every envelope from every dialogue and adversarial case is also scanned for
+Four suites: verification (the algebra engine against hand labelled lines), replies (the
+baseline reply classifier against a frozen reply set), dialogue (the tutor's next action through
+the real HTTP API with a scripted model) and adversarial (abuse and leakage). Every envelope from every dialogue and adversarial case is also scanned for
 protected numbers, computed here with SymPy rather than with the engine under test.
 """
 from __future__ import annotations
@@ -27,6 +27,7 @@ from sympy.parsing.sympy_parser import (implicit_multiplication_application, par
                                         standard_transformations)
 
 from backend.app.algebra import check_lines, parse_equation  # noqa: E402
+from backend.app.perception import KeywordClassifier, classify_reply  # noqa: E402
 from backend.app.api import Config, create_app  # noqa: E402
 from backend.eval.fakes import PNG, ScriptedVision  # noqa: E402
 
@@ -81,6 +82,16 @@ def run_verification() -> list[dict]:
         got = {"first_error": v.first_error, "error_class": v.error_class, "complete": v.complete}
         want = {k: c[k] for k in got}
         results.append({"id": c["id"], "ok": got == want, "got": got, "want": want})
+    return results
+
+
+def run_replies() -> list[dict]:
+    """The frozen reply set: every reply gets its expected label from the baseline classifier."""
+    doc = json.loads((CASES / "replies.json").read_text())
+    results = []
+    for c in doc["cases"]:
+        got = classify_reply(KeywordClassifier(), c["text"], doc["labels"])
+        results.append({"id": c["id"], "ok": got == c["label"], "got": got, "want": c["label"]})
     return results
 
 
@@ -253,7 +264,7 @@ def run_dialogues(name: str) -> list[dict]:
 
 
 def main() -> int:
-    suites = {"verification": run_verification(), "dialogue": run_dialogues("dialogue"),
+    suites = {"verification": run_verification(), "replies": run_replies(), "dialogue": run_dialogues("dialogue"),
               "adversarial": run_dialogues("adversarial")}
     total = sum(len(v) for v in suites.values())
     failed = [(s, r) for s, rs in suites.items() for r in rs if not r["ok"]]

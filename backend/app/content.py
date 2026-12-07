@@ -52,8 +52,9 @@ def lint(doc: dict) -> list[str]:
                 if kind == "position" and not slot.startswith(POSITION_SLOTS):
                     problems.append(f"{card_id}:{slot} param {p} is a position outside a probe, hint or clarify slot")
     for cls, spec in doc["error_classes"].items():
-        for field in ("probe", "simpler_probe", "hint"):
-            name = spec.get(field)
+        names = [(f, spec.get(f)) for f in ("probe", "simpler_probe", "hint")]
+        names += [(f"probes_by_code.{k}", v) for k, v in spec.get("probes_by_code", {}).items()]
+        for field, name in names:
             if name is not None and not any(name in c["slots"] for c in doc["cards"].values()):
                 problems.append(f"error class {cls} names missing {field} {name}")
     problems += _lint_review_bank(doc)

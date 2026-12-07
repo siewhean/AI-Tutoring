@@ -128,3 +128,38 @@ def test_bracket_divide_first_path_is_protected():
 def test_independent_scanner_has_the_divide_first_path():
     from backend.eval.run import protected_independent
     assert 5 in protected_independent("2(x + 1) = 10")
+
+
+# T18 (D06 rest): the verifier names errors by what the student did.
+@pytest.mark.parametrize("question,lines,cls", [
+    ("2(x + 1) = 10", ["2x + 1 = 10"], "rewrite_error"),
+    ("3(x - 2) = 9", ["3x - 2 = 9"], "rewrite_error"),
+    ("2(x + 3) = 14", ["2x + 3 = 14"], "rewrite_error"),
+    ("3x + 7 = 22", ["3x = 22 / 7"], "inverse_operation_wrong"),
+    ("3x + 7 = 22", ["3x = 22 * 7"], "inverse_operation_wrong"),
+    ("3x + 7 = 22", ["x + 7 = 22 / 3"], "unclassified"),
+    ("3x + 7 = 22", ["x = 1"], "final_without_working"),
+    ("3x + 7 = 22", ["3x = 7 - 22"], "arithmetic_slip"),
+    ("3x + 7 = 22", ["3x = 15", "x = 1"], "unclassified"),
+    # unchanged by the new rules
+    ("3x + 7 = 22", ["3x + 7 = 15"], "operation_one_side"),
+    ("5x + 2 = 2x + 11", ["5x + 2 = 11"], "operation_one_side"),
+    ("3x + 7 = 22", ["3x + 7 = 22 / 3"], "operation_one_side"),
+    ("3x + 7 = 22", ["3x = 14"], "arithmetic_slip"),
+    ("3x + 7 = 22", ["3x = 15", "x = 6"], "arithmetic_slip"),
+    ("-3x + 5 = 20", ["-3x = 15", "x = 5"], "arithmetic_slip"),
+    ("3x + 7 = 22", ["3x = 15", "x = 12"], "inverse_operation_wrong"),
+    ("2x - 3 = -7", ["2x = -4", "x = -8"], "inverse_operation_wrong"),
+    ("3x + 7 = 22", ["2x = 30"], "unclassified"),
+])
+def test_error_taxonomy(question, lines, cls):
+    assert check_lines(parse_equation(question), lines).error_class == cls
+
+
+def test_constant_operation_has_its_own_probe_code():
+    v = check_lines(Q, ["3x = 22 / 7"])
+    assert v.lines[0].code == "constant_operation"
+
+
+def test_divide_first_path_is_valid():
+    assert check_lines(parse_equation("2(x + 3) = 14"), ["x + 3 = 7", "x = 4"]).complete

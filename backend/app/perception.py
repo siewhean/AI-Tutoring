@@ -113,10 +113,18 @@ def read_twice(provider: VisionProvider, image: bytes, labels: list[str],
 
 
 # ------------------------------------------------------------------ replies
+# asks_for_answer needs a request phrase together with what is requested (D16): "answer" or
+# "solution" alone no longer match, so "I moved the 7 so the answer is on one side" is about
+# moving a term, and "can you give me a hint?" is a request for help, not for the answer.
+_REQUEST = ("tell me", "give me", "what is", "what's", "whats", "what does", "say the", "show me",
+            "solve it for me", "do it for me", "just tell")
+_TARGET = ("answer", "solution", " x ", " x?", "x equal", "result", "value of x", "what x is")
+_UNSURE = ("don't know", "dont know", "do not know", "not sure", "no idea", "no clue", "i'm lost", "confused")
 _KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
-    ("asks_for_answer", ("answer", "just tell", "what is x", "what's x", "what does x", "x equal", "give me", "solution")),
-    ("slip", ("mistake", "typo", "oops", "careless", "misread", "wrote it wrong", "slip")),
-    ("keeps_sign_when_moving", ("other side", "move", "moved", "bring", "brought", "carry", "same sign", "plus")),
+    ("slip", ("typo", "oops", "careless", "misread", "wrote it wrong", "slip", "silly mistake", "made a mistake",
+              "just a mistake", "by mistake", "miscopied")),
+    ("keeps_sign_when_moving", ("other side", "move", "moved", "bring", "brought", "carry", "same sign", "plus",
+                                "added", "add it")),
     ("one_side_only", ("one side", "only the left", "only the right", "just the left", "just the right")),
     ("inverse_confusion", ("times", "multiply", "minus the", "subtract the 3", "take away")),
 ]
@@ -124,12 +132,17 @@ _KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
 
 class KeywordClassifier:
     """Deterministic baseline used when no model is configured, and as the comparison
-    point for any model. It is deliberately simple; unclear replies fall to 'unclear'."""
-    model_version = "keyword-0.1"
+    point for any model. It is deliberately simple; unclear replies fall to 'unclear'.
+    backend/eval/cases/replies.json is its frozen reply set."""
+    model_version = "keyword-0.2"
     cost_cents_per_call = 0.0
 
     def classify(self, text: str, labels: list[str]) -> str:
         t = " " + re.sub(r"\s+", " ", text.lower()) + " "
+        if "asks_for_answer" in labels and any(r in t for r in _REQUEST) and any(w in t for w in _TARGET):
+            return "asks_for_answer"
+        if any(u in t for u in _UNSURE):
+            return "unclear"
         for label, words in _KEYWORDS:
             if label in labels and any(w in t for w in words):
                 return label

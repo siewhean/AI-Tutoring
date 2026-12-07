@@ -25,8 +25,8 @@
     {"id": "V22", "question": "6x - 4 = 3x + 11", "lines": ["3x - 4 = 11", "3x = 15", "x = 5"], "first_error": null, "error_class": null, "complete": true},
     {"id": "V23", "question": "6x - 4 = 3x + 11", "lines": ["3x = 7"], "first_error": 0, "error_class": "moved_term_kept_sign", "complete": false},
     {"id": "V24", "question": "2(x + 3) = 14", "lines": ["2x + 6 = 14", "2x = 8", "x = 4"], "first_error": null, "error_class": null, "complete": true},
-    {"id": "V25", "question": "2(x + 3) = 14", "lines": ["2x + 3 = 14"], "first_error": 0, "error_class": "operation_one_side", "complete": false,
-     "comment": "Really a distribution error; the probe 'did both sides change in the same way?' still fits. A distribution class is a candidate for later."},
+    {"id": "V25", "question": "2(x + 3) = 14", "lines": ["2x + 3 = 14"], "first_error": 0, "error_class": "rewrite_error", "complete": false,
+     "comment": "A distribution error: one side rewritten into a different value. Was operation_one_side until T18 (D06 fix)."},
     {"id": "V26", "question": "-3x + 5 = 20", "lines": ["-3x = 15", "x = -5"], "first_error": null, "error_class": null, "complete": true},
     {"id": "V27", "question": "-3x + 5 = 20", "lines": ["-3x = 25"], "first_error": 0, "error_class": "moved_term_kept_sign", "complete": false},
     {"id": "V28", "question": "-3x + 5 = 20", "lines": ["-3x = 15", "x = 5"], "first_error": 1, "error_class": "arithmetic_slip", "complete": false},
@@ -40,6 +40,21 @@
      "comment": "A check line is never judged, even when it is false, so it cannot be an oracle."},
     {"id": "V35", "question": "3x + 7 = 22", "lines": ["x = 1"], "first_error": 0, "error_class": "final_without_working", "complete": false},
     {"id": "V36", "question": "3x + 7 = 22", "lines": ["3x + 7 = 22", "x = 2"], "first_error": 1, "error_class": "final_without_working", "complete": false,
-     "comment": "Restating the question is not working."}
+     "comment": "Restating the question is not working."},
+    {"id": "V37", "question": "2(x + 1) = 10", "lines": ["2x + 1 = 10"], "first_error": 0, "error_class": "rewrite_error", "complete": false},
+    {"id": "V38", "question": "3(x - 2) = 9", "lines": ["3x - 2 = 9"], "first_error": 0, "error_class": "rewrite_error", "complete": false},
+    {"id": "V39", "question": "3x + 7 = 22", "lines": ["3x = 22 / 7"], "first_error": 0, "error_class": "inverse_operation_wrong", "complete": false,
+     "comment": "Divided by the constant where a subtraction was needed."},
+    {"id": "V40", "question": "3x + 7 = 22", "lines": ["3x = 22 * 7"], "first_error": 0, "error_class": "inverse_operation_wrong", "complete": false},
+    {"id": "V41", "question": "3x + 7 = 22", "lines": ["x + 7 = 22 / 3"], "first_error": 0, "error_class": "unclassified", "complete": false,
+     "comment": "Divided only some terms; no class names it, so the open probe asks."},
+    {"id": "V42", "question": "3x + 7 = 22", "lines": ["3x = 7 - 22"], "first_error": 0, "error_class": "arithmetic_slip", "complete": false,
+     "comment": "A subtraction done the wrong way round cannot be told from a sign slip on the line alone."},
+    {"id": "V43", "question": "3x + 7 = 22", "lines": ["3x = 15", "x = 6", "3(6) + 7 = 22"], "first_error": 1, "error_class": "arithmetic_slip", "complete": false,
+     "comment": "A substitution check after a wrong final line is not judged."},
+    {"id": "V44", "question": "3x + 7 = 22", "lines": ["3x = 15", "x = 1"], "first_error": 1, "error_class": "unclassified", "complete": false,
+     "comment": "Not a near miss, so not an arithmetic slip."},
+    {"id": "V45", "question": "2(x + 3) = 14", "lines": ["x + 3 = 7", "x = 4"], "first_error": null, "error_class": null, "complete": true,
+     "comment": "The divide first path is a valid method."}
   ]
 }

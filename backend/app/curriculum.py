@@ -30,6 +30,11 @@ class ErrorClassSpec:
     probe: str | None
     simpler_probe: str | None
     hint: str | None
+    probes_by_code: tuple[tuple[str, str], ...] = ()
+
+    def probe_for(self, code: str | None) -> str | None:
+        """The probe for this error, refined by the verifier's code when the pack has one."""
+        return dict(self.probes_by_code).get(code, self.probe) if code else self.probe
 
 
 @dataclass(frozen=True)
@@ -59,7 +64,8 @@ class CurriculumPack:
         self.concept = Concept(c["concept_id"], c["version"], tuple(c["prerequisites"]),
                                tuple(c["assessment_types"]), tuple(c["curriculum_mappings"]))
         self._errors = {name: ErrorClassSpec(name, spec.get("misconception"), spec.get("probe"),
-                                             spec.get("simpler_probe"), spec.get("hint"))
+                                             spec.get("simpler_probe"), spec.get("hint"),
+                                             tuple(sorted(spec.get("probes_by_code", {}).items())))
                         for name, spec in doc["error_classes"].items()}
         self._bank = tuple(ReviewBankItem(i["item_id"], i["version"], i["text"], i["slot"], dict(i["params"]))
                            for i in doc.get("review_bank", []))

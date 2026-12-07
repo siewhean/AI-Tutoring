@@ -26,3 +26,13 @@ def test_committed_crop_fixtures_match_generator():
     assert before, "no crop fixtures"
     subprocess.run([sys.executable, "-I", str(ROOT / "tools" / "make_ops_fixtures.py")], check=True, capture_output=True)
     assert before == {p.name: p.read_bytes() for p in folder.glob("*.json")}
+
+
+def test_committed_retention_fixtures_match_generator():
+    folder = ROOT / "contracts" / "fixtures" / "retention"
+    before = {p.name: p.read_bytes() for p in folder.glob("*.json")}
+    assert before, "no retention fixtures"
+    subprocess.run([sys.executable, "-I", str(ROOT / "tools" / "make_retention_fixtures.py")], check=True,
+                   capture_output=True)
+    assert before == {p.name: p.read_bytes() for p in folder.glob("*.json")}, \
+        "retention fixtures are out of date: run tools/make_retention_fixtures.py and commit"

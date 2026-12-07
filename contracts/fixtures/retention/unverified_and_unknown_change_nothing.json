@@ -1,0 +1,114 @@
+{
+  "events": [
+    {
+      "assessment_type": "procedural",
+      "assistance_count": 0,
+      "assistance_source": "server_ledger",
+      "concept_id": "math.algebra.linear.inverse_ops",
+      "independent": true,
+      "item_id": "q-1",
+      "item_version": "1",
+      "observed_on": "2027-01-10",
+      "policy_version": "policy-0.2",
+      "rubric_version": "1",
+      "turn_id": "turn-1",
+      "verdict": "correct",
+      "verdict_id": "v-1",
+      "verification": "unverified"
+    },
+    {
+      "assessment_type": "procedural",
+      "assistance_count": 0,
+      "assistance_source": "server_ledger",
+      "concept_id": "math.algebra.linear.inverse_ops",
+      "independent": true,
+      "item_id": "q-1",
+      "item_version": "1",
+      "observed_on": "2027-01-10",
+      "policy_version": "policy-0.2",
+      "rubric_version": "1",
+      "turn_id": "turn-2",
+      "verdict": "unknown",
+      "verdict_id": "v-2",
+      "verification": "verified"
+    },
+    {
+      "assessment_type": "procedural",
+      "assistance_count": 0,
+      "assistance_source": "server_ledger",
+      "concept_id": "math.algebra.linear.inverse_ops",
+      "independent": true,
+      "item_id": "q-1",
+      "item_version": "1",
+      "observed_on": "2027-01-10",
+      "policy_version": "policy-0.2",
+      "rubric_version": "1",
+      "turn_id": "turn-3",
+      "verdict": "correct",
+      "verdict_id": "v-3",
+      "verification": "verified"
+    },
+    {
+      "assessment_type": "procedural",
+      "assistance_count": 0,
+      "assistance_source": "server_ledger",
+      "concept_id": "math.algebra.linear.inverse_ops",
+      "independent": true,
+      "item_id": "q-1",
+      "item_version": "1",
+      "observed_on": "2027-01-11",
+      "policy_version": "policy-0.2",
+      "rubric_version": "1",
+      "turn_id": "turn-4",
+      "verdict": "unknown",
+      "verdict_id": "v-4",
+      "verification": "verified"
+    }
+  ],
+  "expect_states": [
+    null,
+    null,
+    {
+      "concept_id": "math.algebra.linear.inverse_ops",
+      "due": "2027-01-11",
+      "lapses": 0,
+      "last_evidence": "2027-01-10",
+      "level": "independent",
+      "recent_items": [
+        "q-1"
+      ],
+      "rung": 0
+    },
+    {
+      "concept_id": "math.algebra.linear.inverse_ops",
+      "due": "2027-01-11",
+      "lapses": 0,
+      "last_evidence": "2027-01-10",
+      "level": "independent",
+      "recent_items": [
+        "q-1"
+      ],
+      "rung": 0
+    }
+  ],
+  "name": "unverified_and_unknown_change_nothing",
+  "queue": {
+    "expect": [
+      "math.algebra.linear.inverse_ops"
+    ],
+    "today": "2027-01-12"
+  },
+  "rules": {
+    "daily_cap": 5,
+    "ladder": [
+      1,
+      3,
+      7,
+      14,
+      30,
+      60,
+      90
+    ],
+    "recent_window": 3
+  }
+}

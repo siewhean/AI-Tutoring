@@ -11,19 +11,24 @@ import secrets
 import sqlite3
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS invites (code_hash TEXT PRIMARY KEY, created REAL NOT NULL, redeemed REAL);
 CREATE TABLE IF NOT EXISTS tokens (token_hash TEXT PRIMARY KEY, device_key_id TEXT NOT NULL,
-  created REAL NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
+  created REAL NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, expires REAL);
 CREATE TABLE IF NOT EXISTS usage_day (day TEXT NOT NULL, token_hash TEXT NOT NULL, turns INTEGER NOT NULL,
   PRIMARY KEY (day, token_hash));
 CREATE TABLE IF NOT EXISTS spend_month (month TEXT PRIMARY KEY, cents REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS ledger (token_hash TEXT NOT NULL, fingerprint TEXT NOT NULL, doc TEXT NOT NULL,
   updated REAL NOT NULL, PRIMARY KEY (token_hash, fingerprint));
 """
+
+
+TOKEN_DAYS = 60
+DAY = 86400.0
 
 
 def _h(secret: str) -> str:
@@ -44,6 +49,12 @@ class Store:
         with self._lock:
             self._db.execute("UPDATE ledger SET fingerprint = 'q:' || fingerprint "
                              "WHERE fingerprint NOT LIKE 'q:%' AND fingerprint NOT LIKE 'a:%'")
+            # Tokens expire (D19, chapter 31): rows written before the column existed get
+            # created + 60 days.
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(tokens)")}
+            if "expires" not in cols:
+                self._db.execute("ALTER TABLE tokens ADD COLUMN expires REAL")
+            self._db.execute("UPDATE tokens SET expires = created + ? WHERE expires IS NULL", (TOKEN_DAYS * DAY,))
 
     # invites and tokens -------------------------------------------------------
     def create_invites(self, n: int) -> list[str]:
@@ -61,18 +72,28 @@ class Store:
             if cur.rowcount != 1:
                 return None
             token = secrets.token_urlsafe(32)
-            self._db.execute("INSERT INTO tokens VALUES (?, ?, ?, 0)", (_h(token), device_key_id, time.time()))
+            now = time.time()
+            self._db.execute("INSERT INTO tokens (token_hash, device_key_id, created, revoked, expires) "
+                             "VALUES (?, ?, ?, 0, ?)", (_h(token), device_key_id, now, now + TOKEN_DAYS * DAY))
             return token
 
     def token_hash_if_valid(self, token: str) -> str | None:
         th = _h(token)
         with self._lock:
-            row = self._db.execute("SELECT revoked FROM tokens WHERE token_hash = ?", (th,)).fetchone()
-        return th if row is not None and row[0] == 0 else None
+            row = self._db.execute("SELECT revoked, expires FROM tokens WHERE token_hash = ?", (th,)).fetchone()
+        if row is None or row[0] != 0 or (row[1] is not None and row[1] <= time.time()):
+            return None
+        return th
 
-    def revoke(self, token_hash: str) -> None:
+    def revoke(self, token_hash: str) -> int:
         with self._lock:
-            self._db.execute("UPDATE tokens SET revoked = 1 WHERE token_hash = ?", (token_hash,))
+            return self._db.execute("UPDATE tokens SET revoked = 1 WHERE token_hash = ? AND revoked = 0",
+                                    (token_hash,)).rowcount
+
+    def revoke_device(self, device_key_id: str) -> int:
+        with self._lock:
+            return self._db.execute("UPDATE tokens SET revoked = 1 WHERE device_key_id = ? AND revoked = 0",
+                                    (device_key_id,)).rowcount
 
     # quotas --------------------------------------------------------------------
     def count_turn(self, token_hash: str, day: str, per_token: int, global_limit: int) -> bool:
@@ -132,6 +153,27 @@ class Store:
                 self._db.execute("ROLLBACK")
                 raise
             self._db.execute("COMMIT")
+
+    def sweep(self, now: float, *, ledger_days: int = 90, usage_days: int = 35, spend_months: int = 12,
+              token_grace_days: int = 90) -> dict[str, int]:
+        """Delete rows past their windows (chapter 31 retention): ledger rows not updated for
+        ledger_days, daily turn counts older than usage_days, monthly spend older than
+        spend_months whole months, and tokens that expired more than token_grace_days ago."""
+        day = datetime.fromtimestamp(now, timezone.utc)
+        first_day = (day - timedelta(days=usage_days)).strftime("%Y-%m-%d")
+        y, m = day.year, day.month - spend_months
+        while m < 1:
+            y, m = y - 1, m + 12
+        first_month = f"{y:04d}-{m:02d}"
+        with self._lock:
+            out = {
+                "ledger": self._db.execute("DELETE FROM ledger WHERE updated < ?", (now - ledger_days * DAY,)).rowcount,
+                "usage_day": self._db.execute("DELETE FROM usage_day WHERE day < ?", (first_day,)).rowcount,
+                "spend_month": self._db.execute("DELETE FROM spend_month WHERE month < ?", (first_month,)).rowcount,
+                "tokens": self._db.execute("DELETE FROM tokens WHERE expires IS NOT NULL AND expires < ?",
+                                           (now - token_grace_days * DAY,)).rowcount,
+            }
+        return out
 
     def delete_ledger_older_than(self, seconds: float) -> int:
         with self._lock:

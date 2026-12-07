@@ -304,8 +304,29 @@ def _coeffs_match(l: Equation, lhs: Lin, rhs: Lin) -> bool:
     return (l.lhs.a == lhs.a and l.rhs.a == rhs.a) or (l.lhs.a == rhs.a and l.rhs.a == lhs.a)
 
 
-def classify_step(prev: Equation, line: Equation) -> str:
-    """Name the error between two lines whose solution sets differ."""
+def _near(got: Fraction, want: Fraction) -> bool:
+    """A near miss: within 2, the negative (a sign slip, which also covers a subtraction done
+    the wrong way round), or, for numbers of two digits or more, one digit different."""
+    if abs(got - want) <= 2 or got == -want:
+        return True
+    if got.denominator == 1 and want.denominator == 1:
+        g, w = str(abs(got.numerator)), str(abs(want.numerator))
+        if len(g) == len(w) >= 2 and (got < 0) == (want < 0) and sum(a != b for a, b in zip(g, w)) == 1:
+            return True
+    return False
+
+
+def _proportional(x: Lin, y: Lin) -> bool:
+    """x = k y for a constant k other than 0 and 1."""
+    if y.a == 0 and y.b == 0:
+        return False
+    k = x.a / y.a if y.a != 0 else x.b / y.b
+    return k not in (0, 1) and x == y.scale(k)
+
+
+def classify_step(prev: Equation, line: Equation) -> tuple[str, str | None]:
+    """Name the error between two lines whose solution sets differ (ARCHITECTURE 3.6).
+    Returns (error class, code); the code refines the probe (constant_operation)."""
     a1, b1, a2, b2 = prev.lhs.a, prev.lhs.b, prev.rhs.a, prev.rhs.b
     F0 = Fraction(0)
     # 1. A term crossed the equals sign and kept its sign.
@@ -319,21 +340,32 @@ def classify_step(prev: Equation, line: Equation) -> str:
     ]
     for lhs, rhs in kept_sign:
         if (lhs, rhs) != (prev.lhs, prev.rhs) and _same_side_forms(line, lhs, rhs):
-            return "moved_term_kept_sign"
-    # 2. Only one side changed. Lines are compared as canonical forms, so tidying a side
-    #    never counts as a change; a real step always changes both sides.
-    same = (line.lhs == prev.lhs) + (line.rhs == prev.rhs)
-    swapped = (line.lhs == prev.rhs) + (line.rhs == prev.lhs)
-    if same == 1 or swapped == 1:
-        return "operation_one_side"
-    # 3. Wrong inverse operation at the last step: a x = c  ->  x = ?
-    if a2 == 0 and b1 == 0 and a1 not in (0, 1) and line.lhs.a in (0, 1) and line.rhs.a in (0, 1) \
-            and (line.lhs.a + line.rhs.a) == 1:
-        got = line.rhs.b if line.lhs.a == 1 else line.lhs.b
-        if got in (b2 - a1, b2 + a1, b2 * a1, a1 / b2 if b2 != 0 else None):
-            return "inverse_operation_wrong"
-    # 4. Right kind of step, wrong arithmetic: the variable coefficients match a correct
-    #    next step but a constant does not.
+            return "moved_term_kept_sign", None
+    # 2. Only one side changed (canonical forms, so tidying a side never counts as a change).
+    #    By a term of the line before, or by a factor: an operation done to one side only.
+    #    Otherwise the side was rewritten into something of a different value (for example a
+    #    bracket expanded wrongly): a rewrite error, not a one sided operation (D06).
+    for old_kept, old_changed in ((prev.lhs, prev.rhs), (prev.rhs, prev.lhs)):
+        for new_kept, new_changed in ((line.lhs, line.rhs), (line.rhs, line.lhs)):
+            if new_kept == old_kept and new_changed != old_changed:
+                terms = {Lin(a1, F0), Lin(F0, b1), Lin(a2, F0), Lin(F0, b2)} - {Lin(F0, F0)}
+                diff = new_changed - old_changed
+                if diff in terms or -diff in terms or _proportional(new_changed, old_changed):
+                    return "operation_one_side", None
+                return "rewrite_error", None
+    # 3. Wrong inverse operation. At the last step a x = c -> x = ?; or a constant combined by
+    #    division or multiplication where a subtraction was needed: a x + b = c -> a x = c / b.
+    for (la, lb, ra, rb), (na, nb, nra, nrb) in (((a1, b1, a2, b2), (line.lhs.a, line.lhs.b, line.rhs.a, line.rhs.b)),
+                                                 ((a2, b2, a1, b1), (line.rhs.a, line.rhs.b, line.lhs.a, line.lhs.b))):
+        if ra == 0 and lb == 0 and la not in (0, 1) and na in (0, 1) and nra in (0, 1) and na + nra == 1:
+            got = nrb if na == 1 else nb
+            if got in (rb - la, rb + la, rb * la, la / rb if rb != 0 else None):
+                return "inverse_operation_wrong", None
+        if ra == 0 and lb not in (0,) and na == la and nb == 0 and nra == 0:
+            if nrb in (rb / lb, rb * lb, lb / rb if rb != 0 else None):
+                return "inverse_operation_wrong", "constant_operation"
+    # 4. Right operation, a near miss on the arithmetic: the variable coefficients match a
+    #    correct next step and every constant that differs is near the right one.
     correct = [
         (Lin(a1, F0), Lin(a2, b2 - b1)),
         (Lin(a1 - a2, b1), Lin(F0, b2)),
@@ -341,9 +373,13 @@ def classify_step(prev: Equation, line: Equation) -> str:
     ]
     if a1 - a2 != 0:
         correct.append((Lin(Fraction(1), F0), Lin(F0, (b2 - b1) / (a1 - a2))))
-    if any(_coeffs_match(line, lhs, rhs) for lhs, rhs in correct):
-        return "arithmetic_slip"
-    return "unclassified"
+    for lhs, rhs in correct:
+        for got_l, got_r in ((line.lhs, line.rhs), (line.rhs, line.lhs)):
+            if got_l.a == lhs.a and got_r.a == rhs.a:
+                pairs = [(got_l.b, lhs.b), (got_r.b, rhs.b)]
+                if all(g == w or _near(g, w) for g, w in pairs) and any(g != w for g, w in pairs):
+                    return "arithmetic_slip", None
+    return "unclassified", None
 
 
 def _is_final(eq: Equation, value: Fraction) -> bool:
@@ -394,8 +430,11 @@ def check_lines(question: Equation, lines: list[str]) -> Verdict:
             finals.append(final)
         if solve(eq) != target:
             # A final line with no working before it is a guess, not a step to diagnose.
-            error_class = "final_without_working" if final is not None and not has_working else classify_step(prev, eq)
-            results.append(LineResult(i, "error", error_class=error_class, is_final_form=final is not None))
+            if final is not None and not has_working:
+                error_class, code = "final_without_working", None
+            else:
+                error_class, code = classify_step(prev, eq)
+            results.append(LineResult(i, "error", error_class=error_class, code=code, is_final_form=final is not None))
             first_error = i
             break
         results.append(LineResult(i, "valid", is_final_form=final is not None))

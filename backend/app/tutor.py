@@ -171,7 +171,6 @@ class TurnRunner:
         self.fp_key = fp_key
         self.limits = limits or Limits()
         self.provider_timeout_s = 8.0
-        self.family = pack.doc["example_families"]["distinct_integer_linear_equation"]
         self.reply_labels = self.curriculum.reply_labels()
 
     # ------------------------------------------------------------------ entry
@@ -513,7 +512,8 @@ class TurnRunner:
         if d.act in (Act.DIAGNOSE, Act.RECHECK):
             s.error_label, s.error_class = work_labels[verdict.first_error], verdict.error_class
             target = req["crop"]["labels"][s.error_label]
-            s.hypothesis = self.diagnosis.observe(verdict.error_class, s.error_label, target)
+            s.hypothesis = self.diagnosis.observe(verdict.error_class, s.error_label, target,
+                                                  verdict.lines[verdict.first_error].code)
             probe = self.diagnosis.first_step(s.hypothesis).probe_slot if d.act is Act.DIAGNOSE else None
             facts = SafeFacts(variable=vault.variable, question_object=s.question_object, error_target=target,
                               error_line_no=_label_no(s.error_label), probe_slot=probe)
@@ -527,12 +527,10 @@ class TurnRunner:
         avoid = list(ledger.examples) + list(ledger.transfers)
         if s.assess_item:
             avoid.append({"a": s.assess_item.a, "b": s.assess_item.b, "c": s.assess_item.c})
-        try:
-            return examples.generate(self.family, protected=s.vault.protected().values,
-                                     original_numbers=set(s.vault.printed), avoid=avoid,
-                                     seed=f"{s.fp}:{purpose}:{len(avoid)}", original_var=s.vault.variable)
-        except examples.NoDistinctItem:
-            return None   # no distinct item: the policy falls back (D08)
+        req = examples.ExampleRequest("transfer" if purpose == "assess" else "example", s.vault.protected().values,
+                                      s.vault.printed, s.vault.variable,
+                                      tuple((x["a"], x["b"], x["c"]) for x in avoid), f"{s.fp}:{purpose}:{len(avoid)}")
+        return examples.generate(self.curriculum.family(), req)   # None: the policy falls back (D08)
 
     # ------------------------------------------------------------------ reply
     def _reply(self, s: Session, ctx: TurnContext) -> dict:

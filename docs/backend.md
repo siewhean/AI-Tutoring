@@ -16,7 +16,7 @@ uvicorn backend.app.api:app --port 8080
 
 Settings (environment): `TUTOR_ENABLED` (0 is the kill switch), `TUTOR_TURNS_PER_TOKEN_PER_DAY`
 (300), `TUTOR_TURNS_GLOBAL_PER_DAY` (3000), `TUTOR_MONTHLY_SPEND_CAP_CENTS` (9000, the plan's
-S$90 model budget), `TUTOR_SESSION_IDLE_SECONDS` (2700). In code: at most 3 live sessions per
+S$90 model budget), `TUTOR_SESSION_IDLE_SECONDS` (2700), `TUTOR_LEDGER_RETENTION_DAYS` (90). In code: at most 3 live sessions per
 token (the least recently used is dropped when a fourth starts, and expired sessions are swept on
 every start), 3 hints and 2 examples per question, 2 bare answer checks and 4 distinct final values
 per answer.
@@ -97,18 +97,32 @@ is refused and the probe is asked again.
 
 | Data | Where | How long |
 | --- | --- | --- |
-| Invite and token hashes, device key ID | SQLite | Until revoked |
-| Turn counts per day, model spend per month | SQLite | Not purged yet: add a job before any real use |
-| Disclosure ledger: hint, example and assistance counts by kind, example and transfer item parameters, first attempt and transfer state, keyed by token hash and an HMAC of the question (`q:` rows); bare checks and HMACs of final values judged, keyed by an HMAC of the solution (`a:` rows) | SQLite | `Store.delete_ledger_older_than` exists; schedule it |
-| Session state, the question as parsed, the student's numbers | Memory only | Idle timeout, or a restart |
+| Invite and token hashes, device key ID | SQLite | Tokens expire 60 days after redemption (403 after that) or when revoked; expired token rows are deleted 90 days after expiry |
+| Turn counts per day, model spend per month | SQLite | Swept: daily counts older than 35 days, monthly spend older than 12 months |
+| Disclosure ledger: hint, example and assistance counts by kind, example and transfer item parameters, first attempt and transfer state, keyed by token hash and an HMAC of the question (`q:` rows); bare checks and HMACs of final values judged, keyed by an HMAC of the solution (`a:` rows) | SQLite | Swept: rows not updated for `TUTOR_LEDGER_RETENTION_DAYS` (90) |
+| Session state, the question as parsed (the SolutionVault), the student's numbers, the diagnostic hypothesis (labels only), the open assessment item | Memory only | Idle timeout, at most 3 sessions per token, or a restart |
 | Images, transcriptions, replies, answers | Nowhere | Used inside one request only |
+
+The sweep (`Store.sweep`) runs at start up and then at most once a day, on a session start.
+Revoke a reviewer's access with
+`TUTOR_DATA_DIR=./var python3 -I backend/tools/revoke_token.py --token <token>` (or
+`--device <device key ID>`); the next request with that token gets 403.
 
 Logs hold route, status and time. Uvicorn's access log also prints the request path, which
 contains the session ID; turn that log off in production if session IDs should not be logged.
 
 ## Evaluation
 
-`python3 -I backend/eval/run.py` runs 78 synthetic cases (36 line checks, 15 dialogues, 27
-adversarial) and scans every envelope and every clarify body for protected numbers computed with SymPy, independently of
+`python3 -I backend/eval/run.py` runs 119 synthetic cases (45 line checks, 32 frozen replies for
+the baseline reply classifier, 15 dialogues, 27 adversarial) and scans every envelope and every clarify body for protected numbers computed with SymPy, independently of
 the engine. The expected labels are Claude's judgement and need an educator's review before
 they count as G6 evidence.
+
+## Python references for the client
+
+`tools/reference_ink.py` (operation log, line index independent of the question region, crop
+plans) and `tools/reference_retention.py` (review ladder, due queue, postpone, item choice) are
+executable specifications for the Dart ports. Their golden fixtures are in
+`contracts/fixtures/ops`, `crops` and `retention`; `contracts/fixtures/pack_render` holds the
+rendered text of every pack slot for the Dart renderer. Each generator is checked by a test that
+fails when the committed fixtures are out of date.

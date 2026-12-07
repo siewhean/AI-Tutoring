@@ -71,3 +71,11 @@ def test_no_reply_text_is_stored(tmp_path):
             continue
         walk(value)
     assert s.hypothesis is not None and s.hypothesis.reply_labels == ["unclear"]
+
+
+def test_new_probes_reach_the_student(tmp_path):
+    t = T(tmp_path)
+    status, body = t.send("mark", ["3x + 7 = 22", "3x = 22 / 7"])
+    assert slots(body["envelope"]) == ["probe.which_operation"]
+    status, body = t.send("mark", ["2(x + 1) = 10", "2x + 1 = 10"])
+    assert slots(body["envelope"]) == ["probe.rewrite"]

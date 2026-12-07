@@ -50,6 +50,7 @@ class Config:
     monthly_spend_cap_cents: float = 9000.0   # the plan's S$90 API line, in Singapore cents
     session_idle_seconds: int = 45 * 60
     sessions_per_token: int = 3
+    ledger_retention_days: int = 90           # chapter 31: the disclosure ledger is short lived
     limits: Limits = field(default_factory=Limits)
 
     @classmethod
@@ -65,6 +66,7 @@ class Config:
             turns_global_per_day=int(os.environ.get("TUTOR_TURNS_GLOBAL_PER_DAY", "3000")),
             monthly_spend_cap_cents=float(os.environ.get("TUTOR_MONTHLY_SPEND_CAP_CENTS", "9000")),
             session_idle_seconds=int(os.environ.get("TUTOR_SESSION_IDLE_SECONDS", str(45 * 60))),
+            ledger_retention_days=int(os.environ.get("TUTOR_LEDGER_RETENTION_DAYS", "90")),
         )
 
 
@@ -100,6 +102,17 @@ def create_app(config: Config, vision: VisionProvider | None = None, replies: Re
     sessions: dict[str, Session] = {}
     app = FastAPI(title="AI Learning Notebook tutor", version="0.1.0", docs_url=None, redoc_url=None)
     app.state.store, app.state.sessions, app.state.config, app.state.pack = store, sessions, config, pack
+    app.state.last_sweep = 0.0
+
+    def sweep_if_due() -> None:
+        """Retention sweep at start up and then at most once a day (D19)."""
+        now = time.time()
+        if now - app.state.last_sweep >= 86400:
+            app.state.last_sweep = now
+            counts = store.sweep(now, ledger_days=config.ledger_retention_days)
+            log.info("sweep %s", " ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+
+    sweep_if_due()
 
     @app.middleware("http")
     async def limit_body(request: Request, call_next):
@@ -168,6 +181,7 @@ def create_app(config: Config, vision: VisionProvider | None = None, replies: Re
             return _err("bad_request", 422)
         if body.get("pack_sha256") != pack.sha256:
             return _err("pack", 409, server_pack_sha256=pack.sha256)
+        sweep_if_due()
         # D13: sweep expired sessions on every start, and keep at most sessions_per_token live
         # sessions for one token (the least recently used is dropped).
         now = time.time()

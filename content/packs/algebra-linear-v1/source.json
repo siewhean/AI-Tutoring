@@ -13,7 +13,8 @@
   "error_classes": {
     "moved_term_kept_sign": {"misconception": "undo_addition_by_adding", "probe": "probe.why_operation", "simpler_probe": "probe.simpler", "hint": "hint.inverse_operation"},
     "operation_one_side": {"misconception": "balance_not_kept", "probe": "probe.both_sides", "simpler_probe": "probe.simpler", "hint": "hint.balance"},
-    "inverse_operation_wrong": {"misconception": "inverse_operation_confusion", "probe": "probe.how_undo_multiply", "simpler_probe": "probe.simpler", "hint": "hint.inverse_operation"},
+    "rewrite_error": {"misconception": "rewrite_not_equivalent", "probe": "probe.rewrite", "simpler_probe": "probe.simpler", "hint": "hint.rewrite"},
+    "inverse_operation_wrong": {"misconception": "inverse_operation_confusion", "probe": "probe.how_undo_multiply", "simpler_probe": "probe.simpler", "hint": "hint.inverse_operation", "probes_by_code": {"constant_operation": "probe.which_operation"}},
     "arithmetic_slip": {"misconception": null, "probe": null, "simpler_probe": null, "hint": "hint.inverse_operation"},
     "final_without_working": {"misconception": null, "probe": null, "simpler_probe": null, "hint": "hint.inverse_operation"},
     "unclassified": {"misconception": null, "probe": "probe.open", "simpler_probe": "probe.simpler", "hint": "hint.inverse_operation"}
@@ -54,9 +55,12 @@
         "probe.both_sides": {"text": "On line {line}, did both sides change in the same way?", "params": {"line": "position"}},
         "probe.how_undo_multiply": {"text": "How do you undo multiplying {v} by a number?", "params": {"v": "var"}},
         "probe.open": {"text": "Talk me through line {line}. What did you do there?", "params": {"line": "position"}},
+        "probe.rewrite": {"text": "On line {line} you wrote one side in a new way. Does the new side have the same value as the old one?", "params": {"line": "position"}},
+        "probe.which_operation": {"text": "On line {line}, which operation takes away a number that is added to a term?", "params": {"line": "position"}},
         "probe.simpler": {"text": "Let us go slowly. Look at line {line}. What did you do to the left side, and what did you do to the right side?", "params": {"line": "position"}},
         "hint.recheck_arithmetic": {"text": "Line {line} has the right idea. Check the arithmetic once more.", "params": {"line": "position"}},
         "hint.inverse_operation": {"text": "To move a term, do the opposite operation to both sides.", "params": {}},
+        "hint.rewrite": {"text": "When you rewrite one side, check that it still has the same value as before, term by term.", "params": {}},
         "hint.balance": {"text": "Whatever you do to one side, do to the other side too.", "params": {}},
         "hint.limit": {"text": "You have used the hints for this question. Try a step and I will check it.", "params": {}},
         "example.equation": {"text": "{a}{v} + {b} = {c}", "params": {"a": "int", "b": "int", "c": "int", "v": "var"}},

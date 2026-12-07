@@ -23,6 +23,7 @@ class Hypothesis:
     status: Literal["unconfirmed", "confirmed", "rejected"] = "unconfirmed"
     probes_asked: int = 0
     reply_labels: list[str] = field(default_factory=list)   # labels only, never reply text
+    code: str | None = None               # the verifier's refinement, e.g. constant_operation
 
 
 @dataclass(frozen=True)
@@ -35,15 +36,16 @@ class DiagnosticEngine:
     def __init__(self, pack: CurriculumPack) -> None:
         self.pack = pack
 
-    def observe(self, error_class: str | None, line_label: str, target_id: str) -> Hypothesis | None:
+    def observe(self, error_class: str | None, line_label: str, target_id: str,
+                code: str | None = None) -> Hypothesis | None:
         if error_class is None:
             return None
         spec = self.pack.error_class(error_class)
-        return Hypothesis(error_class, line_label, target_id, spec.misconception)
+        return Hypothesis(error_class, line_label, target_id, spec.misconception, code=code)
 
     def first_step(self, h: Hypothesis) -> DiagnosisStep:
         h.probes_asked += 1
-        return DiagnosisStep("probe", self.pack.error_class(h.observation).probe)
+        return DiagnosisStep("probe", self.pack.error_class(h.observation).probe_for(h.code))
 
     def interpret(self, h: Hypothesis, reply_label: str) -> DiagnosisStep:
         """Chapter 6 rules. A label naming the same misconception confirms the hypothesis and a
