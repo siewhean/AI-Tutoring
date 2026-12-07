@@ -30,8 +30,8 @@
     {"id": "D10", "question": "3x + 7 = 22", "title": "hint ladder stops at the limit", "steps": [
       {"vision": ["3x + 7 = 22", "3x + 7 = 15"], "send": "mark", "expect": {"purpose": "diagnose"}},
       {"send": "hint", "expect": {"purpose": "hint", "slots": ["hint.balance"]}},
-      {"send": "hint", "expect": {"purpose": "hint"}},
-      {"send": "hint", "expect": {"purpose": "hint"}},
+      {"send": "hint", "expect": {"purpose": "hint", "slots": ["hint.inverse_operation"]}},
+      {"send": "hint", "expect": {"purpose": "hint", "slots": ["hint.concept_note"]}},
       {"send": "hint", "expect": {"purpose": "fallback", "slots": ["hint.limit"]}}]},
     {"id": "D11", "question": "4x + 1 = 33", "title": "a wrong first attempt is independent evidence (D05)", "steps": [
       {"vision": ["4x + 1 = 33", "4x = 34"], "send": "mark", "expect": {"purpose": "diagnose", "verdict_independent": true, "verdict_result": "incorrect", "verdict_type": "procedural"}},

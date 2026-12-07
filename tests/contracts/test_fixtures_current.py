@@ -36,3 +36,11 @@ def test_committed_retention_fixtures_match_generator():
                    capture_output=True)
     assert before == {p.name: p.read_bytes() for p in folder.glob("*.json")}, \
         "retention fixtures are out of date: run tools/make_retention_fixtures.py and commit"
+
+
+def test_committed_dart_schemas_match_generator():
+    out = ROOT / "packages" / "education_protocol" / "lib" / "src" / "schemas.g.dart"
+    before = out.read_bytes()
+    subprocess.run([sys.executable, "-I", str(ROOT / "tools" / "make_dart_schemas.py")], check=True,
+                   capture_output=True)
+    assert before == out.read_bytes(), "Dart schemas are out of date: run tools/make_dart_schemas.py and commit"

@@ -1,0 +1,11 @@
+{
+  "expect_text": "An equation is a balance. Undo the steps in reverse order, and do each one to both sides so it stays level.",
+  "name": "hint.concept_note",
+  "pack_sha256": "141a2bf17de4d806bcf7919e07e11a76f2c15fd8bd38b9a6bb4921d1a6c42cd3",
+  "ref": {
+    "id": "math.algebra.linear.inverse_ops",
+    "params": {},
+    "slot": "hint.concept_note",
+    "version": 1
+  }
+}

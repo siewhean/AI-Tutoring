@@ -1,0 +1,13 @@
+name: education_protocol
+description: Protocol 2.1 runtime contract checks and the signed content pack renderer for the client.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.4.0
+
+dependencies:
+  cryptography: ^2.7.0
+
+dev_dependencies:
+  test: ^1.25.0
