@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/contracts/turn-response-2.1.schema.json",
+  "title": "Turn response, protocol 2.1",
+  "description": "Server to client, the 200 body of POST /v1/sessions/{id}/turn. envelope is a lesson-event-2.1 document; it is typed only as an object here because a cross file $ref would need a schema registry, and it is checked by validate_envelope exactly as before. verdict, when present, is the server's assessment of this turn; the device copies independent, assistance_count and assessment_type into a learning-evidence-2.1 event and never takes them from a UI flag. Runtime rule kept by the schema: independent true implies assistance_count 0.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["envelope"],
+  "properties": {
+    "envelope": {"type": "object"},
+    "verdict": {"$ref": "#/$defs/verdict"}
+  },
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]+$"},
+    "verdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict_id", "turn_id", "item_id", "item_version", "concept_id", "assessment_type", "independent",
+                   "assistance_count", "assistance_source", "verdict", "verification", "policy_version", "rubric_version"],
+      "properties": {
+        "verdict_id": {"$ref": "#/$defs/id"},
+        "turn_id": {"$ref": "#/$defs/id"},
+        "item_id": {"$ref": "#/$defs/id"},
+        "item_version": {"$ref": "#/$defs/id"},
+        "concept_id": {"$ref": "#/$defs/id"},
+        "assessment_type": {"enum": ["procedural", "transfer", "retrieval"]},
+        "independent": {"type": "boolean"},
+        "assistance_count": {"type": "integer", "minimum": 0, "maximum": 1000},
+        "assistance_source": {"const": "server_ledger"},
+        "verdict": {"enum": ["correct", "incorrect"]},
+        "verification": {"const": "verified"},
+        "policy_version": {"$ref": "#/$defs/id"},
+        "rubric_version": {"$ref": "#/$defs/id"}
+      },
+      "allOf": [
+        {"if": {"properties": {"independent": {"const": true}}}, "then": {"properties": {"assistance_count": {"const": 0}}}}
+      ]
+    }
+  }
+}

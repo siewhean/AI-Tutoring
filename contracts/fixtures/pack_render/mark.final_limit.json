@@ -1,0 +1,11 @@
+{
+  "expect_text": "You have already checked several different final answers for this question. Show me the steps that lead to your answer and I will check each one.",
+  "name": "mark.final_limit",
+  "pack_sha256": "cf535499fcadfc78bb11d951192005b363b34c78aad55263a6dab187692fe3c5",
+  "ref": {
+    "id": "math.algebra.linear.inverse_ops",
+    "params": {},
+    "slot": "mark.final_limit",
+    "version": 1
+  }
+}

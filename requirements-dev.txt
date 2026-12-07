@@ -1,0 +1,7 @@
+jsonschema==4.26.0
+pytest==9.1.1
+fastapi==0.165.2
+httpx==0.29.0
+uvicorn==0.54.0
+cryptography==50.0.1
+sympy==1.14.0  # evaluation only: an independent check of protected numbers

@@ -1,0 +1,10 @@
+name: universal_ink
+description: Canonical page, stroke and operation log model shared by the app and tests.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.4.0
+
+dev_dependencies:
+  test: ^1.25.0

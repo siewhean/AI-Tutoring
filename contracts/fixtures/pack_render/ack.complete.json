@@ -1,0 +1,13 @@
+{
+  "expect_text": "Every step keeps both sides equal, and you finished with y on its own.",
+  "name": "ack.complete",
+  "pack_sha256": "cf535499fcadfc78bb11d951192005b363b34c78aad55263a6dab187692fe3c5",
+  "ref": {
+    "id": "math.algebra.linear.inverse_ops",
+    "params": {
+      "v": "y"
+    },
+    "slot": "ack.complete",
+    "version": 1
+  }
+}

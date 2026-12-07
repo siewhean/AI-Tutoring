@@ -1,0 +1,13 @@
+{
+  "expect_text": "What can we do to both sides to remove plus 4?",
+  "name": "example.step_subtract",
+  "pack_sha256": "cf535499fcadfc78bb11d951192005b363b34c78aad55263a6dab187692fe3c5",
+  "ref": {
+    "id": "math.algebra.linear.inverse_ops",
+    "params": {
+      "b": 4
+    },
+    "slot": "example.step_subtract",
+    "version": 1
+  }
+}

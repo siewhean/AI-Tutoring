@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/contracts/semantic-object-2.1.schema.json",
+  "title": "Semantic notebook object, schema 2.1",
+  "description": "Created only on the device. IDs are never reused: when a line's strokes change, the old object gets invalidated_rev and a new object with a new ID replaces it. An event may name an object only if created_rev <= current page revision and invalidated_rev is null.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "object_id", "kind", "page_id", "created_rev", "invalidated_rev", "bounds", "stroke_ids", "transcription"],
+  "properties": {
+    "schema_version": {"const": "2.1"},
+    "object_id": {"$ref": "#/$defs/id"},
+    "kind": {"enum": ["line", "question_region", "example_region"]},
+    "page_id": {"$ref": "#/$defs/id"},
+    "created_rev": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+    "invalidated_rev": {"oneOf": [{"type": "integer", "minimum": 1, "maximum": 2147483647}, {"type": "null"}]},
+    "bounds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "w", "h"],
+      "properties": {
+        "x": {"type": "number", "minimum": 0},
+        "y": {"type": "number", "minimum": 0},
+        "w": {"type": "number", "minimum": 0},
+        "h": {"type": "number", "minimum": 0}
+      }
+    },
+    "stroke_ids": {"type": "array", "maxItems": 2000, "items": {"$ref": "#/$defs/id"}},
+    "transcription": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["candidates", "confirmed"],
+          "properties": {
+            "candidates": {"type": "array", "maxItems": 4, "items": {"type": "string", "maxLength": 200}},
+            "confirmed": {"type": ["string", "null"], "maxLength": 200}
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {"if": {"properties": {"kind": {"const": "line"}}}, "then": {"properties": {"stroke_ids": {"minItems": 1}}}},
+    {"if": {"properties": {"kind": {"enum": ["question_region", "example_region"]}}}, "then": {"properties": {"stroke_ids": {"maxItems": 0}, "transcription": {"type": "null"}}}}
+  ],
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]+$"}
+  }
+}

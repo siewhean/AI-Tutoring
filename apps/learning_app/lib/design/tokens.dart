@@ -1,0 +1,43 @@
+import 'package:cupertino_ui/cupertino_ui.dart';
+
+/// Design tokens from docs/design/notebook-screen.md.
+/// One colour, one meaning: indigo is the tutor and nothing else.
+class Tokens {
+  Tokens._();
+
+  // Page. Stays paper coloured in the dark appearance, only softened, so ink keeps its contrast.
+  static const paperLight = Color(0xFFFFFFFF);
+  static const paperDark = Color(0xFFECECE8);
+  static const ruleLight = Color(0xFFD1D1D6); // decorative only, 1.52:1 on purpose
+  static const ruleDark = Color(0xFFC7C7CC);
+
+  // Ink. Same in both appearances because it sits on paper.
+  static const studentInk = Color(0xFF1C1C1E); // 17.01:1 on white
+  static const tutorInk = Color(0xFF3634A3); // 9.65:1 on white, 8.14:1 on paperDark
+
+  /// Mark button and tutor accents in the chrome.
+  static const tutorAccent = CupertinoDynamicColor.withBrightness(
+    color: Color(0xFF3634A3), // white label on it: 9.65:1
+    darkColor: Color(0xFFA5A3FF), // black label on it: 9.28:1; on #1C1C1E: 7.52:1
+  );
+  static const onTutorAccent = CupertinoDynamicColor.withBrightness(
+    color: Color(0xFFFFFFFF),
+    darkColor: Color(0xFF000000),
+  );
+
+  static Color paper(BuildContext c) =>
+      CupertinoTheme.brightnessOf(c) == Brightness.dark ? paperDark : paperLight;
+  static Color rule(BuildContext c) =>
+      CupertinoTheme.brightnessOf(c) == Brightness.dark ? ruleDark : ruleLight;
+
+  // Spacing on an 8 point grid; every control at least 44 by 44 points.
+  static const double minTarget = 44;
+  static const double gap = 8;
+  static const double gapL = 16;
+
+  // Page geometry in logical page units (schema 2.1 page_size).
+  static const double pageWidth = 768;
+  static const double pageHeight = 1024;
+  static const double ruleSpacing = 32;
+  static const double marginX = 64;
+}

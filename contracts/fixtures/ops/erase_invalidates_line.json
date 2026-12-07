@@ -1,0 +1,710 @@
+{
+  "expect": [
+    {
+      "invalidated": [],
+      "lines": [
+        {
+          "bounds": [
+            40.0,
+            90.0,
+            14.0,
+            22.0
+          ],
+          "object_id": "line-p1-r1-0",
+          "stroke_ids": [
+            "s-3"
+          ]
+        }
+      ],
+      "live_strokes": [
+        "s-3"
+      ],
+      "revision": 1
+    },
+    {
+      "invalidated": [
+        "line-p1-r1-0"
+      ],
+      "lines": [
+        {
+          "bounds": [
+            40.0,
+            90.0,
+            34.0,
+            22.0
+          ],
+          "object_id": "line-p1-r2-0",
+          "stroke_ids": [
+            "s-3",
+            "s-x"
+          ]
+        }
+      ],
+      "live_strokes": [
+        "s-3",
+        "s-x"
+      ],
+      "revision": 2
+    },
+    {
+      "invalidated": [
+        "line-p1-r1-0",
+        "line-p1-r2-0"
+      ],
+      "lines": [
+        {
+          "bounds": [
+            40.0,
+            90.0,
+            64.0,
+            22.0
+          ],
+          "object_id": "line-p1-r3-0",
+          "stroke_ids": [
+            "s-3",
+            "s-x",
+            "s-plus"
+          ]
+        }
+      ],
+      "live_strokes": [
+        "s-3",
+        "s-plus",
+        "s-x"
+      ],
+      "revision": 3
+    },
+    {
+      "invalidated": [
+        "line-p1-r1-0",
+        "line-p1-r2-0",
+        "line-p1-r3-0"
+      ],
+      "lines": [
+        {
+          "bounds": [
+            40.0,
+            90.0,
+            90.0,
+            22.0
+          ],
+          "object_id": "line-p1-r4-0",
+          "stroke_ids": [
+            "s-3",
+            "s-x",
+            "s-plus",
+            "s-7"
+          ]
+        }
+      ],
+      "live_strokes": [
+        "s-3",
+        "s-7",
+        "s-plus",
+        "s-x"
+      ],
+      "revision": 4
+    },
+    {
+      "invalidated": [
+        "line-p1-r1-0",
+        "line-p1-r2-0",
+        "line-p1-r3-0",
+        "line-p1-r4-0"
+      ],
+      "lines": [
+        {
+          "bounds": [
+            40.0,
+            90.0,
+            120.0,
+            22.0
+          ],
+          "object_id": "line-p1-r5-0",
+          "stroke_ids": [
+            "s-3",
+            "s-x",
+            "s-plus",
+            "s-7",
+            "s-eq"
+          ]
+        }
+      ],
+      "live_strokes": [
+        "s-3",
+        "s-7",
+        "s-eq",
+        "s-plus",
+        "s-x"
+      ],
+      "revision": 5
+    },
+    {
+      "invalidated": [
+        "line-p1-r1-0",
+        "line-p1-r2-0",
+        "line-p1-r3-0",
+        "line-p1-r4-0",
+        "line-p1-r5-0"
+      ],
+      "lines": [
+        {
+          "bounds": [
+            40.0,
+            90.0,
+            156.0,
+            22.0
+          ],
+          "object_id": "line-p1-r6-0",
+          "stroke_ids": [
+            "s-3",
+            "s-x",
+            "s-plus",
+            "s-7",
+            "s-eq",
+            "s-22"
+          ]
+        }
+      ],
+      "live_strokes": [
+        "s-22",
+        "s-3",
+        "s-7",
+        "s-eq",
+        "s-plus",
+        "s-x"
+      ],
+      "revision": 6
+    },
+    {
+      "invalidated": [
+        "line-p1-r1-0",
+        "line-p1-r2-0",
+        "line-p1-r3-0",
+        "line-p1-r4-0",
+        "line-p1-r5-0"
+      ],
+      "lines": [
+        {
+          "bounds": [
+            40.0,
+            90.0,
+            156.0,
+            22.0
+          ],
+          "object_id": "line-p1-r6-0",
+          "stroke_ids": [
+            "s-3",
+            "s-x",
+            "s-plus",
+            "s-7",
+            "s-eq",
+            "s-22"
+          ]
+        },
+        {
+          "bounds": [
+            40.0,
+            150.0,
+            20.0,
+            20.0
+          ],
+          "object_id": "line-p1-r7-1",
+          "stroke_ids": [
+            "s-l2a"
+          ]
+        }
+      ],
+      "live_strokes": [
+        "s-22",
+        "s-3",
+        "s-7",
+        "s-eq",
+        "s-l2a",
+        "s-plus",
+        "s-x"
+      ],
+      "revision": 7
+    },
+    {
+      "invalidated": [
+        "line-p1-r1-0",
+        "line-p1-r2-0",
+        "line-p1-r3-0",
+        "line-p1-r4-0",
+        "line-p1-r5-0",
+        "line-p1-r7-1"
+      ],
+      "lines": [
+        {
+          "bounds": [
+            40.0,
+            90.0,
+            156.0,
+            22.0
+          ],
+          "object_id": "line-p1-r6-0",
+          "stroke_ids": [
+            "s-3",
+            "s-x",
+            "s-plus",
+            "s-7",
+            "s-eq",
+            "s-22"
+          ]
+        },
+        {
+          "bounds": [
+            40.0,
+            150.0,
+            100.0,
+            22.0
+          ],
+          "object_id": "line-p1-r8-1",
+          "stroke_ids": [
+            "s-l2a",
+            "s-l2b"
+          ]
+        }
+      ],
+      "live_strokes": [
+        "s-22",
+        "s-3",
+        "s-7",
+        "s-eq",
+        "s-l2a",
+        "s-l2b",
+        "s-plus",
+        "s-x"
+      ],
+      "revision": 8
+    },
+    {
+      "invalidated": [
+        "line-p1-r1-0",
+        "line-p1-r2-0",
+        "line-p1-r3-0",
+        "line-p1-r4-0",
+        "line-p1-r5-0",
+        "line-p1-r7-1",
+        "line-p1-r8-1"
+      ],
+      "lines": [
+        {
+          "bounds": [
+            40.0,
+            90.0,
+            156.0,
+            22.0
+          ],
+          "object_id": "line-p1-r6-0",
+          "stroke_ids": [
+            "s-3",
+            "s-x",
+            "s-plus",
+            "s-7",
+            "s-eq",
+            "s-22"
+          ]
+        },
+        {
+          "bounds": [
+            40.0,
+            150.0,
+            20.0,
+            20.0
+          ],
+          "object_id": "line-p1-r9-1",
+          "stroke_ids": [
+            "s-l2a"
+          ]
+        }
+      ],
+      "live_strokes": [
+        "s-22",
+        "s-3",
+        "s-7",
+        "s-eq",
+        "s-l2a",
+        "s-plus",
+        "s-x"
+      ],
+      "revision": 9
+    },
+    {
+      "invalidated": [
+        "line-p1-r1-0",
+        "line-p1-r2-0",
+        "line-p1-r3-0",
+        "line-p1-r4-0",
+        "line-p1-r5-0",
+        "line-p1-r7-1",
+        "line-p1-r8-1",
+        "line-p1-r9-1"
+      ],
+      "lines": [
+        {
+          "bounds": [
+            40.0,
+            90.0,
+            156.0,
+            22.0
+          ],
+          "object_id": "line-p1-r6-0",
+          "stroke_ids": [
+            "s-3",
+            "s-x",
+            "s-plus",
+            "s-7",
+            "s-eq",
+            "s-22"
+          ]
+        },
+        {
+          "bounds": [
+            40.0,
+            150.0,
+            100.0,
+            20.0
+          ],
+          "object_id": "line-p1-r10-1",
+          "stroke_ids": [
+            "s-l2a",
+            "s-l2c"
+          ]
+        }
+      ],
+      "live_strokes": [
+        "s-22",
+        "s-3",
+        "s-7",
+        "s-eq",
+        "s-l2a",
+        "s-l2c",
+        "s-plus",
+        "s-x"
+      ],
+      "revision": 10
+    }
+  ],
+  "name": "erase_invalidates_line",
+  "ops": [
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-1",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 40.0,
+              "y": 90.0
+            },
+            {
+              "t_ms": 16,
+              "x": 52.0,
+              "y": 92.0
+            },
+            {
+              "t_ms": 32,
+              "x": 44.0,
+              "y": 100.0
+            },
+            {
+              "t_ms": 48,
+              "x": 54.0,
+              "y": 108.0
+            },
+            {
+              "t_ms": 64,
+              "x": 40.0,
+              "y": 112.0
+            }
+          ],
+          "stroke_id": "s-3",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 1
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-2",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 62.0,
+              "y": 96.0
+            },
+            {
+              "t_ms": 16,
+              "x": 74.0,
+              "y": 112.0
+            }
+          ],
+          "stroke_id": "s-x",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 2
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-3",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 90.0,
+              "y": 104.0
+            },
+            {
+              "t_ms": 16,
+              "x": 104.0,
+              "y": 104.0
+            }
+          ],
+          "stroke_id": "s-plus",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 3
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-4",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 118.0,
+              "y": 92.0
+            },
+            {
+              "t_ms": 16,
+              "x": 130.0,
+              "y": 92.0
+            },
+            {
+              "t_ms": 32,
+              "x": 122.0,
+              "y": 112.0
+            }
+          ],
+          "stroke_id": "s-7",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 4
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-5",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 146.0,
+              "y": 100.0
+            },
+            {
+              "t_ms": 16,
+              "x": 160.0,
+              "y": 100.0
+            }
+          ],
+          "stroke_id": "s-eq",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 5
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-6",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 176.0,
+              "y": 92.0
+            },
+            {
+              "t_ms": 16,
+              "x": 196.0,
+              "y": 112.0
+            }
+          ],
+          "stroke_id": "s-22",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 6
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-7",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 40.0,
+              "y": 150.0
+            },
+            {
+              "t_ms": 16,
+              "x": 60.0,
+              "y": 170.0
+            }
+          ],
+          "stroke_id": "s-l2a",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 7
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-8",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 120.0,
+              "y": 150.0
+            },
+            {
+              "t_ms": 16,
+              "x": 140.0,
+              "y": 172.0
+            }
+          ],
+          "stroke_id": "s-l2b",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 8
+    },
+    {
+      "author": "student",
+      "kind": "erase_strokes",
+      "op_id": "op-9",
+      "page_id": "p1",
+      "payload": {
+        "stroke_ids": [
+          "s-l2b"
+        ]
+      },
+      "schema_version": "2.1",
+      "seq": 9
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-10",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 120.0,
+              "y": 150.0
+            },
+            {
+              "t_ms": 16,
+              "x": 140.0,
+              "y": 170.0
+            }
+          ],
+          "stroke_id": "s-l2c",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 10
+    }
+  ],
+  "page": {
+    "height": 1024.0,
+    "page_id": "p1",
+    "width": 768.0
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "expect_text": "Let us look at this a different way. Try the first step again.",
+  "name": "fallback.try_again",
+  "pack_sha256": "cf535499fcadfc78bb11d951192005b363b34c78aad55263a6dab187692fe3c5",
+  "ref": {
+    "id": "math.algebra.linear.inverse_ops",
+    "params": {},
+    "slot": "fallback.try_again",
+    "version": 1
+  }
+}

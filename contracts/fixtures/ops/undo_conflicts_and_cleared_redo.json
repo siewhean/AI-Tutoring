@@ -1,0 +1,223 @@
+{
+  "expect": [
+    {
+      "invalidated": [],
+      "lines": [],
+      "live_strokes": [
+        "a-1"
+      ],
+      "revision": 1
+    },
+    {
+      "invalidated": [],
+      "lines": [],
+      "live_strokes": [],
+      "revision": 2
+    },
+    {
+      "error": "undo_conflict"
+    },
+    {
+      "invalidated": [],
+      "lines": [
+        {
+          "bounds": [
+            40.0,
+            100.0,
+            20.0,
+            10.0
+          ],
+          "object_id": "line-p1-r3-0",
+          "stroke_ids": [
+            "s-1"
+          ]
+        }
+      ],
+      "live_strokes": [
+        "s-1"
+      ],
+      "revision": 3
+    },
+    {
+      "invalidated": [
+        "line-p1-r3-0"
+      ],
+      "lines": [],
+      "live_strokes": [],
+      "revision": 4
+    },
+    {
+      "invalidated": [
+        "line-p1-r3-0"
+      ],
+      "lines": [
+        {
+          "bounds": [
+            70.0,
+            100.0,
+            20.0,
+            10.0
+          ],
+          "object_id": "line-p1-r5-0",
+          "stroke_ids": [
+            "s-2"
+          ]
+        }
+      ],
+      "live_strokes": [
+        "s-2"
+      ],
+      "revision": 5
+    },
+    {
+      "error": "redo_target"
+    }
+  ],
+  "name": "undo_conflicts_and_cleared_redo",
+  "ops": [
+    {
+      "author": "ai",
+      "kind": "add_stroke",
+      "op_id": "op-1",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#3634A3",
+          "layer": "ai_mark",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 300.0,
+              "y": 100.0
+            },
+            {
+              "t_ms": 16,
+              "x": 340.0,
+              "y": 100.0
+            }
+          ],
+          "stroke_id": "a-1",
+          "tool": "generated",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 1
+    },
+    {
+      "author": "student",
+      "kind": "erase_strokes",
+      "op_id": "op-2",
+      "page_id": "p1",
+      "payload": {
+        "stroke_ids": [
+          "a-1"
+        ]
+      },
+      "schema_version": "2.1",
+      "seq": 2
+    },
+    {
+      "author": "ai",
+      "kind": "undo",
+      "op_id": "op-3",
+      "page_id": "p1",
+      "payload": {
+        "target_op_id": "op-1"
+      },
+      "schema_version": "2.1",
+      "seq": 3
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-4",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 40.0,
+              "y": 100.0
+            },
+            {
+              "t_ms": 16,
+              "x": 60.0,
+              "y": 110.0
+            }
+          ],
+          "stroke_id": "s-1",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 3
+    },
+    {
+      "author": "student",
+      "kind": "undo",
+      "op_id": "op-5",
+      "page_id": "p1",
+      "payload": {
+        "target_op_id": "op-4"
+      },
+      "schema_version": "2.1",
+      "seq": 4
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-6",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 70.0,
+              "y": 100.0
+            },
+            {
+              "t_ms": 16,
+              "x": 90.0,
+              "y": 110.0
+            }
+          ],
+          "stroke_id": "s-2",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 5
+    },
+    {
+      "author": "student",
+      "kind": "redo",
+      "op_id": "op-7",
+      "page_id": "p1",
+      "payload": {
+        "target_op_id": "op-5"
+      },
+      "schema_version": "2.1",
+      "seq": 6
+    }
+  ],
+  "page": {
+    "height": 1024.0,
+    "page_id": "p1",
+    "width": 768.0
+  }
+}

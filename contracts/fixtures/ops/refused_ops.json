@@ -1,0 +1,319 @@
+{
+  "expect": [
+    {
+      "invalidated": [],
+      "lines": [
+        {
+          "bounds": [
+            40.0,
+            100.0,
+            20.0,
+            10.0
+          ],
+          "object_id": "line-p1-r1-0",
+          "stroke_ids": [
+            "s-1"
+          ]
+        }
+      ],
+      "live_strokes": [
+        "s-1"
+      ],
+      "revision": 1
+    },
+    {
+      "error": "seq_gap"
+    },
+    {
+      "error": "duplicate_op"
+    },
+    {
+      "error": "layer_author"
+    },
+    {
+      "error": "layer_author"
+    },
+    {
+      "error": "ai_touches_student"
+    },
+    {
+      "error": "out_of_page"
+    },
+    {
+      "error": "unknown_stroke"
+    },
+    {
+      "invalidated": [],
+      "lines": [
+        {
+          "bounds": [
+            40.0,
+            100.0,
+            20.0,
+            10.0
+          ],
+          "object_id": "line-p1-r1-0",
+          "stroke_ids": [
+            "s-1"
+          ]
+        }
+      ],
+      "live_strokes": [
+        "a-2",
+        "s-1"
+      ],
+      "revision": 2
+    }
+  ],
+  "name": "refused_ops",
+  "ops": [
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-1",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 40.0,
+              "y": 100.0
+            },
+            {
+              "t_ms": 16,
+              "x": 60.0,
+              "y": 110.0
+            }
+          ],
+          "stroke_id": "s-1",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 1
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-2",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 70.0,
+              "y": 100.0
+            },
+            {
+              "t_ms": 16,
+              "x": 90.0,
+              "y": 110.0
+            }
+          ],
+          "stroke_id": "s-2",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 5
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-1",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 40.0,
+              "y": 100.0
+            },
+            {
+              "t_ms": 16,
+              "x": 60.0,
+              "y": 110.0
+            }
+          ],
+          "stroke_id": "s-3",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 2
+    },
+    {
+      "author": "ai",
+      "kind": "add_stroke",
+      "op_id": "op-4",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#3634A3",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 40.0,
+              "y": 120.0
+            },
+            {
+              "t_ms": 16,
+              "x": 60.0,
+              "y": 120.0
+            }
+          ],
+          "stroke_id": "a-1",
+          "tool": "generated",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 2
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-5",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "ai_mark",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 40.0,
+              "y": 140.0
+            },
+            {
+              "t_ms": 16,
+              "x": 60.0,
+              "y": 140.0
+            }
+          ],
+          "stroke_id": "s-4",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 2
+    },
+    {
+      "author": "ai",
+      "kind": "erase_strokes",
+      "op_id": "op-6",
+      "page_id": "p1",
+      "payload": {
+        "stroke_ids": [
+          "s-1"
+        ]
+      },
+      "schema_version": "2.1",
+      "seq": 2
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-7",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 40.0,
+              "y": 1100.0
+            },
+            {
+              "t_ms": 16,
+              "x": 60.0,
+              "y": 1100.0
+            }
+          ],
+          "stroke_id": "s-5",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 2
+    },
+    {
+      "author": "student",
+      "kind": "erase_strokes",
+      "op_id": "op-8",
+      "page_id": "p1",
+      "payload": {
+        "stroke_ids": [
+          "nope"
+        ]
+      },
+      "schema_version": "2.1",
+      "seq": 2
+    },
+    {
+      "author": "ai",
+      "kind": "add_stroke",
+      "op_id": "op-9",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#3634A3",
+          "layer": "ai_mark",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 300.0,
+              "y": 100.0
+            },
+            {
+              "t_ms": 16,
+              "x": 340.0,
+              "y": 100.0
+            }
+          ],
+          "stroke_id": "a-2",
+          "tool": "generated",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 2
+    }
+  ],
+  "page": {
+    "height": 1024.0,
+    "page_id": "p1",
+    "width": 768.0
+  }
+}

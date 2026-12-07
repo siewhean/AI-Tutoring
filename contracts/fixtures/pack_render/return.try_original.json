@@ -1,0 +1,11 @@
+{
+  "expect_text": "Now use the same idea on your own line.",
+  "name": "return.try_original",
+  "pack_sha256": "cf535499fcadfc78bb11d951192005b363b34c78aad55263a6dab187692fe3c5",
+  "ref": {
+    "id": "math.algebra.linear.inverse_ops",
+    "params": {},
+    "slot": "return.try_original",
+    "version": 1
+  }
+}

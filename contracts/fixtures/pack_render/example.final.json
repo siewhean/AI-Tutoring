@@ -1,0 +1,14 @@
+{
+  "expect_text": "So y = 4 in this example.",
+  "name": "example.final",
+  "pack_sha256": "cf535499fcadfc78bb11d951192005b363b34c78aad55263a6dab187692fe3c5",
+  "ref": {
+    "id": "math.algebra.linear.inverse_ops",
+    "params": {
+      "s": 4,
+      "v": "y"
+    },
+    "slot": "example.final",
+    "version": 1
+  }
+}
