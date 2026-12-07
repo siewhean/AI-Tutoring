@@ -1,8 +1,8 @@
 ID,Gate,Hours,Week,Depends on,Task,Status,Evidence
 F01,G0,8,7-13 Dec,,"Toolchain, repo, CI, Flutter and PencilKit bake off",Repo and CI written; device bake off not run,CI file; docs/g0-bakeoff.md; G0 probe in app
-N01,G1,10,7-13 Dec,F01,"Operation log, rising revision, erase, split, transform, undo, redo",Python reference tested; Dart written not run,tests/ink; packages/universal_ink
-N02,G1,7,7-13 Dec,N01,Durable local store and recovery,Dart written not run,packages/universal_ink/lib/src/op_store.dart and its tests
-N06,G1,6,7-13 Dec,N01,"Line grouper, semantic object schema, invalidation",Python reference tested; Dart written not run,contracts/schemas/semantic-object-2.1; lines.dart
+N01,G1,10,7-13 Dec,F01,"Operation log, rising revision, erase, split, transform, undo, redo",Python reference tested; Dart tests pass in CI (12); device check pending,tests/ink; packages/universal_ink
+N02,G1,7,7-13 Dec,N01,Durable local store and recovery,Dart tests pass in CI (12); device check pending,packages/universal_ink/lib/src/op_store.dart and its tests
+N06,G1,6,7-13 Dec,N01,"Line grouper, semantic object schema, invalidation",Python reference tested; Dart tests pass in CI (12); device check pending,contracts/schemas/semantic-object-2.1; lines.dart
 I01,G2,8,14-20 Dec,F01;N01,Contract 2.1 and runtime validator,"Python validator done and tested; turn request schema extended (confirmed lines, ask text); Dart client validator not started",contracts/validate.py; tests/contracts
 N04,G1,9,14-20 Dec,N01;N02,"AI layers, cursor, accessibility semantics",Not started,
 N05,G1,8,14-20 Dec,N04,Glyph paths and deterministic layout,Not started,
