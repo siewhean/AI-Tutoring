@@ -51,4 +51,48 @@ void main() {
     expect(c.hitTest(300, 300), isEmpty);
     await c.close();
   });
+
+  test('choosing a question region keeps line IDs, raises the cancel epoch and filters the Mark lines', () async {
+    final f = File('${tmp.path}/p1.jsonl');
+    final c = await NotebookController.open(f);
+    await c.commitStroke(line(100), tool: 'stylus');
+    await c.commitStroke(line(300), tool: 'stylus');
+    final ids = [for (final o in c.lines.objects.values) o.objectId];
+    final rev = c.revision;
+    final epoch = c.cancelEpoch;
+
+    await c.setQuestionRegion(const Region(0, 0, 768, 200));
+    expect(c.cancelEpoch, epoch + 1);
+    expect(c.revision, rev);
+    expect([for (final o in c.lines.objects.values) o.objectId], ids);
+    expect(c.lines.liveLines(), hasLength(2));
+    expect(c.markLines(), hasLength(1));
+    final firstRegion = c.notebook.questionRegion!.objectId;
+
+    await c.setQuestionRegion(null);
+    expect(c.cancelEpoch, epoch + 2);
+    expect(c.markLines(), hasLength(2));
+    await c.close();
+
+    final again = await NotebookController.open(f);
+    await again.setQuestionRegion(const Region(0, 0, 768, 1024));
+    expect(again.notebook.questionRegion!.objectId, isNot(firstRegion));
+    expect(again.markLines(), hasLength(2));
+    await again.close();
+  });
+
+  test('a page with a rule breaking stored op still opens', () async {
+    final f = File('${tmp.path}/p1.jsonl');
+    final c = await NotebookController.open(f);
+    await c.commitStroke(line(100), tool: 'stylus');
+    await c.close();
+    final first = f.readAsLinesSync().single;
+    f.writeAsStringSync('$first\n', mode: FileMode.append); // the same op again: seq and IDs repeat
+    final again = await NotebookController.open(f);
+    expect(again.revision, 1);
+    expect(again.quarantinedOps, 1);
+    await again.commitStroke(line(200), tool: 'stylus');
+    expect(again.revision, 2);
+    await again.close();
+  });
 }

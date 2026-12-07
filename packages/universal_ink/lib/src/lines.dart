@@ -1,10 +1,14 @@
 import 'page_log.dart';
+import 'semantic.dart';
 import 'stroke.dart';
 
-/// A rectangle in page units used as an optional grouping region.
+/// A rectangle in page units (x0, y0) to (x1, y1), as the app draws a selection.
+/// It never changes line grouping (D10); see [SemanticNotebook.setQuestionRegion].
 class Region {
   const Region(this.x0, this.y0, this.x1, this.y1);
   final double x0, y0, x1, y1;
+
+  Bounds get bounds => Bounds(x0, y0, x1, y1);
 }
 
 class _Item {
@@ -34,17 +38,14 @@ int _cmpNum(num a, num b) => a < b ? -1 : (a > b ? 1 : 0);
 /// typical = upper median stroke height (at least 1); visit tallest first;
 /// join the line whose band, widened by typical / 2, holds the stroke's centre,
 /// preferring the nearest band centre, then the earliest line.
-List<List<String>> groupLines(Iterable<Stroke> strokes, {Region? region}) {
+/// Lines are always grouped over the whole page: a question region never takes
+/// part (D10), it only filters which live lines go into a crop ([planCrop]).
+List<List<String>> groupLines(Iterable<Stroke> strokes) {
   final items = <_Item>[];
   for (final s in strokes) {
     if (s.layer != InkLayer.studentInk) continue;
     final b = s.bounds;
-    final it = _Item(s.strokeId, b);
-    if (region != null) {
-      final cx = (b.x0 + b.x1) / 2;
-      if (!(region.x0 <= cx && cx <= region.x1 && region.y0 <= it.cy && it.cy <= region.y1)) continue;
-    }
-    items.add(it);
+    items.add(_Item(s.strokeId, b));
   }
   if (items.isEmpty) return [];
 
@@ -107,7 +108,7 @@ List<List<String>> groupLines(Iterable<Stroke> strokes, {Region? region}) {
 
 /// A line object. IDs are never reused: any change to a line's strokes
 /// invalidates it and a new object with a new ID takes its place.
-class LineObject {
+class LineObject implements SemanticObject {
   LineObject({
     required this.objectId,
     required this.pageId,
@@ -117,16 +118,27 @@ class LineObject {
     required this.signature,
   });
 
+  @override
   final String objectId;
+  @override
   final String pageId;
+  @override
   final int createdRev;
+  @override
   int? invalidatedRev;
+  @override
   final Bounds bounds;
+  @override
   final List<String> strokeIds;
   final String signature;
 
+  @override
+  SemanticKind get kind => SemanticKind.line;
+
+  @override
   bool get isLive => invalidatedRev == null;
 
+  @override
   Map<String, dynamic> toJson() => {
         'schema_version': '2.1',
         'object_id': objectId,
@@ -140,16 +152,23 @@ class LineObject {
       };
 }
 
+/// Line objects over the whole page. Object IDs are `line-<page>-r<rev>-<k>`:
+/// new objects are only made by a refresh at a new revision (a refresh at the same
+/// revision finds every signature already live and changes nothing), and the index
+/// never depends on the question region, so an ID never names two stroke lists.
 class LineIndex {
   LineIndex(this.pageId);
   final String pageId;
   final Map<String, LineObject> objects = {};
 
   /// Call after every applied operation.
-  void refresh(PageLog page, {Region? region}) {
+  void refresh(PageLog page) {
     final rev = page.revision;
-    final groups = groupLines(page.strokes.values, region: region);
-    final live = {for (final o in objects.values) if (o.isLive) o.signature: o};
+    final groups = groupLines(page.strokes.values);
+    final live = {
+      for (final o in objects.values)
+        if (o.isLive) o.signature: o
+    };
     final kept = <String>{};
     final fresh = <LineObject>[];
     for (var k = 0; k < groups.length; k++) {

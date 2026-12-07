@@ -107,6 +107,9 @@ class _NotebookScreenState extends State<NotebookScreen> {
             ),
             if (c.recoveredTornBytes > 0)
               const _Notice('The last change before the app closed was incomplete and was not kept.'),
+            if (c.quarantinedOps > 0)
+              const _Notice('Some recent changes on this page could not be restored. '
+                  'They have been set aside, and the rest of your page is here.'),
             Expanded(child: _PageCanvas(controller: c)),
             if (BakeoffProbe.enabled) _ProbeFooter(),
           ],
@@ -384,7 +387,7 @@ class _PageCanvasState extends State<_PageCanvas> {
         if (a != null && b != null && (a - b).distance > 12) {
           double clampX(double v) => v.clamp(0.0, Tokens.pageWidth).toDouble();
           double clampY(double v) => v.clamp(0.0, Tokens.pageHeight).toDouble();
-          c.setQuestionRegion(Region(clampX(math.min(a.dx, b.dx)), clampY(math.min(a.dy, b.dy)),
+          await c.setQuestionRegion(Region(clampX(math.min(a.dx, b.dx)), clampY(math.min(a.dy, b.dy)),
               clampX(math.max(a.dx, b.dx)), clampY(math.max(a.dy, b.dy))));
         }
     }
@@ -437,7 +440,7 @@ class _PageCanvasState extends State<_PageCanvas> {
                   rule: Tokens.rule(context),
                   pendingErase: _pendingErase,
                   eraseVersion: _eraseVersion,
-                  lines: c.showLines ? c.lines.liveLines() : null,
+                  lines: c.showLines ? c.markLines() : null,
                   region: selection,
                 ),
               ),
