@@ -1,0 +1,11 @@
+{
+  "expect_text": "Show me your working, line by line, and I will check each step.",
+  "name": "mark.show_working",
+  "pack_sha256": "54a9bec2090dc83efc754c1a19b3644bdebe9dbbefeb0460820730bcc2e5744a",
+  "ref": {
+    "id": "math.algebra.linear.inverse_ops",
+    "params": {},
+    "slot": "mark.show_working",
+    "version": 1
+  }
+}

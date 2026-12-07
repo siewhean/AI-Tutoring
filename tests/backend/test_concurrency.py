@@ -87,13 +87,21 @@ def test_same_session_second_turn_is_busy(tmp_path):
 
 
 def test_no_request_state_on_shared_objects(tmp_path):
-    tree = ast.parse((ROOT / "backend" / "app" / "policy.py").read_text())
+    for name in ("policy.py", "tutor.py", "planner.py"):
+        _no_req_on_self(ast.parse((ROOT / "backend" / "app" / name).read_text()))
+    _check_interleaved(tmp_path)
+
+
+def _no_req_on_self(tree):
     for node in ast.walk(tree):
         if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for tg in targets:
                 assert not (isinstance(tg, ast.Attribute) and isinstance(tg.value, ast.Name)
                             and tg.value.id == "self" and tg.attr == "_req"), ast.dump(tg)
+
+
+def _check_interleaved(tmp_path):
     t = T(tmp_path, vision=SlowVision(0.3))
     a = t.sid
     t.new_session()

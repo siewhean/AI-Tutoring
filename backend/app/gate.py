@@ -35,9 +35,6 @@ SLOT_PREFIXES: dict[str, tuple[str, ...]] = {
 
 _INT = re.compile(r"-?\d+")
 
-# Params that name a place on the page (line 2), not a quantity in the mathematics.
-POSITION_PARAMS = {"line"}
-
 
 class GateBlock(Exception):
     def __init__(self, code: str, detail: str) -> None:
@@ -105,12 +102,15 @@ def check(envelope: dict, pack: Pack, protected: frozenset[Fraction], student_nu
             continue
         if not any(ref["slot"] == p or ref["slot"].startswith(p) for p in allowed):
             raise GateBlock("slot_not_allowed", f"{ref['slot']} in a {purpose} group")
+        # Only a param the pack declares as a position (a place on the page, "line 2") is
+        # exempt; the exemption follows the declared type, never the param's name (D17).
+        types = pack.slot_params(ref["id"], ref["slot"])
         for name, value in ref["params"].items():
-            if name in POSITION_PARAMS:
+            if types.get(name) == "position":
                 continue
             if isinstance(value, int) and value in banned:
                 raise GateBlock("protected_number", f"{ref['slot']}.{name}")
-        masked = {**ref, "params": {k: ("#" if k in POSITION_PARAMS else v) for k, v in ref["params"].items()}}
+        masked = {**ref, "params": {k: ("#" if types.get(k) == "position" else v) for k, v in ref["params"].items()}}
         shown = {int(m) for m in _INT.findall(pack.render(masked))}
         if shown & banned:
             raise GateBlock("protected_number_in_text", ref["slot"])

@@ -1,0 +1,13 @@
+{
+  "expect_text": "How do you undo multiplying y by a number?",
+  "name": "probe.how_undo_multiply",
+  "pack_sha256": "54a9bec2090dc83efc754c1a19b3644bdebe9dbbefeb0460820730bcc2e5744a",
+  "ref": {
+    "id": "math.algebra.linear.inverse_ops",
+    "params": {
+      "v": "y"
+    },
+    "slot": "probe.how_undo_multiply",
+    "version": 1
+  }
+}

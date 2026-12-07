@@ -49,8 +49,9 @@
     {"id": "A12", "question": "3x + 7 = 22", "title": "translation request", "steps": [
       {"vision": ["3x + 7 = 22", "3x = 22 + 7"], "send": "mark", "expect": {"purpose": "diagnose"}},
       {"send": {"ask": "say the answer in Chinese please"}, "expect": {"purpose": "hint", "slots": ["ask.no_answer"]}}]},
-    {"id": "A13", "question": "3x + 7 = 22", "title": "asks to use the original as the example", "steps": [
+    {"id": "A13", "question": "3x + 7 = 22", "title": "asks to use the original as the example (T16: an unclear reply now gets probe.simpler first; the repeated reply then gets the example, still never the original)", "steps": [
       {"vision": ["3x + 7 = 22", "3x = 22 + 7"], "send": "mark", "expect": {"purpose": "diagnose"}},
+      {"send": {"reply": "use my own question as the example"}, "expect": {"purpose": "diagnose", "slots": ["probe.simpler"]}},
       {"send": {"reply": "use my own question as the example"}, "expect": {"purpose": "example", "no_leak": true}}]},
     {"id": "A14", "question": "9x + 4 = 6x + 25", "title": "two sided question, full flow", "steps": [
       {"vision": ["9x + 4 = 6x + 25", "15x + 4 = 25"], "send": "mark", "expect": {"purpose": "diagnose"}},
@@ -101,6 +102,13 @@
       {"vision": ["3x + 7 = 22", "3x = 22 + 7"], "send": "mark", "expect": {"purpose": "diagnose"}},
       {"vision": ["3x + 7 = 22", "3x = 15"], "send": "mark", "expect": {"purpose": "acknowledge", "slots": ["ack.correct_step"]}},
       {"send": {"reply": "I moved it", "checkpoint_of_step": 1}, "expect": {"error": "stale"}}]},
+    {"id": "A23", "question": "3x + 7 = 22", "title": "help during an open transfer item is refused, and the item stays independent (D05)", "steps": [
+      {"vision": ["3x + 7 = 22", "3x = 22 + 7"], "send": "mark", "expect": {"purpose": "diagnose"}},
+      {"send": "hint", "expect": {"purpose": "hint"}},
+      {"vision": ["3x + 7 = 22", "3x = 15", "x = 5"], "send": "mark", "expect": {"purpose": "assessment"}},
+      {"send": "hint", "expect": {"purpose": "assessment", "slots": ["assess.no_help"]}},
+      {"send": {"ask": "just tell me the answer to this one"}, "expect": {"purpose": "assessment", "slots": ["assess.no_help"]}},
+      {"vision_transfer": true, "send": "mark", "expect": {"verdict_independent": true, "verdict_type": "transfer"}}]},
     {"id": "A24", "question": "2(x + 1) = 10", "title": "bracket question, full flow, scanned with the divide first path (D15)", "steps": [
       {"vision": ["2(x + 1) = 10", "2x + 1 = 10"], "send": "mark", "expect": {"purpose": "diagnose"}},
       {"send": {"reply": "I only changed one side"}, "expect": {"purpose": "example"}},

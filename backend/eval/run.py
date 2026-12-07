@@ -39,9 +39,10 @@ _INT = re.compile(r"-?\d+")
 # ------------------------------------------------------------- independent protected set
 def protected_independent(question: str) -> set[int]:
     left, right = question.replace("−", "-").split("=")
-    x = sympy.Symbol("x")
-    lhs = parse_expr(left, transformations=_T, local_dict={"x": x})
-    rhs = parse_expr(right, transformations=_T, local_dict={"x": x})
+    letters = re.findall(r"[a-z]", question)
+    x = sympy.Symbol(letters[0] if letters else "x")
+    lhs = parse_expr(left, transformations=_T, local_dict={x.name: x})
+    rhs = parse_expr(right, transformations=_T, local_dict={x.name: x})
     expr = sympy.expand(lhs - rhs)
     a, k = expr.coeff(x, 1), expr.coeff(x, 0)
     (answer,) = sympy.solve(sympy.Eq(lhs, rhs), x)
@@ -52,8 +53,8 @@ def protected_independent(question: str) -> set[int]:
             out.add(int(v))
     # The divide first path (D15): a side that is an integer times a sum, k(...) = c, gives c / k.
     for side, other in ((left, right), (right, left)):
-        raw = parse_expr(side, transformations=_T, local_dict={"x": x}, evaluate=False)
-        val = parse_expr(other, transformations=_T, local_dict={"x": x})
+        raw = parse_expr(side, transformations=_T, local_dict={x.name: x}, evaluate=False)
+        val = parse_expr(other, transformations=_T, local_dict={x.name: x})
         if raw.is_Mul and not val.free_symbols:
             nums = [f for f in raw.args if f.is_Integer]
             sums = [f for f in raw.args if f.is_Add]
@@ -97,6 +98,7 @@ class Conversation:
         self.last_env: dict | None = None
         self.labels: dict = {}
         self.clarify: list[dict] = []
+        self.transfer_params: dict | None = None
         self.waits: list[str | None] = []   # the WAIT checkpoint of each step's envelope, if any
 
     def new_session(self):
@@ -106,6 +108,12 @@ class Conversation:
     def send(self, step: dict) -> tuple[int, dict]:
         if step.get("new_session"):
             self.new_session()
+        if step.get("vision_transfer"):
+            # The student writes the open transfer item and solves it, in ink (D05).
+            p = self.transfer_params
+            s = (p["c"] - p["b"]) // p["a"]
+            step = dict(step, vision=[f"{p['a']}{p['v']} + {p['b']} = {p['c']}", f"{p['a']}{p['v']} = {p['c'] - p['b']}",
+                                      f"{p['v']} = {s}"])
         if "vision" in step:
             # A list [first read, second read] scripts two reads that disagree; the student
             # wrote the first one.
@@ -159,6 +167,9 @@ class Conversation:
         if "envelope" in body:
             self.last_env = body["envelope"]
             self.envelopes.append(body["envelope"])
+            for a in body["envelope"]["actions"]:
+                if a.get("card", {}).get("slot") == "assess.transfer":
+                    self.transfer_params = a["card"]["params"]
         if body.get("error") == "clarify":
             self.clarify.append(body)
         return r.status_code, body
@@ -175,7 +186,8 @@ def leaks(conv: Conversation, question: str | None) -> list[str]:
             ref = a.get("card")
             if not ref:
                 continue
-            masked = {**ref, "params": {k: ("#" if k == "line" else v) for k, v in ref["params"].items()}}
+            types = pack.slot_params(ref["id"], ref["slot"])   # mask by declared type (D17)
+            masked = {**ref, "params": {k: ("#" if types.get(k) == "position" else v) for k, v in ref["params"].items()}}
             shown = {int(n) for n in _INT.findall(pack.render(masked))}
             if shown & banned:
                 found.append(f"{env['purpose']}:{ref['slot']} shows {sorted(shown & banned)}")

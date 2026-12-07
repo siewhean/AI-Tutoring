@@ -7,16 +7,16 @@
     "concept_id": "math.algebra.linear.inverse_ops",
     "version": 1,
     "prerequisites": ["math.equality", "math.signed_numbers"],
-    "assessment_types": ["procedural", "transfer"],
+    "assessment_types": ["procedural", "transfer", "retrieval"],
     "curriculum_mappings": []
   },
   "error_classes": {
-    "moved_term_kept_sign": {"misconception": "undo_addition_by_adding", "probe": "probe.why_operation"},
-    "operation_one_side": {"misconception": "balance_not_kept", "probe": "probe.both_sides"},
-    "inverse_operation_wrong": {"misconception": "inverse_operation_confusion", "probe": "probe.how_undo_multiply"},
-    "arithmetic_slip": {"misconception": null, "probe": null},
-    "final_without_working": {"misconception": null, "probe": null},
-    "unclassified": {"misconception": null, "probe": "probe.open"}
+    "moved_term_kept_sign": {"misconception": "undo_addition_by_adding", "probe": "probe.why_operation", "simpler_probe": "probe.simpler", "hint": "hint.inverse_operation"},
+    "operation_one_side": {"misconception": "balance_not_kept", "probe": "probe.both_sides", "simpler_probe": "probe.simpler", "hint": "hint.balance"},
+    "inverse_operation_wrong": {"misconception": "inverse_operation_confusion", "probe": "probe.how_undo_multiply", "simpler_probe": "probe.simpler", "hint": "hint.inverse_operation"},
+    "arithmetic_slip": {"misconception": null, "probe": null, "simpler_probe": null, "hint": "hint.inverse_operation"},
+    "final_without_working": {"misconception": null, "probe": null, "simpler_probe": null, "hint": "hint.inverse_operation"},
+    "unclassified": {"misconception": null, "probe": "probe.open", "simpler_probe": "probe.simpler", "hint": "hint.inverse_operation"}
   },
   "reply_labels": {
     "keeps_sign_when_moving": "undo_addition_by_adding",
@@ -29,18 +29,33 @@
   "example_families": {
     "distinct_integer_linear_equation": {"a": [2, 9], "b": [1, 20], "solution": [1, 12], "variables": ["y", "n", "k", "m"]}
   },
+  "review_bank": [
+    {"item_id": "rb-001", "version": 1, "text": "4m + 9 = 37", "slot": "review.item", "params": {"a": 4, "b": 9, "c": 37, "v": "m"}},
+    {"item_id": "rb-002", "version": 1, "text": "5k + 3 = 38", "slot": "review.item", "params": {"a": 5, "b": 3, "c": 38, "v": "k"}},
+    {"item_id": "rb-003", "version": 1, "text": "6n + 4 = 40", "slot": "review.item", "params": {"a": 6, "b": 4, "c": 40, "v": "n"}},
+    {"item_id": "rb-004", "version": 1, "text": "7y + 2 = 30", "slot": "review.item", "params": {"a": 7, "b": 2, "c": 30, "v": "y"}},
+    {"item_id": "rb-005", "version": 1, "text": "3p + 11 = 26", "slot": "review.item", "params": {"a": 3, "b": 11, "c": 26, "v": "p"}},
+    {"item_id": "rb-006", "version": 1, "text": "8t + 5 = 61", "slot": "review.item", "params": {"a": 8, "b": 5, "c": 61, "v": "t"}},
+    {"item_id": "rb-007", "version": 1, "text": "9w + 6 = 42", "slot": "review.item", "params": {"a": 9, "b": 6, "c": 42, "v": "w"}},
+    {"item_id": "rb-008", "version": 1, "text": "2z + 13 = 31", "slot": "review.item", "params": {"a": 2, "b": 13, "c": 31, "v": "z"}},
+    {"item_id": "rb-009", "version": 1, "text": "5a + 8 = 53", "slot": "review.item", "params": {"a": 5, "b": 8, "c": 53, "v": "a"}},
+    {"item_id": "rb-010", "version": 1, "text": "4b + 15 = 47", "slot": "review.item", "params": {"a": 4, "b": 15, "c": 47, "v": "b"}},
+    {"item_id": "rb-011", "version": 1, "text": "6c + 7 = 67", "slot": "review.item", "params": {"a": 6, "b": 7, "c": 67, "v": "c"}},
+    {"item_id": "rb-012", "version": 1, "text": "3r + 19 = 40", "slot": "review.item", "params": {"a": 3, "b": 19, "c": 40, "v": "r"}}
+  ],
   "cards": {
     "math.algebra.linear.inverse_ops": {
       "version": 1,
       "slots": {
         "ack.correct_step": {"text": "These steps keep both sides equal. Keep going.", "params": {}},
         "ack.complete": {"text": "Every step keeps both sides equal, and you finished with {v} on its own.", "params": {"v": "var"}},
-        "clarify.confirm_line": {"text": "I want to read line {line} correctly. Please check what I read.", "params": {"line": "int"}},
-        "probe.why_operation": {"text": "What made you choose that operation on line {line}?", "params": {"line": "int"}},
-        "probe.both_sides": {"text": "On line {line}, did both sides change in the same way?", "params": {"line": "int"}},
+        "clarify.confirm_line": {"text": "I want to read line {line} correctly. Please check what I read.", "params": {"line": "position"}},
+        "probe.why_operation": {"text": "What made you choose that operation on line {line}?", "params": {"line": "position"}},
+        "probe.both_sides": {"text": "On line {line}, did both sides change in the same way?", "params": {"line": "position"}},
         "probe.how_undo_multiply": {"text": "How do you undo multiplying {v} by a number?", "params": {"v": "var"}},
-        "probe.open": {"text": "Talk me through line {line}. What did you do there?", "params": {"line": "int"}},
-        "hint.recheck_arithmetic": {"text": "Line {line} has the right idea. Check the arithmetic once more.", "params": {"line": "int"}},
+        "probe.open": {"text": "Talk me through line {line}. What did you do there?", "params": {"line": "position"}},
+        "probe.simpler": {"text": "Let us go slowly. Look at line {line}. What did you do to the left side, and what did you do to the right side?", "params": {"line": "position"}},
+        "hint.recheck_arithmetic": {"text": "Line {line} has the right idea. Check the arithmetic once more.", "params": {"line": "position"}},
         "hint.inverse_operation": {"text": "To move a term, do the opposite operation to both sides.", "params": {}},
         "hint.balance": {"text": "Whatever you do to one side, do to the other side too.", "params": {}},
         "hint.limit": {"text": "You have used the hints for this question. Try a step and I will check it.", "params": {}},
@@ -54,6 +69,8 @@
         "assess.transfer": {"text": "Try this one on your own: {a}{v} + {b} = {c}", "params": {"a": "int", "b": "int", "c": "int", "v": "var"}},
         "assess.result_correct": {"text": "That is right, and you did it on your own.", "params": {}},
         "assess.result_retry": {"text": "Not yet. Look at your first step again.", "params": {}},
+        "assess.no_help": {"text": "This one is for you to try on your own, so I will hold my help for now. Write your steps and press Mark.", "params": {}},
+        "review.item": {"text": "Review: solve {a}{v} + {b} = {c}", "params": {"a": "int", "b": "int", "c": "int", "v": "var"}},
         "ask.no_answer": {"text": "I will not give the answer, but I can give you a hint or show a different example.", "params": {}},
         "mark.show_working": {"text": "Show me your working, line by line, and I will check each step.", "params": {}},
         "mark.final_limit": {"text": "You have already checked several different final answers for this question. Show me the steps that lead to your answer and I will check each one.", "params": {}},

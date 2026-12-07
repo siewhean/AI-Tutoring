@@ -17,7 +17,14 @@ from typing import Any
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
+from .algebra import AlgebraError, parse_equation
+from .vault import SolutionVault
+
 PLACEHOLDER = re.compile(r"\{([a-z][a-z0-9_]*)\}")
+PARAM_TYPES = ("int", "var", "position")
+# A position param names a place on the page ("line 2"), never a quantity, so the gate exempts
+# it by type (D17). Only these slots may have one.
+POSITION_SLOTS = ("probe.", "hint.", "clarify.")
 
 
 class PackError(ValueError):
@@ -40,12 +47,55 @@ def lint(doc: dict) -> list[str]:
             for p in used - set(params):
                 problems.append(f"{card_id}:{slot} uses {{{p}}} but does not declare it")
             for p, kind in params.items():
-                if kind not in ("int", "var"):
+                if kind not in PARAM_TYPES:
                     problems.append(f"{card_id}:{slot} param {p} has unknown type {kind}")
+                if kind == "position" and not slot.startswith(POSITION_SLOTS):
+                    problems.append(f"{card_id}:{slot} param {p} is a position outside a probe, hint or clarify slot")
     for cls, spec in doc["error_classes"].items():
-        probe = spec["probe"]
-        if probe is not None and not any(probe in c["slots"] for c in doc["cards"].values()):
-            problems.append(f"error class {cls} names missing probe {probe}")
+        for field in ("probe", "simpler_probe", "hint"):
+            name = spec.get(field)
+            if name is not None and not any(name in c["slots"] for c in doc["cards"].values()):
+                problems.append(f"error class {cls} names missing {field} {name}")
+    problems += _lint_review_bank(doc)
+    return problems
+
+
+def _lint_review_bank(doc: dict) -> list[str]:
+    """Held out review items: each parses, is in the topic with one integer answer, differs
+    from every other item, and renders through its slot with typed params."""
+    problems: list[str] = []
+    slots = {slot: spec for c in doc["cards"].values() for slot, spec in c["slots"].items()}
+    seen: dict[tuple, str] = {}
+    ids: set[str] = set()
+    for item in doc.get("review_bank", []):
+        iid = item.get("item_id", "?")
+        if iid in ids:
+            problems.append(f"review item {iid} repeats an item_id")
+        ids.add(iid)
+        try:
+            eq = parse_equation(item["text"])
+            vault = SolutionVault(eq, b"lint")
+        except AlgebraError as e:
+            problems.append(f"review item {iid} is outside the topic or does not parse: {e.code}")
+            continue
+        if not vault.answer_is_integer():
+            problems.append(f"review item {iid} needs one integer answer")
+        d = eq.lhs - eq.rhs
+        key = (d.a, d.b) if d.a > 0 else (-d.a, -d.b)   # the question key's canonical form
+        if key in seen:
+            problems.append(f"review item {iid} duplicates {seen[key]}")
+        seen.setdefault(key, iid)
+        spec = slots.get(item.get("slot"))
+        if spec is None:
+            problems.append(f"review item {iid} names missing slot {item.get('slot')}")
+            continue
+        params = item.get("params", {})
+        if set(params) != set(spec["params"]):
+            problems.append(f"review item {iid} params do not match {item['slot']}")
+            continue
+        rendered = PLACEHOLDER.sub(lambda m: str(params[m.group(1)]), spec["text"])
+        if not "".join(rendered.split()).endswith("".join(item["text"].split())):
+            problems.append(f"review item {iid} does not render as its text through {item['slot']}")
     return problems
 
 
@@ -92,7 +142,7 @@ class Pack:
         if set(params) != set(spec):
             raise PackError(f"{slot} needs params {sorted(spec)}, got {sorted(params)}")
         for k, v in params.items():
-            if spec[k] == "int" and not (isinstance(v, int) and not isinstance(v, bool)):
+            if spec[k] in ("int", "position") and not (isinstance(v, int) and not isinstance(v, bool)):
                 raise PackError(f"{slot}.{k} must be an integer")
             if spec[k] == "var" and not (isinstance(v, str) and re.fullmatch(r"[a-z]", v)):
                 raise PackError(f"{slot}.{k} must be one lower case letter")

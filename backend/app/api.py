@@ -28,7 +28,8 @@ from starlette.concurrency import run_in_threadpool
 
 from .content import Pack
 from .perception import NotConfigured, ReplyClassifier, VisionProvider
-from .policy import Limits, Session, SpendBudget, TurnError, Tutor
+from .policy import Phase
+from .tutor import Limits, Session, SpendBudget, TurnError, TurnRunner
 from .store import Store
 
 log = logging.getLogger("tutor")
@@ -95,7 +96,7 @@ def create_app(config: Config, vision: VisionProvider | None = None, replies: Re
     config.data_dir.mkdir(parents=True, exist_ok=True)
     store = Store(config.data_dir / "tutor.sqlite3")
     pack = Pack.load(config.pack_dir / "pack.json")
-    tutor = Tutor(pack, store, vision or NotConfigured(), replies, config.fp_key, config.limits)
+    tutor = TurnRunner(pack, store, vision or NotConfigured(), replies, config.fp_key, config.limits)
     sessions: dict[str, Session] = {}
     app = FastAPI(title="AI Learning Notebook tutor", version="0.1.0", docs_url=None, redoc_url=None)
     app.state.store, app.state.sessions, app.state.config, app.state.pack = store, sessions, config, pack
@@ -244,7 +245,10 @@ def create_app(config: Config, vision: VisionProvider | None = None, replies: Re
         epoch = body.get("cancel_epoch")
         if not isinstance(epoch, int) or isinstance(epoch, bool) or epoch < s.epoch:
             return _err("bad_request", 422)
-        s.epoch, s.checkpoint, s.phase = epoch, None, "observe"
+        # Stop closes the open question and any open assessment item (its transfer state stays
+        # "issued", so a later completion after help may get a new item within the budget).
+        s.epoch, s.checkpoint, s.phase, s.open_ask = epoch, None, Phase.OBSERVE, None
+        s.pending, s.assess_item = None, None
         return {"cancel_epoch": s.epoch}
 
     @app.delete("/v1/sessions/{session_id}")

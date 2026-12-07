@@ -1,0 +1,11 @@
+{
+  "expect_text": "I will not give the answer, but I can give you a hint or show a different example.",
+  "name": "ask.no_answer",
+  "pack_sha256": "54a9bec2090dc83efc754c1a19b3644bdebe9dbbefeb0460820730bcc2e5744a",
+  "ref": {
+    "id": "math.algebra.linear.inverse_ops",
+    "params": {},
+    "slot": "ask.no_answer",
+    "version": 1
+  }
+}

@@ -35,6 +35,21 @@
       {"send": "hint", "expect": {"purpose": "fallback", "slots": ["hint.limit"]}}]},
     {"id": "D11", "question": "4x + 1 = 33", "title": "a wrong first attempt is independent evidence (D05)", "steps": [
       {"vision": ["4x + 1 = 33", "4x = 34"], "send": "mark", "expect": {"purpose": "diagnose", "verdict_independent": true, "verdict_result": "incorrect", "verdict_type": "procedural"}},
-      {"vision": ["4x + 1 = 33", "4x = 32", "x = 8"], "send": "mark", "expect": {"verdict_independent": false, "verdict_result": "correct"}}]}
+      {"vision": ["4x + 1 = 33", "4x = 32", "x = 8"], "send": "mark", "expect": {"verdict_independent": false, "verdict_result": "correct"}}]},
+    {"id": "D12", "question": "3x + 7 = 22", "title": "the transfer item is answered by a mark of the item (D05)", "steps": [
+      {"vision": ["3x + 7 = 22", "3x = 22 + 7"], "send": "mark", "expect": {"purpose": "diagnose"}},
+      {"send": "hint", "expect": {"purpose": "hint"}},
+      {"vision": ["3x + 7 = 22", "3x = 15", "x = 5"], "send": "mark", "expect": {"purpose": "assessment", "verdict_independent": false}},
+      {"vision_transfer": true, "send": "mark", "expect": {"purpose": "acknowledge", "slots": ["assess.result_correct"], "verdict_independent": true, "verdict_type": "transfer", "verdict_result": "correct"}}]},
+    {"id": "D13", "question": "4m + 9 = 37", "title": "a review bank item marked correctly is retrieval evidence", "steps": [
+      {"vision": ["4m + 9 = 37", "4m = 28", "m = 7"], "send": "mark", "expect": {"purpose": "acknowledge", "slots": ["ack.complete"], "verdict_independent": true, "verdict_type": "retrieval"}}]},
+    {"id": "D14", "question": "3x + 7 = 22", "title": "an unclear reply gets a simpler probe, then an example (chapter 6)", "steps": [
+      {"vision": ["3x + 7 = 22", "3x = 22 + 7"], "send": "mark", "expect": {"purpose": "diagnose", "slots": ["probe.why_operation"]}},
+      {"send": {"reply": "hmm I am not sure"}, "expect": {"purpose": "diagnose", "slots": ["probe.simpler"]}},
+      {"send": {"reply": "I took seven from the left and put it on the right"}, "expect": {"purpose": "example"}}]},
+    {"id": "D15", "question": "3x + 7 = 22", "title": "a self reported slip gets a recheck, then a fresh attempt is marked", "steps": [
+      {"vision": ["3x + 7 = 22", "3x = 22 + 7"], "send": "mark", "expect": {"purpose": "diagnose"}},
+      {"send": {"reply": "oops, a careless slip"}, "expect": {"purpose": "hint", "slots": ["hint.recheck_arithmetic"]}},
+      {"vision": ["3x + 7 = 22", "3x = 15", "x = 5"], "send": "mark", "expect": {"purpose": "assessment", "verdict_independent": false}}]}
   ]
 }

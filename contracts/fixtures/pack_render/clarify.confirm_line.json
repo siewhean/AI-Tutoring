@@ -1,0 +1,13 @@
+{
+  "expect_text": "I want to read line 2 correctly. Please check what I read.",
+  "name": "clarify.confirm_line",
+  "pack_sha256": "54a9bec2090dc83efc754c1a19b3644bdebe9dbbefeb0460820730bcc2e5744a",
+  "ref": {
+    "id": "math.algebra.linear.inverse_ops",
+    "params": {
+      "line": 2
+    },
+    "slot": "clarify.confirm_line",
+    "version": 1
+  }
+}

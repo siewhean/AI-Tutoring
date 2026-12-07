@@ -1,0 +1,16 @@
+{
+  "expect_text": "Taking 4 from both sides gives 2y = 8.",
+  "name": "example.step_result",
+  "pack_sha256": "54a9bec2090dc83efc754c1a19b3644bdebe9dbbefeb0460820730bcc2e5744a",
+  "ref": {
+    "id": "math.algebra.linear.inverse_ops",
+    "params": {
+      "a": 2,
+      "b": 4,
+      "d": 8,
+      "v": "y"
+    },
+    "slot": "example.step_result",
+    "version": 1
+  }
+}

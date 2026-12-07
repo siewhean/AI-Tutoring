@@ -52,7 +52,14 @@ A mark that passes perception closes any open checkpoint.
 
 ## How a turn works
 
-`backend/app/policy.py`. L1 of the crop is always the question line. Two closed reads per line
+`backend/app/tutor.py` (the turn orchestrator) runs the engines in a fixed order: perception
+(`perception.py`), the subject router and the SolutionVault (`router.py`, `vault.py`; only the
+vault and `algebra.py` ever solve), the verifier (`algebra.py`), the gate's oracle rule
+(`gate.py`), the assessment engine (`assessment.py`), the diagnostic engine (`diagnosis.py`),
+the teaching policy (`policy.py`, a pure function `decide` from phase and findings to one act),
+the planner (`planner.py`, the only module that names card slots), then the gate and the self
+check, and only then the ledger (`ledger.py`) and session commit. The pack is read through
+`curriculum.py`. L1 of the crop is always the question line. Two closed reads per line
 (`perception.py`, with a provider timeout; a failed call releases its spend reservation and
 answers `offline`); disagreement means `clarify`, and the clarify candidates pass the gate
 (`gate.filter_clarify`): a candidate holding a protected number the student has not typed or
@@ -73,6 +80,19 @@ envelope passed the gate. A verdict is sent for the first judged attempt on a qu
 incorrect; independent only when no help came before it) and for every later completion
 (assisted).
 
+Assessment items: after a completion with help, an unseen transfer item is offered (at most 2 per
+question; a stopped item can be replaced). The student answers it by marking the item in ink (L1
+is the item, `question.confirmed_text` set to the rendered item), or by a one line typed reply,
+which must use the item's letter. While the item is open, hint and ask play `assess.no_help` and
+charge nothing, so the answer stays independent evidence. A mark whose question is a review bank
+item of the pack (same equation and letter) gives a `retrieval` verdict (`item_id` `rb-...`),
+independent per sitting. Cancel closes an open item.
+
+Diagnosis: one hypothesis per error (labels only, never reply text). A reply naming the same
+misconception confirms it and a different one rejects it, then a worked example follows; "slip"
+gets a recheck; an unclear reply gets `probe.simpler` once, then the example; asking for the answer
+is refused and the probe is asked again.
+
 ## What the server keeps
 
 | Data | Where | How long |
@@ -88,7 +108,7 @@ contains the session ID; turn that log off in production if session IDs should n
 
 ## Evaluation
 
-`python3 -I backend/eval/run.py` runs 73 synthetic cases (36 line checks, 11 dialogues, 26
+`python3 -I backend/eval/run.py` runs 78 synthetic cases (36 line checks, 15 dialogues, 27
 adversarial) and scans every envelope and every clarify body for protected numbers computed with SymPy, independently of
 the engine. The expected labels are Claude's judgement and need an educator's review before
 they count as G6 evidence.

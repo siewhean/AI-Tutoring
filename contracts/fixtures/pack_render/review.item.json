@@ -1,0 +1,16 @@
+{
+  "expect_text": "Review: solve 2y + 4 = 12",
+  "name": "review.item",
+  "pack_sha256": "54a9bec2090dc83efc754c1a19b3644bdebe9dbbefeb0460820730bcc2e5744a",
+  "ref": {
+    "id": "math.algebra.linear.inverse_ops",
+    "params": {
+      "a": 2,
+      "b": 4,
+      "c": 12,
+      "v": "y"
+    },
+    "slot": "review.item",
+    "version": 1
+  }
+}

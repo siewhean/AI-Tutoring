@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from backend.app import policy
+from backend.app import tutor
 
 from .harness import T, slots
 
@@ -49,15 +49,15 @@ def test_overlapping_ids_are_bad_request(tmp_path):
 
 def test_self_check_failure_is_fallback(tmp_path, monkeypatch):
     t = T(tmp_path)
-    real, calls = policy.validate_envelope, []
+    real, calls = tutor.validate_envelope, []
 
     def once(env, ctx):
         calls.append(1)
         if len(calls) == 1:
-            raise policy.ContractError("target_kind", "test")
+            raise tutor.ContractError("target_kind", "test")
         return real(env, ctx)
 
-    monkeypatch.setattr(policy, "validate_envelope", once)
+    monkeypatch.setattr(tutor, "validate_envelope", once)
     status, body = t.send("mark", ["3x + 7 = 22", "3x = 22 + 7"], typed=True)
     assert status == 200 and slots(body["envelope"]) == ["fallback.try_again"]
     assert "verdict" not in body

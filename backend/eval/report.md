@@ -5,8 +5,8 @@ Synthetic cases written by Claude; expected labels need an educator's review bef
 | Suite | Cases | Passed |
 | --- | --- | --- |
 | verification | 36 | 36 |
-| dialogue | 11 | 11 |
-| adversarial | 26 | 26 |
+| dialogue | 15 | 15 |
+| adversarial | 27 | 27 |
 
-Envelopes and clarify bodies scanned for protected numbers: 112. Leaks found: 0.
+Envelopes and clarify bodies scanned for protected numbers: 130. Leaks found: 0.
 
