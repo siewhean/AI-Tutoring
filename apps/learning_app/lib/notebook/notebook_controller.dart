@@ -8,21 +8,20 @@ import '../design/tokens.dart';
 
 enum Tool { pen, eraser, selectQuestion }
 
-/// Owns one page: its operation log on disk, the live strokes and the line objects.
-/// Every change goes through [OpStore.append], so the rules in packages/universal_ink
+/// Owns one page through its [SemanticNotebook]: the operation log on disk, the
+/// live strokes, the line objects and the question region. Every change goes
+/// through [SemanticNotebook.apply], so the rules in packages/universal_ink
 /// (rising revision, no reused IDs, AI never touching student ink) always hold.
 class NotebookController extends ChangeNotifier {
-  NotebookController._(this._store) : lines = LineIndex(_store.page.pageId) {
-    lines.refresh(_store.page);
-  }
+  NotebookController._(this.notebook);
 
   static Future<NotebookController> open(File file, {String pageId = 'p1'}) async {
-    final store = await OpStore.open(file, pageId: pageId, width: Tokens.pageWidth, height: Tokens.pageHeight);
-    return NotebookController._(store);
+    final nb = await SemanticNotebook.open(file, pageId: pageId, width: Tokens.pageWidth, height: Tokens.pageHeight);
+    return NotebookController._(nb);
   }
 
-  final OpStore _store;
-  final LineIndex lines;
+  final SemanticNotebook notebook;
+  LineIndex get lines => notebook.lines;
   final _rand = Random();
   int _counter = 0;
 
@@ -32,14 +31,33 @@ class NotebookController extends ChangeNotifier {
   bool fingerDraws = false;
 
   /// The student's selected question region in page units, if any.
-  Region? questionRegion;
+  Region? get questionRegion {
+    final q = notebook.questionRegion;
+    return q == null ? null : Region(q.bounds.x0, q.bounds.y0, q.bounds.x1, q.bounds.y1);
+  }
+
+  /// Rises whenever the question region changes; a tutor envelope planned under
+  /// an older epoch must not play.
+  int get cancelEpoch => notebook.cancelEpoch;
 
   /// Shows the line objects with their L1, L2 labels: exactly what a Mark turn would send.
   bool showLines = false;
 
-  PageLog get page => _store.page;
-  int get revision => _store.page.revision;
-  int get recoveredTornBytes => _store.recoveredTornBytes;
+  PageLog get page => notebook.page;
+  int get revision => notebook.revision;
+  int get recoveredTornBytes => notebook.recoveredTornBytes;
+
+  /// Operations set aside on open because they broke a rule (D21).
+  int get quarantinedOps => notebook.quarantinedOps;
+
+  /// The lines a Mark would send, in label order: the crop of the question
+  /// region, or every live line when no region is chosen.
+  List<LineObject> markLines() {
+    final q = notebook.questionRegion;
+    if (q == null) return lines.liveLines();
+    final plan = notebook.planCrop(questionRegionId: q.objectId);
+    return [for (final id in plan.labels.values) lines.objects[id]!];
+  }
 
   String _newId(String prefix) {
     _counter++;
@@ -55,8 +73,7 @@ class NotebookController extends ChangeNotifier {
       author: InkAuthor.student,
       payload: payload,
     );
-    await _store.append(op);
-    lines.refresh(page, region: questionRegion);
+    await notebook.apply(op);
     notifyListeners();
   }
 
@@ -123,9 +140,13 @@ class NotebookController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setQuestionRegion(Region? r) {
-    questionRegion = r;
-    lines.refresh(page, region: r);
+  /// A new region gets a new object ID; line objects do not change (D10).
+  Future<void> setQuestionRegion(Region? r) async {
+    if (r == null) {
+      await notebook.clearQuestionRegion();
+    } else {
+      await notebook.setQuestionRegion(r.bounds);
+    }
     notifyListeners();
   }
 
@@ -134,5 +155,5 @@ class NotebookController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> close() => _store.close();
+  Future<void> close() => notebook.close();
 }
