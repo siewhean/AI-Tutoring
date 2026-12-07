@@ -58,6 +58,7 @@ class Equation:
     literals: frozenset      # every integer literal as written (absolute values)
     has_division: bool
     text: str                # normalised text, safe to echo: it only holds grammar tokens
+    side_factors: tuple = (None, None)   # k when a side is exactly k(...) at top level, else None
 
 
 @dataclass(frozen=True)
@@ -176,6 +177,22 @@ class _Parser:
         raise AlgebraError("unreadable", f"unexpected {tok!r}")
 
 
+def _bracket_factor(toks: list[str]) -> int | None:
+    """k when the side is exactly k(...) or k*(...) with one bracket closing at the end."""
+    if len(toks) < 4 or not toks[0].isdigit():
+        return None
+    i = 2 if toks[1] == "*" else 1
+    if toks[i] != "(" or toks[-1] != ")":
+        return None
+    depth = 0
+    for j in range(i, len(toks)):
+        depth += {"(": 1, ")": -1}.get(toks[j], 0)
+        if depth == 0 and j != len(toks) - 1:
+            return None   # the first bracket closes before the end: k(...) + ...
+    k = int(toks[0])
+    return k if k not in (0, 1) else None
+
+
 def parse_equation(text: str) -> Equation:
     if len(text) > MAX_CHARS:
         raise AlgebraError("too_long", "line is too long")
@@ -197,7 +214,7 @@ def parse_equation(text: str) -> Equation:
     if q.peek() is not None:
         raise AlgebraError("unreadable", f"unexpected {q.peek()!r}")
     return Equation(lhs, rhs, q.var or p.var, frozenset(p.literals | q.literals),
-                    p.division or q.division, s)
+                    p.division or q.division, s, (_bracket_factor(left_toks), _bracket_factor(right_toks)))
 
 
 def solve(eq: Equation) -> SolutionSet:
@@ -227,6 +244,22 @@ def fingerprint(eq: Equation, key: bytes) -> str:
     return hmac.new(key, canon.encode(), hashlib.sha256).hexdigest()
 
 
+def answer_key(eq: Equation, key: bytes) -> str:
+    """Keyed hash of the reduced solution. For one variable linear equations two equations are
+    equivalent exactly when they share the solution, so every restatement, scaled copy,
+    intermediate line and the final line share this key (D09). It keys the oracle counters."""
+    v = solve(eq).value
+    if v is None:
+        raise AlgebraError("unsupported", "no single solution")
+    return hmac.new(key, f"{v.numerator}/{v.denominator}".encode(), hashlib.sha256).hexdigest()
+
+
+def final_value_key(value: Fraction, key: bytes) -> str:
+    """Keyed hash of a value the student proposed on a final line, for the distinct final
+    values counter. Domain separated from answer_key."""
+    return hmac.new(key, f"final:{value.numerator}/{value.denominator}".encode(), hashlib.sha256).hexdigest()
+
+
 def protected_numbers(question: Equation) -> frozenset[Fraction]:
     """Numbers the tutor must not show: the answer, and every value on the canonical path
     a1 x + b1 = a2 x + b2  ->  (a1 - a2) x = b2 - b1  ->  x = s, except numbers already
@@ -234,6 +267,10 @@ def protected_numbers(question: Equation) -> frozenset[Fraction]:
     a1, b1, a2, b2 = question.lhs.a, question.lhs.b, question.rhs.a, question.rhs.b
     sol = solve(question).value
     path = {a1 - a2, b2 - b1, b1 - b2, a2 - a1}
+    # The divide first path (D15): k(...) = c gives (...) = c / k as a natural first step.
+    for k, other in zip(question.side_factors, (question.rhs, question.lhs)):
+        if k and other.a == 0 and (other.b / k).denominator == 1:
+            path.add(other.b / k)
     printed = {Fraction(v) for v in question.literals}
     out = {v for v in path if abs(v) not in printed} | {sol}
     return frozenset(out | {-v for v in out})
@@ -243,9 +280,10 @@ def protected_numbers(question: Equation) -> frozenset[Fraction]:
 @dataclass(frozen=True)
 class LineResult:
     index: int               # 0 based index into the student's lines
-    status: str              # "valid", "error", "unreadable"
+    status: str              # "valid", "error", "unreadable", "check" (no variable: never an error, never judged)
     error_class: str | None = None
     code: str | None = None
+    is_final_form: bool = False   # "v = k" or "k = v" after canonical forms, whatever k is
 
 
 @dataclass(frozen=True)
@@ -254,6 +292,8 @@ class Verdict:
     first_error: int | None  # index of the first wrong or unreadable line
     complete: bool           # last line is "v = s" (or "s = v") with the right s
     error_class: str | None
+    has_working: bool = False             # some valid line is neither the question restated nor a final form
+    final_values: tuple[Fraction, ...] = ()   # values proposed on judged final form lines (the student's numbers)
 
 
 def _same_side_forms(l: Equation, lhs: Lin, rhs: Lin) -> bool:
@@ -311,6 +351,20 @@ def _is_final(eq: Equation, value: Fraction) -> bool:
            (eq.rhs == Lin(Fraction(1), Fraction(0)) and eq.lhs == Lin(Fraction(0), value))
 
 
+def final_form_value(eq: Equation) -> Fraction | None:
+    """k when the line reads v = k or k = v in canonical form (x + 0 = 5, 1x = 5, 5 = x ...)."""
+    one, zero = Fraction(1), Fraction(0)
+    if eq.lhs.a == one and eq.lhs.b == zero and eq.rhs.a == zero:
+        return eq.rhs.b
+    if eq.rhs.a == one and eq.rhs.b == zero and eq.lhs.a == zero:
+        return eq.lhs.b
+    return None
+
+
+def _restates(eq: Equation, question: Equation) -> bool:
+    return _same_side_forms(eq, question.lhs, question.rhs)
+
+
 def check_lines(question: Equation, lines: list[str]) -> Verdict:
     """Check the student's lines in order against the question. The first line whose
     solution set differs from the question's is the error line; later lines are not judged."""
@@ -318,6 +372,7 @@ def check_lines(question: Equation, lines: list[str]) -> Verdict:
     prev = question
     results: list[LineResult] = []
     first_error, error_class = None, None
+    has_working, finals = False, []
     for i, text in enumerate(lines):
         try:
             eq = parse_equation(text)
@@ -329,12 +384,23 @@ def check_lines(question: Equation, lines: list[str]) -> Verdict:
             results.append(LineResult(i, "unreadable", code="unsupported"))
             first_error = i
             break
+        if eq.var is None:
+            # A substitution check such as 3(5) + 7 = 22: not a step, so never an error and
+            # never judged; judging it would make it an oracle (D06).
+            results.append(LineResult(i, "check"))
+            continue
+        final = final_form_value(eq)
+        if final is not None and final not in finals:
+            finals.append(final)
         if solve(eq) != target:
-            error_class = classify_step(prev, eq)
-            results.append(LineResult(i, "error", error_class=error_class))
+            # A final line with no working before it is a guess, not a step to diagnose.
+            error_class = "final_without_working" if final is not None and not has_working else classify_step(prev, eq)
+            results.append(LineResult(i, "error", error_class=error_class, is_final_form=final is not None))
             first_error = i
             break
-        results.append(LineResult(i, "valid"))
+        results.append(LineResult(i, "valid", is_final_form=final is not None))
+        if final is None and not _restates(eq, question):
+            has_working = True
         prev = eq
     complete = first_error is None and bool(lines) and _is_final(prev, target.value)
-    return Verdict(results, first_error, complete, error_class)
+    return Verdict(results, first_error, complete, error_class, has_working, tuple(finals))

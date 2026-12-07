@@ -15,6 +15,7 @@ from typing import Protocol
 from .algebra import AlgebraError, parse_equation
 
 MAX_READING = 120
+DEFAULT_TIMEOUT_S = 8.0
 
 
 class ProviderUnavailable(RuntimeError):
@@ -25,7 +26,8 @@ class VisionProvider(Protocol):
     model_version: str
     cost_cents_per_call: float
 
-    def read_lines(self, image: bytes, labels: list[str]) -> dict[str, str]: ...
+    def read_lines(self, image: bytes, labels: list[str], *, variant: int, timeout_s: float) -> dict[str, str]: ...
+    # variant 0 and 1 should differ (prompt wording or crop scale) so the two reads are less correlated
 
 
 class ReplyClassifier(Protocol):
@@ -39,7 +41,7 @@ class NotConfigured:
     model_version = "none"
     cost_cents_per_call = 0.0
 
-    def read_lines(self, image: bytes, labels: list[str]) -> dict[str, str]:
+    def read_lines(self, image: bytes, labels: list[str], **_: object) -> dict[str, str]:
         raise ProviderUnavailable("no vision provider is configured")
 
     def classify(self, text: str, labels: list[str]) -> str:
@@ -66,12 +68,24 @@ def _checked(answer: object, labels: list[str]) -> dict[str, str]:
     return out
 
 
-def read_twice(provider: VisionProvider, image: bytes, labels: list[str]) -> list[LineReading]:
+def _call(fn, *args, **kw):
+    """A provider call: a timeout or any provider exception becomes ProviderUnavailable, so the
+    turn answers `offline` and never guesses (D04, D19)."""
+    try:
+        return fn(*args, **kw)
+    except ProviderUnavailable:
+        raise
+    except Exception as e:  # noqa: BLE001 - every provider failure is the same outcome
+        raise ProviderUnavailable(f"provider call failed: {type(e).__name__}") from e
+
+
+def read_twice(provider: VisionProvider, image: bytes, labels: list[str],
+               timeout_s: float = DEFAULT_TIMEOUT_S) -> list[LineReading]:
     """Two independent reads per label. High: the normalised strings agree. Medium: they
     differ in writing but mean the same equation. Low: they disagree or do not parse,
     and the student is asked to confirm."""
-    first = _checked(provider.read_lines(image, labels), labels)
-    second = _checked(provider.read_lines(image, labels), labels)
+    first = _checked(_call(provider.read_lines, image, labels, variant=0, timeout_s=timeout_s), labels)
+    second = _checked(_call(provider.read_lines, image, labels, variant=1, timeout_s=timeout_s), labels)
     out = []
     for label in labels:
         parsed, codes = [], []
@@ -123,7 +137,7 @@ class KeywordClassifier:
 
 
 def classify_reply(classifier: ReplyClassifier, text: str, labels: list[str]) -> str:
-    label = classifier.classify(text, labels)
+    label = _call(classifier.classify, text, labels)
     if label not in labels and label != "unclear":
         raise ProviderUnavailable("classifier answered outside the label list")
     return label

@@ -15,6 +15,7 @@
     "operation_one_side": {"misconception": "balance_not_kept", "probe": "probe.both_sides"},
     "inverse_operation_wrong": {"misconception": "inverse_operation_confusion", "probe": "probe.how_undo_multiply"},
     "arithmetic_slip": {"misconception": null, "probe": null},
+    "final_without_working": {"misconception": null, "probe": null},
     "unclassified": {"misconception": null, "probe": "probe.open"}
   },
   "reply_labels": {
@@ -55,6 +56,7 @@
         "assess.result_retry": {"text": "Not yet. Look at your first step again.", "params": {}},
         "ask.no_answer": {"text": "I will not give the answer, but I can give you a hint or show a different example.", "params": {}},
         "mark.show_working": {"text": "Show me your working, line by line, and I will check each step.", "params": {}},
+        "mark.final_limit": {"text": "You have already checked several different final answers for this question. Show me the steps that lead to your answer and I will check each one.", "params": {}},
         "fallback.unsupported": {"text": "I can only help with one variable linear equations for now.", "params": {}},
         "fallback.try_again": {"text": "Let us look at this a different way. Try the first step again.", "params": {}}
       }

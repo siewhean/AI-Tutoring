@@ -44,6 +44,18 @@ ENVELOPE_CTX = {
                 "return.try_original",
                 "assess.transfer",
             ],
+            # Param types per slot, as in the content pack (validator rule card_params, D12).
+            "params": {
+                "ack.correct_step": {},
+                "fallback.unsupported": {},
+                "hint.inverse_operation": {},
+                "probe.why_operation": {"line": "int"},
+                "example.equation": {"a": "int", "b": "int", "c": "int", "v": "var"},
+                "example.step_subtract": {"b": "int"},
+                "example.balance": {"a": "int", "b": "int", "c": "int", "v": "var"},
+                "return.try_original": {},
+                "assess.transfer": {"a": "int", "b": "int", "c": "int", "v": "var"},
+            },
         }
     },
 }
@@ -80,7 +92,7 @@ def envelope(purpose, actions, **over):
 DIAGNOSE = envelope("diagnose", [
     {"type": "POINT", "start_ms": 0, "duration_ms": 600, "target_id": "line-b"},
     {"type": "CIRCLE", "start_ms": 700, "duration_ms": 900, "target_id": "line-b"},
-    {"type": "ASK", "start_ms": 1700, "duration_ms": 2500, "checkpoint_id": "cp-1", "card": card("probe.why_operation")},
+    {"type": "ASK", "start_ms": 1700, "duration_ms": 2500, "checkpoint_id": "cp-1", "card": card("probe.why_operation", line=2)},
     {"type": "WAIT", "start_ms": 4300, "checkpoint_id": "cp-1", "accepted_inputs": ["ink", "text"]},
 ])
 
@@ -108,7 +120,7 @@ HINT = envelope("hint", [
     {"type": "POINT", "start_ms": 0, "duration_ms": 600, "target_id": "line-b"},
     {"type": "WRITE", "start_ms": 700, "duration_ms": 1500, "region_id": "rgn-ex-1", "placement": "concept_note",
      "card": card("hint.inverse_operation")},
-    {"type": "ASK", "start_ms": 2300, "duration_ms": 1500, "checkpoint_id": "cp-4", "card": card("probe.why_operation")},
+    {"type": "ASK", "start_ms": 2300, "duration_ms": 1500, "checkpoint_id": "cp-4", "card": card("probe.why_operation", line=2)},
     {"type": "WAIT", "start_ms": 3900, "checkpoint_id": "cp-4", "accepted_inputs": ["ink", "voice", "text"]},
 ])
 
@@ -163,8 +175,12 @@ ENVELOPE_CASES = [
     ("param_long_string", mutate(EXAMPLE, lambda d: d["actions"][0]["card"]["params"].update(v="the answer")), "schema"),
     ("param_out_of_range", mutate(EXAMPLE, lambda d: d["actions"][0]["card"]["params"].update(a=99999)), "schema"),
     ("acknowledge_with_ask", mutate(ACK, lambda d: (d["actions"].extend([
-        {"type": "ASK", "start_ms": 2000, "duration_ms": 10, "checkpoint_id": "cp-9", "card": card("probe.why_operation")},
+        {"type": "ASK", "start_ms": 2000, "duration_ms": 10, "checkpoint_id": "cp-9", "card": card("probe.why_operation", line=2)},
         {"type": "WAIT", "start_ms": 2100, "checkpoint_id": "cp-9", "accepted_inputs": ["ink"]}]), renumber(d))), "purpose_action"),
+    # Card params checked against the pack (D12).
+    ("card_missing_param", mutate(EXAMPLE, lambda d: d["actions"][0]["card"]["params"].pop("c")), "card_params"),
+    ("card_extra_param", mutate(DIAGNOSE, lambda d: d["actions"][2]["card"]["params"].update(answer=5)), "card_params"),
+    ("card_param_type", mutate(EXAMPLE, lambda d: d["actions"][0]["card"]["params"].update(v=7)), "card_params"),
 ]
 
 STROKE = {
@@ -202,6 +218,22 @@ EVIDENCE_CASES = [
 ]
 
 
+VERDICT = {
+    "verdict_id": "v-9", "turn_id": "turn-9", "item_id": "transfer-2-4-12", "item_version": "1",
+    "concept_id": "math.algebra.linear.inverse_ops", "assessment_type": "transfer", "independent": True,
+    "assistance_count": 0, "assistance_source": "server_ledger", "verdict": "correct", "verification": "verified",
+    "policy_version": "policy-0.1", "rubric_version": "1",
+}
+TURN_RESPONSE = {"envelope": ACK, "verdict": VERDICT}
+VERDICT_CASES = [
+    ("ok_with_verdict", TURN_RESPONSE, "ok"),
+    ("ok_envelope_only", {"envelope": ACK}, "ok"),
+    ("independent_but_assisted", mutate(TURN_RESPONSE, lambda r: r["verdict"].update(assistance_count=1)), "schema"),
+    ("answer_field_added", mutate(TURN_RESPONSE, lambda r: r["verdict"].update(answer="5")), "schema"),
+    ("ui_assistance_source", mutate(TURN_RESPONSE, lambda r: r["verdict"].update(assistance_source="ui")), "schema"),
+]
+
+
 def write(kind, name, context, doc, expect):
     path = OUT / kind / f"{name}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -210,7 +242,7 @@ def write(kind, name, context, doc, expect):
 
 
 def main():
-    for kind in ("envelope", "stroke", "evidence"):
+    for kind in ("envelope", "stroke", "evidence", "verdict"):
         for old in (OUT / kind).glob("*.json"):
             old.unlink()
     for name, doc, expect in ENVELOPE_CASES:
@@ -219,7 +251,10 @@ def main():
         write("stroke", name, {}, doc, expect)
     for name, doc, expect in EVIDENCE_CASES:
         write("evidence", name, EVIDENCE_CTX, doc, expect)
-    print(f"wrote {len(ENVELOPE_CASES)} envelope, {len(STROKE_CASES)} stroke, {len(EVIDENCE_CASES)} evidence fixtures")
+    for name, doc, expect in VERDICT_CASES:
+        write("verdict", name, {}, doc, expect)
+    print(f"wrote {len(ENVELOPE_CASES)} envelope, {len(STROKE_CASES)} stroke, {len(EVIDENCE_CASES)} evidence, "
+          f"{len(VERDICT_CASES)} verdict fixtures")
 
 
 if __name__ == "__main__":

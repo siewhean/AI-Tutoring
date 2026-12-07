@@ -78,7 +78,9 @@ class Pack:
 
     def cards_ctx(self) -> dict[str, dict[str, Any]]:
         """The shape contracts.validate expects."""
-        return {cid: {"version": c["version"], "slots": sorted(c["slots"])} for cid, c in self.doc["cards"].items()}
+        return {cid: {"version": c["version"], "slots": sorted(c["slots"]),
+                      "params": {slot: dict(spec["params"]) for slot, spec in c["slots"].items()}}
+                for cid, c in self.doc["cards"].items()}
 
     def slot_params(self, card_id: str, slot: str) -> dict[str, str]:
         return self.doc["cards"][card_id]["slots"][slot]["params"]

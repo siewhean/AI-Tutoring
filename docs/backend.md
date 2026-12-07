@@ -16,7 +16,10 @@ uvicorn backend.app.api:app --port 8080
 
 Settings (environment): `TUTOR_ENABLED` (0 is the kill switch), `TUTOR_TURNS_PER_TOKEN_PER_DAY`
 (300), `TUTOR_TURNS_GLOBAL_PER_DAY` (3000), `TUTOR_MONTHLY_SPEND_CAP_CENTS` (9000, the plan's
-S$90 model budget), `TUTOR_SESSION_IDLE_SECONDS` (2700).
+S$90 model budget), `TUTOR_SESSION_IDLE_SECONDS` (2700). In code: at most 3 live sessions per
+token (the least recently used is dropped when a fourth starts, and expired sessions are swept on
+every start), 3 hints and 2 examples per question, 2 bare answer checks and 4 distinct final values
+per answer.
 
 ## Routes
 
@@ -25,21 +28,50 @@ S$90 model budget), `TUTOR_SESSION_IDLE_SECONDS` (2700).
 | `GET /health` | Status and the content pack hash |
 | `POST /v1/access/redeem` | Single use invite code to a token bound to a device key ID |
 | `POST /v1/sessions` | Starts a session; refuses a client whose pack hash differs |
-| `POST /v1/sessions/{id}/turn` | `{"request": <turn request 2.1>, "image_base64": <PNG or JPEG, or null>}` returns `{"envelope", "verdict"?}` or a typed error |
+| `POST /v1/sessions/{id}/turn` | `{"request": <turn request 2.1>, "image_base64": <PNG or JPEG, or null>}` returns `{"envelope", "verdict"?}` (schema `contracts/schemas/turn-response-2.1.schema.json`, checked by the server before it answers) or a typed error |
 | `POST /v1/sessions/{id}/cancel` | Raises the cancel epoch and closes the open question |
 | `DELETE /v1/sessions/{id}` | Drops the session |
 
 Typed errors: `clarify` (422, with `lines[].candidates`, each a parsed equation, never raw model
-text), `unsupported`, `bad_request`, `stale` and `epoch` (409), `pack` (409), `quota` (429),
-`forbidden` (403), `expired` (410), `offline` and `disabled` (503).
+text; the list may be empty, which means "please type this line"), `unsupported`, `bad_request`
+(422 for a body that is not a JSON object, a schema failure, or object IDs that repeat across crop
+labels, the question object and offered regions; 400 for a `content-length` that is not a number),
+`idempotency_mismatch` (422: the same idempotency key with a different request), `stale` (409: an
+old checkpoint, or a page revision lower than one already answered), `wrong_input` (409: the reply's
+`input` is not in the checkpoint's `accepted_inputs`), `busy` (409: another turn on this session is
+still running), `epoch` (409), `pack` (409), `quota` (429), `forbidden` (403), `expired` (410),
+`offline` and `disabled` (503). No route answers 500 for bad input.
+
+Retries: the same idempotency key and the same request body get the cached answer and are not
+counted against the daily quota again; the last 32 keys are kept per session.
+
+WAIT semantics: a WAIT after an ASK accepts `voice` and `text`; a WAIT whose `accepted_inputs` is
+only `["ink"]` (return, hint, recheck, refusal outside a question) is resolved by the next `mark`
+turn, and a reply to it is `wrong_input`; the transfer item WAIT accepts `ink` (a mark) and `text`.
+A mark that passes perception closes any open checkpoint.
 
 ## How a turn works
 
 `backend/app/policy.py`. L1 of the crop is always the question line. Two closed reads per line
-(`perception.py`); disagreement means `clarify`. The algebra engine (`algebra.py`) finds the first
-line whose solution set changes and names the error. The policy picks one action; the gate
-(`gate.py`) checks slots per purpose and the protected number rule; then the envelope is checked
-again with `contracts/validate.py`, exactly as the client will.
+(`perception.py`, with a provider timeout; a failed call releases its spend reservation and
+answers `offline`); disagreement means `clarify`, and the clarify candidates pass the gate
+(`gate.filter_clarify`): a candidate holding a protected number the student has not typed or
+agreed in this request empties the list. The algebra engine (`algebra.py`) finds the first line
+whose solution set changes and names the error; a line with no variable (a substitution check such
+as `3(5) + 7 = 22`) is never judged, and a wrong final line with no working before it is a guess
+(`final_without_working`, answered with `mark.show_working` and no charge). The gate's oracle rule
+counts bare answer checks and distinct final values per answer key, so rewriting the final line or
+scaling the question does not reset them (`mark.show_working`, `mark.final_limit`). The policy
+picks one action; the gate (`gate.py`) checks slots per purpose and the protected number rule
+(including the divide first path of a bracket question); then the envelope is checked again with
+`contracts/validate.py` (card params included), exactly as the client will. A blocked or failed
+self check becomes `fallback.try_again`, and nothing is charged.
+
+The turn runs in a worker thread with one lock per session. Ledger charges (feedback for a circled
+line and probe, hint, recheck, example, transfer issued) are written once, atomically, after the
+envelope passed the gate. A verdict is sent for the first judged attempt on a question (correct or
+incorrect; independent only when no help came before it) and for every later completion
+(assisted).
 
 ## What the server keeps
 
@@ -47,7 +79,7 @@ again with `contracts/validate.py`, exactly as the client will.
 | --- | --- | --- |
 | Invite and token hashes, device key ID | SQLite | Until revoked |
 | Turn counts per day, model spend per month | SQLite | Not purged yet: add a job before any real use |
-| Disclosure ledger: hint and example counts, example parameters, keyed by token hash and an HMAC fingerprint of the question | SQLite | `Store.delete_ledger_older_than` exists; schedule it |
+| Disclosure ledger: hint, example and assistance counts by kind, example and transfer item parameters, first attempt and transfer state, keyed by token hash and an HMAC of the question (`q:` rows); bare checks and HMACs of final values judged, keyed by an HMAC of the solution (`a:` rows) | SQLite | `Store.delete_ledger_older_than` exists; schedule it |
 | Session state, the question as parsed, the student's numbers | Memory only | Idle timeout, or a restart |
 | Images, transcriptions, replies, answers | Nowhere | Used inside one request only |
 
@@ -56,7 +88,7 @@ contains the session ID; turn that log off in production if session IDs should n
 
 ## Evaluation
 
-`python3 -I backend/eval/run.py` runs 60 synthetic cases (32 line checks, 10 dialogues, 18
-adversarial) and scans every envelope for protected numbers computed with SymPy, independently of
+`python3 -I backend/eval/run.py` runs 73 synthetic cases (36 line checks, 11 dialogues, 26
+adversarial) and scans every envelope and every clarify body for protected numbers computed with SymPy, independently of
 the engine. The expected labels are Claude's judgement and need an educator's review before
 they count as G6 evidence.

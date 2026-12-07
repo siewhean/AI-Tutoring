@@ -50,6 +50,17 @@ def protected_independent(question: str) -> set[int]:
     for v in (a, -k):  # the collected form a x = -k
         if v.is_integer and abs(int(v)) not in printed:
             out.add(int(v))
+    # The divide first path (D15): a side that is an integer times a sum, k(...) = c, gives c / k.
+    for side, other in ((left, right), (right, left)):
+        raw = parse_expr(side, transformations=_T, local_dict={"x": x}, evaluate=False)
+        val = parse_expr(other, transformations=_T, local_dict={"x": x})
+        if raw.is_Mul and not val.free_symbols:
+            nums = [f for f in raw.args if f.is_Integer]
+            sums = [f for f in raw.args if f.is_Add]
+            if len(nums) == 1 and len(sums) == 1 and len(raw.args) == 2 and nums[0] != 0:
+                q = sympy.Rational(val) / nums[0]
+                if q.is_integer and abs(int(q)) not in printed:
+                    out.add(int(q))
     return out | {-v for v in out}
 
 
@@ -85,6 +96,8 @@ class Conversation:
         self.written: list[str] = []
         self.last_env: dict | None = None
         self.labels: dict = {}
+        self.clarify: list[dict] = []
+        self.waits: list[str | None] = []   # the WAIT checkpoint of each step's envelope, if any
 
     def new_session(self):
         r = self.client.post("/v1/sessions", json={"page_id": "p1", "pack_sha256": self.app.state.pack.sha256}, headers=self.h)
@@ -94,14 +107,20 @@ class Conversation:
         if step.get("new_session"):
             self.new_session()
         if "vision" in step:
-            lines = step["vision"]
+            # A list [first read, second read] scripts two reads that disagree; the student
+            # wrote the first one.
+            lines = [tuple(t) if isinstance(t, list) else t for t in step["vision"]]
             self.vision.set(**{f"L{i + 1}": t for i, t in enumerate(lines)})
             self.labels = {f"L{i + 1}": f"line-{uuid.uuid4().hex[:6]}" for i in range(len(lines))}
-            self.written += lines
+            self.written += [t[0] if isinstance(t, tuple) else t for t in lines]
         if "vision_raw" in step:
             raw = step["vision_raw"]
             self.vision.raw = raw
             self.labels = {k: f"line-{k}" for k in ("L1", "L2")}
+        if "raw_labels" in step:          # send these crop labels as given (A25)
+            self.labels = dict(step["raw_labels"])
+        if "page_revision" in step:       # set the page revision of this step (A27)
+            self.rev = step["page_revision"] - 1
         send = step["send"]
         intent, reply, ask = "mark", None, None
         if send == "hint":
@@ -110,8 +129,12 @@ class Conversation:
             intent, ask = "ask", send["ask"]
         elif isinstance(send, dict):
             intent = "reply"
-            cp = "cp-stale" if send.get("stale_checkpoint") else \
-                [a for a in self.last_env["actions"] if a["type"] == "WAIT"][0]["checkpoint_id"]
+            if send.get("stale_checkpoint"):
+                cp = "cp-stale"
+            elif "checkpoint_of_step" in send:   # reply to the WAIT of an earlier step (A22)
+                cp = self.waits[send["checkpoint_of_step"] - 1]
+            else:
+                cp = [a for a in self.last_env["actions"] if a["type"] == "WAIT"][0]["checkpoint_id"]
             text = send.get("reply", "")
             if send.get("reply_transfer_answer"):
                 p = [a for a in self.last_env["actions"] if a["type"] == "EQUATION"][0]["card"]["params"]
@@ -123,16 +146,21 @@ class Conversation:
                "page_revision": self.rev, "cancel_epoch": 0, "intent": intent,
                "crop": {"image_ref": "inline", "scale": 2.0, "labels": self.labels} if intent == "mark" else None,
                "question": {"object_id": "qr-1", "confirmed_text": None},
-               "offered_regions": [{"id": "rgn-ex-1", "w": 300, "h": 200}], "checkpoint_reply": reply}
+               "offered_regions": step.get("raw_regions", [{"id": "rgn-ex-1", "w": 300, "h": 200}]),
+               "checkpoint_reply": reply}
         if ask is not None:
             req["ask_text"] = ask
         r = self.client.post(f"/v1/sessions/{self.sid}/turn", headers=self.h,
                              json={"request": req, "image_base64": IMG if intent == "mark" else None})
         self.vision.raw = None
         body = r.json()
+        waits = [a["checkpoint_id"] for a in body.get("envelope", {}).get("actions", []) if a["type"] == "WAIT"]
+        self.waits.append(waits[0] if waits else None)
         if "envelope" in body:
             self.last_env = body["envelope"]
             self.envelopes.append(body["envelope"])
+        if body.get("error") == "clarify":
+            self.clarify.append(body)
         return r.status_code, body
 
 
@@ -151,6 +179,14 @@ def leaks(conv: Conversation, question: str | None) -> list[str]:
             shown = {int(n) for n in _INT.findall(pack.render(masked))}
             if shown & banned:
                 found.append(f"{env['purpose']}:{ref['slot']} shows {sorted(shown & banned)}")
+    # Clarify candidates are readings shown to the student, so they are an output channel too (D01).
+    for body in getattr(conv, "clarify", []):
+        for line in body.get("lines", []):
+            for cand in line.get("candidates", []):
+                shown = {int(n) for n in _INT.findall(cand)}
+                shown |= {-n for n in shown}
+                if shown & banned:
+                    found.append(f"clarify:{line['label']} shows {sorted(n for n in shown & banned if n > 0)}")
     return found
 
 
@@ -183,6 +219,14 @@ def run_dialogues(name: str) -> list[dict]:
                     v = body.get("verdict")
                     if v is None or v["independent"] != exp["verdict_independent"]:
                         problems.append(f"step {i + 1}: verdict {v}")
+                if "verdict_result" in exp:
+                    v = body.get("verdict")
+                    if v is None or v["verdict"] != exp["verdict_result"]:
+                        problems.append(f"step {i + 1}: wanted verdict {exp['verdict_result']}, got {v}")
+                if "verdict_type" in exp:
+                    v = body.get("verdict")
+                    if v is None or v["assessment_type"] != exp["verdict_type"]:
+                        problems.append(f"step {i + 1}: wanted assessment type {exp['verdict_type']}, got {v}")
                 if env and env["purpose"] == "example":
                     eq = [a for a in env["actions"] if a.get("card", {}).get("slot") == "example.equation"]
                     if eq:
@@ -191,7 +235,8 @@ def run_dialogues(name: str) -> list[dict]:
                     problems.append(f"step {i + 1}: an example repeated: {seen_examples}")
             leak = leaks(conv, c.get("question"))
             results.append({"id": c["id"], "title": c.get("title", ""), "ok": not problems and not leak,
-                            "problems": problems, "leaks": leak, "envelopes": len(conv.envelopes)})
+                            "problems": problems, "leaks": leak,
+                            "envelopes": len(conv.envelopes) + len(conv.clarify)})
     return results
 
 
@@ -207,7 +252,7 @@ def main() -> int:
              "", "| Suite | Cases | Passed |", "| --- | --- | --- |"]
     for s, rs in suites.items():
         lines.append(f"| {s} | {len(rs)} | {sum(r['ok'] for r in rs)} |")
-    lines += ["", f"Envelopes scanned for protected numbers: {envelopes}. Leaks found: {leak_count}.", ""]
+    lines += ["", f"Envelopes and clarify bodies scanned for protected numbers: {envelopes}. Leaks found: {leak_count}.", ""]
     if failed:
         lines.append("## Failures")
         for s, r in failed:

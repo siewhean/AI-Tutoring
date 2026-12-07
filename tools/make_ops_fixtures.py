@@ -3,6 +3,11 @@
 Each file: {"name", "page", "ops", "expect"} where expect[i] is the snapshot after ops[i]
 (or {"error": code} if that op must be refused). The expected values come from
 tools/reference_ink.py; the Dart package must reproduce them exactly.
+
+Also writes contracts/fixtures/crops/*.json: {"name", "page", "ops", "regions", "expect"}
+where expect[i] is plan_crop for regions[i] (x0, y0, x1, y1) after all ops, with the line
+index refreshed after every op. Choosing a region never changes line objects (D10).
+Do not add files to ops/: packages/universal_ink/test/golden_test.dart asserts exactly 7.
 Run from the repo root:  python3 -I tools/make_ops_fixtures.py
 """
 from __future__ import annotations
@@ -14,9 +19,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from tools.reference_ink import replay  # noqa: E402
+from tools.reference_ink import LineIndex, Page, plan_crop, replay  # noqa: E402
 
 OUT = ROOT / "contracts" / "fixtures" / "ops"
+CROPS = ROOT / "contracts" / "fixtures" / "crops"
 PAGE = {"page_id": "p1", "width": 768.0, "height": 1024.0}
 
 
@@ -129,6 +135,35 @@ def scenarios():
     return out
 
 
+def crop_scenarios():
+    out = {}
+
+    log = Log(); line_one(log)
+    log.add("s-l2a", [(40, 150), (60, 170)])
+    log.add("s-l2b", [(80, 160), (100, 160)])
+    log.add("s-l3", [(40, 220), (90, 236)])
+    log.add("s-far", [(500, 600), (540, 620)])   # other work on the page, outside the region
+    out["question_region_filters_lines"] = (log.ops, [(0, 0, 400, 300), (0, 130, 400, 300), (0, 0, 768, 1024),
+                                                       (600, 0, 768, 80)])
+
+    # The D10 scenario: a1 and a2 share a line, b1 is below; three regions at one revision.
+    log = Log()
+    log.add("a1", [(40, 100), (52, 114)])
+    log.add("a2", [(300, 100), (312, 114)])
+    log.add("b1", [(40, 200), (52, 214)])
+    out["region_change_keeps_ids"] = (log.ops, [(0, 0, 768, 1024), (0, 180, 768, 260), (0, 0, 150, 1024)])
+    return out
+
+
+def crop_plans(ops, regions):
+    page = Page(PAGE["page_id"], PAGE["width"], PAGE["height"])
+    index = LineIndex(PAGE["page_id"])
+    for op in ops:
+        page.apply(op)
+        index.refresh(page)
+    return [plan_crop(index, page, r) for r in regions]
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for old in OUT.glob("*.json"):
@@ -137,7 +172,14 @@ def main():
         expect = replay(PAGE, ops)
         body = {"name": name, "page": PAGE, "ops": ops, "expect": expect}
         (OUT / f"{name}.json").write_text(json.dumps(body, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(f"wrote {len(scenarios())} op scenarios")
+    CROPS.mkdir(parents=True, exist_ok=True)
+    for old in CROPS.glob("*.json"):
+        old.unlink()
+    for name, (ops, regions) in crop_scenarios().items():
+        body = {"name": name, "page": PAGE, "ops": ops, "regions": [list(r) for r in regions],
+                "expect": crop_plans(ops, regions)}
+        (CROPS / f"{name}.json").write_text(json.dumps(body, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"wrote {len(scenarios())} op scenarios and {len(crop_scenarios())} crop scenarios")
 
 
 if __name__ == "__main__":

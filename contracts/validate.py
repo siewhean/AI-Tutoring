@@ -10,6 +10,7 @@ can assert on the reason, not only on failure.
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping
@@ -75,7 +76,10 @@ def _live(obj: Mapping[str, Any], revision: int) -> bool:
 
 def validate_envelope(event: Mapping[str, Any], ctx: Mapping[str, Any]) -> None:
     """ctx keys: page_id, page_revision, cancel_epoch, pack_sha256,
-    objects {id: {kind, created_rev, invalidated_rev}}, cards {id: {version, slots}}."""
+    objects {id: {kind, created_rev, invalidated_rev}},
+    cards {id: {version, slots, params?}} where params, when present, maps every slot to its
+    param types {name: "int" | "var" | "position"}; a card reference must then carry exactly
+    those params with values of those types (code card_params)."""
     check_schema("lesson-event-2.1.schema.json", event)
 
     if event["page_id"] != ctx["page_id"] or event["page_revision"] != ctx["page_revision"]:
@@ -129,6 +133,8 @@ def validate_envelope(event: Mapping[str, Any], ctx: Mapping[str, Any]) -> None:
             card = cards.get(ref["id"])
             if card is None or card["version"] != ref["version"] or ref["slot"] not in card["slots"]:
                 raise ContractError("unknown_card", f"{ref['id']} v{ref['version']} {ref['slot']}")
+            if "params" in card:
+                _check_card_params(ref, card["params"].get(ref["slot"], {}))
 
         if kind == "ASK":
             nxt = actions[i + 1] if i + 1 < len(actions) else None
@@ -140,6 +146,36 @@ def validate_envelope(event: Mapping[str, Any], ctx: Mapping[str, Any]) -> None:
 
     if purpose not in TERMINAL_PURPOSES and actions[-1]["type"] != "WAIT":
         raise ContractError("group_end", f"a {purpose} group must end with WAIT")
+
+
+_VAR = re.compile(r"^[a-z]$")
+
+
+def _check_card_params(ref: Mapping[str, Any], spec: Mapping[str, str]) -> None:
+    """A renderer given a missing param shows a raw placeholder, and an extra one is a channel
+    the pack did not approve (D12). Same key set, and each value of its declared type."""
+    params = ref["params"]
+    slot = ref["slot"]
+    if set(params) != set(spec):
+        raise ContractError("card_params", f"{slot}: params {sorted(params)} but the pack declares {sorted(spec)}")
+    for name, kind in spec.items():
+        v = params[name]
+        if kind in ("int", "position"):
+            if not isinstance(v, int) or isinstance(v, bool):
+                raise ContractError("card_params", f"{slot}.{name} must be an integer")
+        elif kind == "var":
+            if not isinstance(v, str) or not _VAR.match(v):
+                raise ContractError("card_params", f"{slot}.{name} must be one lower case letter")
+        else:
+            raise ContractError("card_params", f"{slot}.{name} has unknown type {kind}")
+
+
+def validate_turn_response(body: Mapping[str, Any], ctx: Mapping[str, Any] | None = None) -> None:
+    """The turn route's 200 body: {envelope, verdict?}. The verdict is checked by the
+    turn-response schema; the envelope by validate_envelope when a context is given."""
+    check_schema("turn-response-2.1.schema.json", body)
+    if ctx is not None:
+        validate_envelope(body["envelope"], ctx)
 
 
 def validate_stroke(stroke: Mapping[str, Any]) -> None:

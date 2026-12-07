@@ -7,13 +7,12 @@ without storing the question itself.
 from __future__ import annotations
 
 import hashlib
-import json
 import secrets
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS invites (code_hash TEXT PRIMARY KEY, created REAL NOT NULL, redeemed REAL);
@@ -31,25 +30,20 @@ def _h(secret: str) -> str:
     return hashlib.sha256(secret.encode()).hexdigest()
 
 
-@dataclass
-class LedgerEntry:
-    hints: int = 0
-    assistance: int = 0
-    bare_checks: int = 0
-    verdicts: int = 0
-    examples: list[dict] = field(default_factory=list)
-    assessed: bool = False
-
-    def to_json(self) -> str:
-        return json.dumps(self.__dict__, sort_keys=True)
-
-
 class Store:
     def __init__(self, path: Path | str) -> None:
         self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(SCHEMA)
         self._lock = threading.Lock()
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Ledger keys gained a prefix: "q:" for a question key, "a:" for an answer key (D09).
+        Rows written before that are question rows. Running this twice changes nothing."""
+        with self._lock:
+            self._db.execute("UPDATE ledger SET fingerprint = 'q:' || fingerprint "
+                             "WHERE fingerprint NOT LIKE 'q:%' AND fingerprint NOT LIKE 'a:%'")
 
     # invites and tokens -------------------------------------------------------
     def create_invites(self, n: int) -> list[str]:
@@ -72,7 +66,8 @@ class Store:
 
     def token_hash_if_valid(self, token: str) -> str | None:
         th = _h(token)
-        row = self._db.execute("SELECT revoked FROM tokens WHERE token_hash = ?", (th,)).fetchone()
+        with self._lock:
+            row = self._db.execute("SELECT revoked FROM tokens WHERE token_hash = ?", (th,)).fetchone()
         return th if row is not None and row[0] == 0 else None
 
     def revoke(self, token_hash: str) -> None:
@@ -102,21 +97,41 @@ class Store:
                              "DO UPDATE SET cents = cents + excluded.cents", (month, cents))
             return True
 
+    def release_spend(self, month: str, cents: float) -> None:
+        """Give back a reservation for a call that failed (D19)."""
+        with self._lock:
+            self._db.execute("UPDATE spend_month SET cents = MAX(0, cents - ?) WHERE month = ?", (cents, month))
+
     def spent(self, month: str) -> float:
-        row = self._db.execute("SELECT cents FROM spend_month WHERE month = ?", (month,)).fetchone()
+        with self._lock:
+            row = self._db.execute("SELECT cents FROM spend_month WHERE month = ?", (month,)).fetchone()
         return row[0] if row else 0.0
 
     # disclosure ledger --------------------------------------------------------
-    def ledger(self, token_hash: str, fingerprint: str) -> LedgerEntry:
-        row = self._db.execute("SELECT doc FROM ledger WHERE token_hash = ? AND fingerprint = ?",
-                               (token_hash, fingerprint)).fetchone()
-        return LedgerEntry(**json.loads(row[0])) if row else LedgerEntry()
-
-    def save_ledger(self, token_hash: str, fingerprint: str, entry: LedgerEntry) -> None:
+    # Documents are opaque JSON here; backend/app/ledger.py owns their shape.
+    def ledger_doc(self, token_hash: str, fingerprint: str) -> str | None:
         with self._lock:
-            self._db.execute("INSERT INTO ledger VALUES (?, ?, ?, ?) ON CONFLICT(token_hash, fingerprint) "
-                             "DO UPDATE SET doc = excluded.doc, updated = excluded.updated",
-                             (token_hash, fingerprint, entry.to_json(), time.time()))
+            row = self._db.execute("SELECT doc FROM ledger WHERE token_hash = ? AND fingerprint = ?",
+                                   (token_hash, fingerprint)).fetchone()
+        return row[0] if row else None
+
+    def update_ledger(self, token_hash: str, fingerprint: str, fn: Callable[[str | None], str]) -> None:
+        """Read, modify and write one ledger row in a single BEGIN IMMEDIATE transaction (D14).
+        The store lock serialises threads sharing this connection; BEGIN IMMEDIATE serialises
+        processes sharing the file."""
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._db.execute("SELECT doc FROM ledger WHERE token_hash = ? AND fingerprint = ?",
+                                       (token_hash, fingerprint)).fetchone()
+                doc = fn(row[0] if row else None)
+                self._db.execute("INSERT INTO ledger VALUES (?, ?, ?, ?) ON CONFLICT(token_hash, fingerprint) "
+                                 "DO UPDATE SET doc = excluded.doc, updated = excluded.updated",
+                                 (token_hash, fingerprint, doc, time.time()))
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+            self._db.execute("COMMIT")
 
     def delete_ledger_older_than(self, seconds: float) -> int:
         with self._lock:

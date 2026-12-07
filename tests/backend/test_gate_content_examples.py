@@ -120,6 +120,10 @@ def test_leak_scanner_can_fail():
     assert evalrun.leaks(FakeConv, "3x + 7 = 22")
     FakeConv.written = ["3x + 7 = 22", "x = 5"]
     assert not evalrun.leaks(FakeConv, "3x + 7 = 22")
+    # A clarify body is an output channel too (D01).
+    FakeConv.envelopes, FakeConv.written = [], ["3x + 7 = 22", "x = 6"]
+    FakeConv.clarify = [{"error": "clarify", "lines": [{"label": "L3", "candidates": ["x=6", "x=5"], "problem": "unsure"}]}]
+    assert evalrun.leaks(FakeConv, "3x + 7 = 22")
     assert evalrun.protected_independent("3x + 7 = 22") == {5, -5, 15, -15}
 
 

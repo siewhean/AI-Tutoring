@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from contracts.validate import (ContractError, validate_envelope, validate_evidence,
+from contracts.validate import (ContractError, check_schema, validate_envelope, validate_evidence,
                                 validate_stroke)
 
 FIX = Path(__file__).resolve().parents[2] / "contracts" / "fixtures"
@@ -18,11 +18,13 @@ def run(kind, fx):
         validate_envelope(fx["doc"], fx["context"])
     elif kind == "stroke":
         validate_stroke(fx["doc"])
+    elif kind == "verdict":
+        check_schema("turn-response-2.1.schema.json", fx["doc"])
     else:
         validate_evidence(fx["doc"], set(fx["context"]["earlier_event_ids"]))
 
 
-@pytest.mark.parametrize("kind", ["envelope", "stroke", "evidence"])
+@pytest.mark.parametrize("kind", ["envelope", "stroke", "evidence", "verdict"])
 def test_every_fixture_gives_its_expected_result(kind):
     cases = load(kind)
     assert cases, f"no {kind} fixtures"

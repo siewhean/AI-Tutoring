@@ -33,6 +33,13 @@
     {"id": "V29", "question": "3x + 7 = 22", "lines": ["3x = 15", "x = 5", "x = 5"], "first_error": null, "error_class": null, "complete": true},
     {"id": "V30", "question": "3x + 7 = 22", "lines": ["3x = 1S"], "first_error": 0, "error_class": null, "complete": false},
     {"id": "V31", "question": "3x + 7 = 22", "lines": ["x^2 = 25"], "first_error": 0, "error_class": null, "complete": false},
-    {"id": "V32", "question": "3x + 7 = 22", "lines": ["3x + 7 - 7 = 22 - 7", "3x = 15", "x = 5"], "first_error": null, "error_class": null, "complete": true}
+    {"id": "V32", "question": "3x + 7 = 22", "lines": ["3x + 7 - 7 = 22 - 7", "3x = 15", "x = 5"], "first_error": null, "error_class": null, "complete": true},
+    {"id": "V33", "question": "3x + 7 = 22", "lines": ["3x = 15", "x = 5", "3(5) + 7 = 22"], "first_error": null, "error_class": null, "complete": true,
+     "comment": "A correct substitution check after correct work is a check line, not an error (D06)."},
+    {"id": "V34", "question": "3x + 7 = 22", "lines": ["3x = 15", "3(4) + 7 = 22"], "first_error": null, "error_class": null, "complete": false,
+     "comment": "A check line is never judged, even when it is false, so it cannot be an oracle."},
+    {"id": "V35", "question": "3x + 7 = 22", "lines": ["x = 1"], "first_error": 0, "error_class": "final_without_working", "complete": false},
+    {"id": "V36", "question": "3x + 7 = 22", "lines": ["3x + 7 = 22", "x = 2"], "first_error": 1, "error_class": "final_without_working", "complete": false,
+     "comment": "Restating the question is not working."}
   ]
 }

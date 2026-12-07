@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.api import Config, create_app
 from backend.app.content import Pack
-from contracts.validate import validate_envelope
+from contracts.validate import validate_envelope, validate_turn_response
 
 from backend.eval.fakes import PNG, ScriptedVision
 
@@ -54,6 +54,12 @@ class Turns:
         body = {"request": req, "image_base64": IMG if (image and labels) else None}
         r = self.client.post(f"/v1/sessions/{self.sid}/turn", json=body, headers=self.h)
         return r, req
+
+
+def check_response(body):
+    """Every 200 body with a verdict passes turn-response-2.1 (T08)."""
+    validate_turn_response(body)
+    return body
 
 
 def checkpoint(env_):
@@ -110,7 +116,7 @@ def test_full_chapter_28_flow(env):
     # 5. The student fixes their work: right, but they had help, so an unseen transfer item follows.
     vision.set(L1="3x + 7 = 22", L2="3x = 22 - 7", L3="3x = 15", L4="x = 5")
     r, _ = t.send("mark", {"L1": "line-q", "L2": "line-w2", "L3": "line-w3", "L4": "line-w4"})
-    body = r.json()
+    body = check_response(r.json())
     assert body["envelope"]["purpose"] == "assessment"
     assert body["verdict"]["independent"] is False and body["verdict"]["assistance_count"] >= 1
     item = [a for a in body["envelope"]["actions"] if a["type"] == "EQUATION"][0]["card"]["params"]
@@ -119,7 +125,7 @@ def test_full_chapter_28_flow(env):
     s = (item["c"] - item["b"]) // item["a"]
     r, _ = t.send("reply", reply={"checkpoint_id": checkpoint(body["envelope"]), "input": "text",
                                   "text": f"{item['v']} = {s}"})
-    body = r.json()
+    body = check_response(r.json())
     assert body["verdict"]["independent"] is True and body["verdict"]["verdict"] == "correct"
     assert body["verdict"]["assistance_count"] == 0
 
@@ -129,7 +135,7 @@ def test_correct_alone_is_independent(env):
     t = Turns(client, h, start(client, h, app))
     vision.set(L1="3x + 7 = 22", L2="3x = 15", L3="x = 5")
     r, _ = t.send("mark", {"L1": "q", "L2": "w1", "L3": "w2"})
-    body = r.json()
+    body = check_response(r.json())
     assert body["envelope"]["purpose"] == "acknowledge"
     assert body["verdict"]["independent"] is True
 
@@ -137,12 +143,18 @@ def test_correct_alone_is_independent(env):
 def test_disagreeing_reads_ask_the_student(env):
     client, vision, h, app = env
     t = Turns(client, h, start(client, h, app))
-    vision.set(L1="3x + 7 = 22", L2=("3x = 15", "3x = 16"))
+    vision.set(L1="3x + 7 = 22", L2=("3x = 14", "3x = 16"))
     r, _ = t.send("mark", {"L1": "q", "L2": "w1"})
     assert r.status_code == 422
     body = r.json()
     assert body["error"] == "clarify"
-    assert body["lines"][0]["label"] == "L2" and set(body["lines"][0]["candidates"]) == {"3x=15", "3x=16"}
+    assert body["lines"][0]["label"] == "L2" and set(body["lines"][0]["candidates"]) == {"3x=14", "3x=16"}
+    # D01 (T01): a reading that holds a protected number (15 is on the path to x = 5) is never
+    # shown; the candidates are emptied and the client asks the student to type the line.
+    vision.set(L1="3x + 7 = 22", L2=("3x = 15", "3x = 16"))
+    r, _ = t.send("mark", {"L1": "q", "L2": "w1"})
+    assert r.status_code == 422 and r.json()["error"] == "clarify"
+    assert r.json()["lines"][0]["label"] == "L2" and r.json()["lines"][0]["candidates"] == []
     # The student confirms; no second model read of that line is needed.
     calls = vision.calls
     r, _ = t.send("mark", {"L1": "q", "L2": "w1"}, confirmed_question="3x + 7 = 22", confirmed_lines={"L2": "3x = 15"})

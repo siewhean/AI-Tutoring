@@ -245,13 +245,18 @@ def group_lines(strokes: list[dict], region: tuple[float, float, float, float] |
 
 @dataclass
 class LineIndex:
-    """Keeps stable, never reused line object IDs across revisions."""
+    """Keeps stable, never reused line object IDs across revisions.
+
+    The index never depends on the question region (D10): lines are grouped over the whole
+    page, so choosing a region cannot invalidate a line or bring an ID back for different
+    strokes at the same revision. A region only filters which live lines go into a crop
+    (plan_crop). Refreshing twice at the same revision changes nothing."""
     page_id: str
     objects: dict[str, dict] = field(default_factory=dict)
 
-    def refresh(self, page: Page, region=None) -> None:
+    def refresh(self, page: Page) -> None:
         rev = page.revision
-        groups = group_lines(list(page.strokes.values()), region)
+        groups = group_lines(list(page.strokes.values()))
         live = {oid: o for oid, o in self.objects.items() if o["invalidated_rev"] is None}
         by_signature = {o["_signature"]: oid for oid, o in live.items()}
         kept = set()
@@ -288,6 +293,31 @@ class LineIndex:
 
     def public(self, o: dict) -> dict:
         return {k: v for k, v in o.items() if not k.startswith("_")}
+
+
+def plan_crop(index: LineIndex, page: Page, question_bounds: tuple[float, float, float, float]) -> dict:
+    """The crop for a mark: live lines whose centre lies inside the question region
+    (x0, y0, x1, y1), labelled L1 (the top line, the question) then the rest top to bottom.
+    bounds is the union of those lines as [x, y, w, h], or None when no line is inside.
+    The page is not used for selection; it is passed so the Dart port has the same shape."""
+    del page
+    rx0, ry0, rx1, ry1 = question_bounds
+    chosen = []
+    for o in index.live_lines():
+        b = o["bounds"]
+        cx, cy = b["x"] + b["w"] / 2, b["y"] + b["h"] / 2
+        if rx0 <= cx <= rx1 and ry0 <= cy <= ry1:
+            chosen.append(o)
+    chosen.sort(key=lambda o: (o["bounds"]["y"], o["bounds"]["x"], o["object_id"]))
+    if not chosen:
+        return {"labels": {}, "bounds": None}
+    x0 = min(o["bounds"]["x"] for o in chosen)
+    y0 = min(o["bounds"]["y"] for o in chosen)
+    x1 = max(o["bounds"]["x"] + o["bounds"]["w"] for o in chosen)
+    y1 = max(o["bounds"]["y"] + o["bounds"]["h"] for o in chosen)
+    r = lambda v: round(v, 3)
+    return {"labels": {f"L{i + 1}": o["object_id"] for i, o in enumerate(chosen)},
+            "bounds": [r(x0), r(y0), r(x1 - x0), r(y1 - y0)]}
 
 
 def snapshot(page: Page, index: LineIndex) -> dict:

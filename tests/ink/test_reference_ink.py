@@ -3,9 +3,10 @@ import random
 import time
 from pathlib import Path
 
-from tools.reference_ink import LineIndex, Page, group_lines, replay
+from tools.reference_ink import LineIndex, Page, group_lines, plan_crop, replay
 
 FIX = Path(__file__).resolve().parents[2] / "contracts" / "fixtures" / "ops"
+CROPS = Path(__file__).resolve().parents[2] / "contracts" / "fixtures" / "crops"
 
 
 def test_golden_scenarios_replay_exactly():
@@ -21,13 +22,17 @@ def test_revision_only_rises_and_ids_are_never_reused():
         d = json.loads(f.read_text())
         revs = [e["revision"] for e in d["expect"] if "error" not in e]
         assert revs == sorted(set(revs)), d["name"]
-        seen = set()
+        strokes_of: dict[str, list[str]] = {}   # an ID always names the same stroke list
+        dead: set[str] = set()                  # once invalidated, an ID never comes back
         for e in d["expect"]:
             if "error" in e:
                 continue
+            live = {ln["object_id"] for ln in e["lines"]}
+            assert not (set(e["invalidated"]) & live), d["name"]
+            assert not (live & dead), (d["name"], live & dead)
             for ln in e["lines"]:
-                seen.add(ln["object_id"])
-            assert not (set(e["invalidated"]) & {ln["object_id"] for ln in e["lines"]})
+                assert strokes_of.setdefault(ln["object_id"], ln["stroke_ids"]) == ln["stroke_ids"], d["name"]
+            dead |= set(e["invalidated"])
 
 
 def _stroke(sid, x, y, h=14.0, w=12.0):
@@ -121,3 +126,58 @@ def test_tight_line_spacing_and_small_marks():
                _stroke("dot", 80, 118, 2, 2), _stroke("exp", 95, 94, 8, 6),
                _stroke("b1", 20, 130, 20), _stroke("b2", 40, 131, 20), _stroke("b3", 60, 140, 0)]
     assert group_lines(strokes) == [["a1", "a2", "minus", "dot", "exp"], ["b1", "b2", "b3"]]
+
+
+def _add(page, n, stroke):
+    page.apply({"schema_version": "2.1", "op_id": f"op-{n}", "page_id": "p1", "seq": n, "author": "student",
+                "kind": "add_stroke", "payload": {"stroke": stroke}})
+
+
+def test_region_does_not_change_line_objects():
+    """D10: choosing a question region at the same revision must not invalidate lines or
+    reuse an object ID for different strokes; the region only filters the crop."""
+    page = Page("p1", 768.0, 1024.0)
+    _add(page, 1, _stroke("a1", 40, 100))
+    _add(page, 2, _stroke("a2", 300, 100))
+    _add(page, 3, _stroke("b1", 40, 200))
+    idx = LineIndex("p1")
+    idx.refresh(page)
+    before = {oid: (o["stroke_ids"], o["invalidated_rev"]) for oid, o in idx.objects.items()}
+    whole = plan_crop(idx, page, (0, 0, 768, 1024))
+    only_b = plan_crop(idx, page, (0, 180, 768, 260))
+    left = plan_crop(idx, page, (0, 0, 150, 1024))
+    after = {oid: (o["stroke_ids"], o["invalidated_rev"]) for oid, o in idx.objects.items()}
+    assert before == after and all(v[1] is None for v in after.values())
+    assert len(whole["labels"]) == 2 and len(only_b["labels"]) == 1 and len(left["labels"]) == 1
+    assert whole["labels"]["L2"] == only_b["labels"]["L1"]
+    assert left["labels"]["L1"] == whole["labels"]["L2"]   # the a line spans 40 to 312, centre 176
+    idx.refresh(page)   # refreshing again at the same revision changes nothing
+    assert {oid: (o["stroke_ids"], o["invalidated_rev"]) for oid, o in idx.objects.items()} == after
+
+
+def test_crop_plan_orders_lines():
+    page = Page("p1", 768.0, 1024.0)
+    _add(page, 1, _stroke("c", 40, 300))
+    _add(page, 2, _stroke("a", 40, 100))
+    _add(page, 3, _stroke("b", 40, 200))
+    idx = LineIndex("p1")
+    idx.refresh(page)
+    plan = plan_crop(idx, page, (0, 50, 400, 400))
+    strokes = [idx.objects[plan["labels"][f"L{i}"]]["stroke_ids"] for i in (1, 2, 3)]
+    assert strokes == [["a"], ["b"], ["c"]]
+    assert plan["bounds"] == [40.0, 100.0, 12.0, 214.0]
+    assert plan_crop(idx, page, (500, 500, 600, 600)) == {"labels": {}, "bounds": None}
+
+
+def test_crop_fixtures_replay():
+    files = sorted(CROPS.glob("*.json"))
+    assert files
+    for f in files:
+        d = json.loads(f.read_text())
+        page = Page(d["page"]["page_id"], d["page"]["width"], d["page"]["height"])
+        idx = LineIndex(d["page"]["page_id"])
+        for op in d["ops"]:
+            page.apply(op)
+            idx.refresh(page)
+        got = [plan_crop(idx, page, tuple(r)) for r in d["regions"]]
+        assert got == d["expect"], d["name"]

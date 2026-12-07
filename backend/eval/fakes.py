@@ -13,7 +13,7 @@ class ScriptedVision:
     def set(self, **lines):
         self.script = {k: (v if isinstance(v, tuple) else (v, v)) for k, v in lines.items()}
 
-    def read_lines(self, image, labels):
+    def read_lines(self, image, labels, **_):
         if self.raw is not None:
             self.calls += 1
             return dict(self.raw)

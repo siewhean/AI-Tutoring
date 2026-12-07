@@ -85,3 +85,46 @@ def test_kept_sign_when_collecting_both_sides():
     q = parse_equation("5x + 2 = 2x + 11")
     assert check_lines(q, ["3x = 13"]).error_class == "moved_term_kept_sign"
     assert check_lines(parse_equation("6x - 4 = 3x + 11"), ["3x = 7"]).error_class == "moved_term_kept_sign"
+
+
+# T09 (D06 part): a line with no variable is a check line, never an error and never judged.
+def test_correct_substitution_check_is_not_an_error():
+    v = check_lines(Q, ["3x = 15", "x = 5", "3(5) + 7 = 22"])
+    assert v.first_error is None and v.complete is True
+    assert v.lines[2].status == "check"
+
+
+def test_wrong_check_line_is_not_judged():
+    v = check_lines(Q, ["3x = 15", "3(4) + 7 = 22"])
+    assert v.first_error is None and v.complete is False
+    assert v.lines[1].status == "check"
+
+
+@pytest.mark.parametrize("lines,index", [(["x = 1"], 0), (["3x + 7 = 22", "x = 2"], 1), (["5 = x"], None)])
+def test_guess_without_working(lines, index):
+    v = check_lines(Q, lines)
+    if index is None:
+        assert v.complete and v.first_error is None
+    else:
+        assert v.first_error == index and v.error_class == "final_without_working"
+
+
+def test_guess_after_working_is_a_normal_error():
+    assert check_lines(Q, ["3x = 15", "x = 6"]).error_class == "arithmetic_slip"
+
+
+# T11 (D15): the divide first path of a bracket question is protected too.
+def test_bracket_divide_first_path_is_protected():
+    p = protected_numbers(parse_equation("2(x + 1) = 10"))
+    assert F(5) in p and F(-5) in p
+    assert parse_equation("2(x + 1) = 10").side_factors == (2, None)
+    assert parse_equation("10 = 3(x - 2)").side_factors == (None, 3)
+    assert parse_equation("2(x + 1) + 1 = 11").side_factors == (None, None)
+    # a value printed in the question is not added (the answer always stays protected)
+    assert F(2) in protected_numbers(parse_equation("3(x + 1) = 6"))
+    assert F(3) not in protected_numbers(parse_equation("2(x + 3) = 6"))   # 6 / 2 = 3 is printed
+
+
+def test_independent_scanner_has_the_divide_first_path():
+    from backend.eval.run import protected_independent
+    assert 5 in protected_independent("2(x + 1) = 10")

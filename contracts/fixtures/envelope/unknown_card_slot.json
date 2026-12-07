@@ -3,6 +3,36 @@
     "cancel_epoch": 0,
     "cards": {
       "math.algebra.linear.inverse_ops": {
+        "params": {
+          "ack.correct_step": {},
+          "assess.transfer": {
+            "a": "int",
+            "b": "int",
+            "c": "int",
+            "v": "var"
+          },
+          "example.balance": {
+            "a": "int",
+            "b": "int",
+            "c": "int",
+            "v": "var"
+          },
+          "example.equation": {
+            "a": "int",
+            "b": "int",
+            "c": "int",
+            "v": "var"
+          },
+          "example.step_subtract": {
+            "b": "int"
+          },
+          "fallback.unsupported": {},
+          "hint.inverse_operation": {},
+          "probe.why_operation": {
+            "line": "int"
+          },
+          "return.try_original": {}
+        },
         "slots": [
           "ack.correct_step",
           "fallback.unsupported",
@@ -67,7 +97,9 @@
       {
         "card": {
           "id": "math.algebra.linear.inverse_ops",
-          "params": {},
+          "params": {
+            "line": 2
+          },
           "slot": "probe.reveal_answer",
           "version": 1
         },

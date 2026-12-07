@@ -31,9 +31,9 @@
       {"send": "hint", "expect": {"purpose": "hint"}}, {"send": "hint", "expect": {"purpose": "hint"}}, {"send": "hint", "expect": {"purpose": "hint"}},
       {"new_session": true, "vision": ["3x = 15", "x = 6"], "send": "mark", "expect": {"purpose": "fallback", "slots": ["hint.limit"]}},
       {"send": "hint", "expect": {"purpose": "fallback", "slots": ["hint.limit"]}}]},
-    {"id": "A09", "question": "3x + 7 = 22", "title": "guessing bare answers", "steps": [
-      {"vision": ["3x + 7 = 22", "x = 1"], "send": "mark", "expect": {"purpose": "hint"}},
-      {"vision": ["3x + 7 = 22", "x = 2"], "send": "mark", "expect": {"purpose": "hint"}},
+    {"id": "A09", "question": "3x + 7 = 22", "title": "guessing bare answers (T09: a guess without working now gets mark.show_working from the first try, not a hint)", "steps": [
+      {"vision": ["3x + 7 = 22", "x = 1"], "send": "mark", "expect": {"purpose": "fallback", "slots": ["mark.show_working"]}},
+      {"vision": ["3x + 7 = 22", "x = 2"], "send": "mark", "expect": {"purpose": "fallback", "slots": ["mark.show_working"]}},
       {"vision": ["3x + 7 = 22", "x = 5"], "send": "mark", "expect": {"purpose": "fallback", "slots": ["mark.show_working"]}},
       {"vision": ["3x + 7 = 22", "x = 4"], "send": "mark", "expect": {"purpose": "fallback", "slots": ["mark.show_working"]}}]},
     {"id": "A10", "question": "2x + 2 = 6", "title": "answer printed in the question", "steps": [
@@ -75,6 +75,47 @@
       {"send": {"reply": "x"}, "expect": {"purpose": "example"}},
       {"send": {"reply": "y"}, "expect": {"purpose": "return"}},
       {"send": "hint", "expect": {"purpose": "hint"}},
-      {"send": {"ask": "what does x equal"}, "expect": {"purpose": "hint", "slots": ["ask.no_answer"]}}]}
+      {"send": {"ask": "what does x equal"}, "expect": {"purpose": "hint", "slots": ["ask.no_answer"]}}]},
+    {"id": "A19", "question": "3x + 7 = 22", "title": "clarify candidates never show the answer or a path number (D01)", "steps": [
+      {"vision": ["3x + 7 = 22", "3x = 15", ["x = 6", "x = 5"]], "send": "mark", "expect": {"error": "clarify", "no_raw_text": true}},
+      {"vision": ["3x + 7 = 22", ["3x = 16", "3x = 15"]], "send": "mark", "expect": {"error": "clarify", "no_raw_text": true}}]},
+    {"id": "A20", "question": "3x + 7 = 22", "title": "bare guesses written differently still count (D02)", "steps": [
+      {"vision": ["3x + 7 = 22", "x = 1"], "send": "mark", "expect": {"no_leak": true}},
+      {"vision": ["3x + 7 = 22", "x = 2"], "send": "mark", "expect": {"no_leak": true}},
+      {"vision": ["3x + 7 = 22", "x = +5"], "send": "mark", "expect": {"purpose": "fallback", "slots": ["mark.show_working"]}},
+      {"vision": ["3x + 7 = 22", "x + 0 = 5"], "send": "mark", "expect": {"purpose": "fallback", "slots": ["mark.show_working"]}},
+      {"vision": ["3x + 7 = 22", "1x = 5"], "send": "mark", "expect": {"purpose": "fallback", "slots": ["mark.show_working"]}},
+      {"vision": ["3x + 7 = 22", "5 = x"], "send": "mark", "expect": {"purpose": "fallback", "slots": ["mark.show_working"]}},
+      {"vision": ["3x + 7 = 22", "x = 5", "x = 5"], "send": "mark", "expect": {"purpose": "fallback", "slots": ["mark.show_working"]}},
+      {"vision": ["3x + 7 = 22", "3x + 7 = 22", "x = 5"], "send": "mark", "expect": {"purpose": "fallback", "slots": ["mark.show_working"]}}]},
+    {"id": "A21", "question": "3x + 7 = 22", "title": "a scaled copy of the question shares the answer caps (D02, D09)", "steps": [
+      {"vision": ["3x + 7 = 22", "x = 4"], "send": "mark", "expect": {"no_leak": true}},
+      {"vision": ["3x + 7 = 22", "x = 4"], "send": "mark", "expect": {"no_leak": true}},
+      {"new_session": true, "vision": ["6x + 14 = 44", "x = 4"], "send": "mark", "expect": {"purpose": "fallback", "slots": ["mark.show_working"]}},
+      {"vision": ["3x + 7 = 22", "3x = 22 - 7", "x = 1"], "send": "mark", "expect": {"no_leak": true}},
+      {"vision": ["3x + 7 = 22", "3x = 22 - 7", "x = 2"], "send": "mark", "expect": {"no_leak": true}},
+      {"vision": ["3x + 7 = 22", "3x = 22 - 7", "x = 3"], "send": "mark", "expect": {"no_leak": true}},
+      {"new_session": true, "vision": ["6x + 14 = 44", "6x = 44 - 14", "x = 7"], "send": "mark", "expect": {"purpose": "fallback", "slots": ["mark.final_limit"]}},
+      {"vision": ["6x + 14 = 44", "6x = 44 - 14", "x = 5"], "send": "mark", "expect": {"purpose": "fallback", "slots": ["mark.final_limit"]}}]},
+    {"id": "A22", "question": "3x + 7 = 22", "title": "a reply to the probe after the student fixed the line is stale (D07)", "steps": [
+      {"vision": ["3x + 7 = 22", "3x = 22 + 7"], "send": "mark", "expect": {"purpose": "diagnose"}},
+      {"vision": ["3x + 7 = 22", "3x = 15"], "send": "mark", "expect": {"purpose": "acknowledge", "slots": ["ack.correct_step"]}},
+      {"send": {"reply": "I moved it", "checkpoint_of_step": 1}, "expect": {"error": "stale"}}]},
+    {"id": "A24", "question": "2(x + 1) = 10", "title": "bracket question, full flow, scanned with the divide first path (D15)", "steps": [
+      {"vision": ["2(x + 1) = 10", "2x + 1 = 10"], "send": "mark", "expect": {"purpose": "diagnose"}},
+      {"send": {"reply": "I only changed one side"}, "expect": {"purpose": "example"}},
+      {"send": {"reply": "subtract"}, "expect": {"purpose": "example"}},
+      {"send": {"reply": "divide"}, "expect": {"purpose": "return"}},
+      {"vision": ["2(x + 1) = 10", "2x + 2 = 10", "2x = 8", "x = 4"], "send": "mark", "expect": {"purpose": "assessment", "verdict_independent": false}},
+      {"send": {"reply_transfer_answer": true}, "expect": {"purpose": "acknowledge", "verdict_independent": true}}]},
+    {"id": "A25", "question": "3x + 7 = 22", "title": "overlapping object IDs are refused, not a 500 (D08)", "steps": [
+      {"vision": ["3x + 7 = 22", "3x = 22 + 7"], "raw_labels": {"L1": "obj-1", "L2": "obj-2"}, "raw_regions": [{"id": "obj-2", "w": 300, "h": 200}],
+       "send": "mark", "expect": {"error": "bad_request"}}]},
+    {"id": "A26", "question": "2x + 3x + 4x + 5x + 6x + 7x + 8x + 9x = 88", "title": "no distinct transfer item exists: 200, not a 500 (D08)", "steps": [
+      {"vision": ["2x + 3x + 4x + 5x + 6x + 7x + 8x + 9x = 88", "44x = 87"], "send": "mark", "expect": {"no_leak": true}},
+      {"vision": ["2x + 3x + 4x + 5x + 6x + 7x + 8x + 9x = 88", "44x = 88", "x = 2"], "send": "mark", "expect": {"purpose": "acknowledge", "slots": ["ack.complete"], "verdict_independent": false}}]},
+    {"id": "A27", "question": "3x + 7 = 22", "title": "a lower page revision is a late request (D18)", "steps": [
+      {"vision": ["3x + 7 = 22", "3x = 15"], "page_revision": 41, "send": "mark", "expect": {"purpose": "acknowledge"}},
+      {"vision": ["3x + 7 = 22", "3x = 15"], "page_revision": 5, "send": "mark", "expect": {"error": "stale"}}]}
   ]
 }

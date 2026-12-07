@@ -1,0 +1,411 @@
+{
+  "expect": [
+    {
+      "bounds": [
+        40.0,
+        90.0,
+        156.0,
+        146.0
+      ],
+      "labels": {
+        "L1": "line-p1-r6-0",
+        "L2": "line-p1-r8-1",
+        "L3": "line-p1-r9-2"
+      }
+    },
+    {
+      "bounds": [
+        40.0,
+        150.0,
+        60.0,
+        86.0
+      ],
+      "labels": {
+        "L1": "line-p1-r8-1",
+        "L2": "line-p1-r9-2"
+      }
+    },
+    {
+      "bounds": [
+        40.0,
+        90.0,
+        500.0,
+        530.0
+      ],
+      "labels": {
+        "L1": "line-p1-r6-0",
+        "L2": "line-p1-r8-1",
+        "L3": "line-p1-r9-2",
+        "L4": "line-p1-r10-3"
+      }
+    },
+    {
+      "bounds": null,
+      "labels": {}
+    }
+  ],
+  "name": "question_region_filters_lines",
+  "ops": [
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-1",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 40.0,
+              "y": 90.0
+            },
+            {
+              "t_ms": 16,
+              "x": 52.0,
+              "y": 92.0
+            },
+            {
+              "t_ms": 32,
+              "x": 44.0,
+              "y": 100.0
+            },
+            {
+              "t_ms": 48,
+              "x": 54.0,
+              "y": 108.0
+            },
+            {
+              "t_ms": 64,
+              "x": 40.0,
+              "y": 112.0
+            }
+          ],
+          "stroke_id": "s-3",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 1
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-2",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 62.0,
+              "y": 96.0
+            },
+            {
+              "t_ms": 16,
+              "x": 74.0,
+              "y": 112.0
+            }
+          ],
+          "stroke_id": "s-x",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 2
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-3",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 90.0,
+              "y": 104.0
+            },
+            {
+              "t_ms": 16,
+              "x": 104.0,
+              "y": 104.0
+            }
+          ],
+          "stroke_id": "s-plus",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 3
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-4",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 118.0,
+              "y": 92.0
+            },
+            {
+              "t_ms": 16,
+              "x": 130.0,
+              "y": 92.0
+            },
+            {
+              "t_ms": 32,
+              "x": 122.0,
+              "y": 112.0
+            }
+          ],
+          "stroke_id": "s-7",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 4
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-5",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 146.0,
+              "y": 100.0
+            },
+            {
+              "t_ms": 16,
+              "x": 160.0,
+              "y": 100.0
+            }
+          ],
+          "stroke_id": "s-eq",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 5
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-6",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 176.0,
+              "y": 92.0
+            },
+            {
+              "t_ms": 16,
+              "x": 196.0,
+              "y": 112.0
+            }
+          ],
+          "stroke_id": "s-22",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 6
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-7",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 40.0,
+              "y": 150.0
+            },
+            {
+              "t_ms": 16,
+              "x": 60.0,
+              "y": 170.0
+            }
+          ],
+          "stroke_id": "s-l2a",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 7
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-8",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 80.0,
+              "y": 160.0
+            },
+            {
+              "t_ms": 16,
+              "x": 100.0,
+              "y": 160.0
+            }
+          ],
+          "stroke_id": "s-l2b",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 8
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-9",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 40.0,
+              "y": 220.0
+            },
+            {
+              "t_ms": 16,
+              "x": 90.0,
+              "y": 236.0
+            }
+          ],
+          "stroke_id": "s-l3",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 9
+    },
+    {
+      "author": "student",
+      "kind": "add_stroke",
+      "op_id": "op-10",
+      "page_id": "p1",
+      "payload": {
+        "stroke": {
+          "brush_version": "pen-1",
+          "color": "#1C1C1E",
+          "layer": "student_ink",
+          "parent_stroke_ids": [],
+          "points": [
+            {
+              "t_ms": 0,
+              "x": 500.0,
+              "y": 600.0
+            },
+            {
+              "t_ms": 16,
+              "x": 540.0,
+              "y": 620.0
+            }
+          ],
+          "stroke_id": "s-far",
+          "tool": "stylus",
+          "width": 2.5
+        }
+      },
+      "schema_version": "2.1",
+      "seq": 10
+    }
+  ],
+  "page": {
+    "height": 1024.0,
+    "page_id": "p1",
+    "width": 768.0
+  },
+  "regions": [
+    [
+      0,
+      0,
+      400,
+      300
+    ],
+    [
+      0,
+      130,
+      400,
+      300
+    ],
+    [
+      0,
+      0,
+      768,
+      1024
+    ],
+    [
+      600,
+      0,
+      768,
+      80
+    ]
+  ]
+}
