@@ -14,11 +14,14 @@ reveals the original answer. See the architecture audit for the reasoning behind
 | `tools/reference_ink.py` | Executable specification of the operation log, revisions and line grouping | `tests/ink` |
 | `packages/universal_ink/` | Dart notebook core: strokes, operation log, line objects, durable store | `dart test` |
 | `apps/learning_app/` | Flutter iPad app: notebook screen, ink capture, G0 probe | `flutter test` |
+| `backend/` | Tutor server: algebra engine, policy, gate, ledger, API, evaluation | `tests/backend`, `backend/eval/run.py` |
+| `content/packs/` | Content packs: every word the student sees | `tools/build_pack.py`, tests |
 | `docs/` | Design plan, G0 protocol, backlog | |
 
 ## First run on your Mac
 
-1. `pip install -r requirements-dev.txt && python3 -m pytest -q tests`
+1. `pip install -r requirements-dev.txt && python3 -m pytest -q tests && python3 -I backend/eval/run.py`
+   (server instructions: `docs/backend.md`)
 2. `cd packages/universal_ink && dart pub get && dart test`
 3. `cd apps/learning_app && flutter create --platforms=ios,android --org com.example.notebook .`
    (creates the platform folders; it does not overwrite `lib/`), then `flutter pub get && flutter test`.

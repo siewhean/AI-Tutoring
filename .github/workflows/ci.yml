@@ -10,6 +10,7 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q tests
+      - run: python -I backend/eval/run.py
 
   universal-ink:
     runs-on: ubuntu-latest

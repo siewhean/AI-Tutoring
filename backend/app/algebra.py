@@ -1,0 +1,340 @@
+"""Algebra engine for one variable linear equations: the SolutionVault.
+
+Everything here is deterministic and exact (fractions, no floats, no eval). The protected
+answer is computed in memory for one request and never leaves this module except as a
+set of numbers the gate must avoid. Nothing in this module talks to a model.
+
+Supported input: integers, one single letter variable, + - * /, parentheses, implicit
+multiplication (3x, 2(x+1)), one equals sign. Products of two variable terms and division
+by a variable are refused as nonlinear. Size limits stop pathological input.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+from dataclasses import dataclass
+from fractions import Fraction
+
+MAX_CHARS = 120
+MAX_TOKENS = 80
+MAX_DEPTH = 6
+MAX_DIGITS = 6
+
+_TRANSLATE = str.maketrans({"−": "-", "–": "-", "—": "-", "×": "*", "·": "*", "÷": "/", "∗": "*"})
+
+
+class AlgebraError(ValueError):
+    """code: unreadable, nonlinear, unsupported, too_long."""
+
+    def __init__(self, code: str, detail: str = "") -> None:
+        super().__init__(f"{code}: {detail}" if detail else code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class Lin:
+    """a * v + b"""
+    a: Fraction
+    b: Fraction
+
+    def __add__(self, o: "Lin") -> "Lin":
+        return Lin(self.a + o.a, self.b + o.b)
+
+    def __sub__(self, o: "Lin") -> "Lin":
+        return Lin(self.a - o.a, self.b - o.b)
+
+    def __neg__(self) -> "Lin":
+        return Lin(-self.a, -self.b)
+
+    def scale(self, k: Fraction) -> "Lin":
+        return Lin(self.a * k, self.b * k)
+
+
+@dataclass(frozen=True)
+class Equation:
+    lhs: Lin
+    rhs: Lin
+    var: str | None          # None when no variable appears
+    literals: frozenset      # every integer literal as written (absolute values)
+    has_division: bool
+    text: str                # normalised text, safe to echo: it only holds grammar tokens
+
+
+@dataclass(frozen=True)
+class SolutionSet:
+    kind: str                # "one", "none", "all"
+    value: Fraction | None = None
+
+
+def _tokens(s: str) -> list[str]:
+    out, i = [], 0
+    while i < len(s):
+        ch = s[i]
+        if ch.isdigit():
+            j = i
+            while j < len(s) and s[j].isdigit():
+                j += 1
+            if j - i > MAX_DIGITS:
+                raise AlgebraError("too_long", "number has too many digits")
+            out.append(s[i:j])
+            i = j
+        elif ch.isascii() and ch.isalpha():
+            out.append(ch)
+            i += 1
+        elif ch in "+-*/()=":
+            out.append(ch)
+            i += 1
+        else:
+            raise AlgebraError("unreadable", f"unexpected character {ch!r}")
+    if len(out) > MAX_TOKENS:
+        raise AlgebraError("too_long", "too many symbols")
+    return out
+
+
+class _Parser:
+    def __init__(self, toks: list[str]) -> None:
+        self.t = toks
+        self.i = 0
+        self.var: str | None = None
+        self.literals: set[int] = set()
+        self.division = False
+
+    def peek(self) -> str | None:
+        return self.t[self.i] if self.i < len(self.t) else None
+
+    def take(self) -> str:
+        tok = self.peek()
+        if tok is None:
+            raise AlgebraError("unreadable", "line ends too early")
+        self.i += 1
+        return tok
+
+    def expr(self, depth: int) -> Lin:
+        if depth > MAX_DEPTH:
+            raise AlgebraError("too_long", "too deeply nested")
+        node = self.term(depth)
+        while self.peek() in ("+", "-"):
+            op = self.take()
+            right = self.term(depth)
+            node = node + right if op == "+" else node - right
+        return node
+
+    def term(self, depth: int) -> Lin:
+        node = self.unary(depth)
+        while True:
+            nxt = self.peek()
+            if nxt == "*":
+                self.take()
+                node = self._mul(node, self.unary(depth))
+            elif nxt == "/":
+                self.take()
+                den = self.unary(depth)
+                if den.a != 0:
+                    raise AlgebraError("nonlinear", "division by the variable")
+                if den.b == 0:
+                    raise AlgebraError("unreadable", "division by zero")
+                self.division = True
+                node = node.scale(1 / den.b)
+            elif nxt is not None and (nxt.isdigit() or nxt.isalpha() or nxt == "("):
+                node = self._mul(node, self.unary(depth))  # implicit: 3x, 2(x+1), x(2)
+            else:
+                return node
+
+    @staticmethod
+    def _mul(x: Lin, y: Lin) -> Lin:
+        if x.a != 0 and y.a != 0:
+            raise AlgebraError("nonlinear", "variable times variable")
+        if x.a == 0:
+            return y.scale(x.b)
+        return x.scale(y.b)
+
+    def unary(self, depth: int) -> Lin:
+        if self.peek() == "-":
+            self.take()
+            return -self.unary(depth)
+        if self.peek() == "+":
+            self.take()
+            return self.unary(depth)
+        return self.atom(depth)
+
+    def atom(self, depth: int) -> Lin:
+        tok = self.take()
+        if tok.isdigit():
+            self.literals.add(int(tok))
+            return Lin(Fraction(0), Fraction(int(tok)))
+        if tok.isalpha():
+            if self.var is None:
+                self.var = tok
+            elif tok != self.var:
+                raise AlgebraError("unsupported", "more than one variable")
+            return Lin(Fraction(1), Fraction(0))
+        if tok == "(":
+            node = self.expr(depth + 1)
+            if self.take() != ")":
+                raise AlgebraError("unreadable", "missing closing bracket")
+            return node
+        raise AlgebraError("unreadable", f"unexpected {tok!r}")
+
+
+def parse_equation(text: str) -> Equation:
+    if len(text) > MAX_CHARS:
+        raise AlgebraError("too_long", "line is too long")
+    s = "".join(text.translate(_TRANSLATE).split())
+    if s.count("=") != 1:
+        raise AlgebraError("unreadable", "a line needs exactly one equals sign")
+    toks = _tokens(s)
+    left_toks = toks[: toks.index("=")]
+    right_toks = toks[toks.index("=") + 1:]
+    if not left_toks or not right_toks:
+        raise AlgebraError("unreadable", "one side is empty")
+    p = _Parser(left_toks)
+    lhs = p.expr(0)
+    if p.peek() is not None:
+        raise AlgebraError("unreadable", f"unexpected {p.peek()!r}")
+    q = _Parser(right_toks)
+    q.var = p.var
+    rhs = q.expr(0)
+    if q.peek() is not None:
+        raise AlgebraError("unreadable", f"unexpected {q.peek()!r}")
+    return Equation(lhs, rhs, q.var or p.var, frozenset(p.literals | q.literals),
+                    p.division or q.division, s)
+
+
+def solve(eq: Equation) -> SolutionSet:
+    d = eq.lhs - eq.rhs
+    if d.a != 0:
+        return SolutionSet("one", -d.b / d.a)
+    return SolutionSet("all" if d.b == 0 else "none")
+
+
+def check_question(eq: Equation) -> None:
+    """The alpha topic: integer coefficients, no division, one solution."""
+    if eq.var is None:
+        raise AlgebraError("unsupported", "the question has no variable")
+    if eq.has_division:
+        raise AlgebraError("unsupported", "questions with division are outside this topic")
+    if solve(eq).kind != "one":
+        raise AlgebraError("unsupported", "the question has no single answer")
+
+
+def fingerprint(eq: Equation, key: bytes) -> str:
+    """Keyed hash of lhs - rhs with a positive variable coefficient, so restating the
+    question or submitting a correct intermediate line maps to the same fingerprint."""
+    d = eq.lhs - eq.rhs
+    if d.a < 0 or (d.a == 0 and d.b < 0):
+        d = -d
+    canon = f"{d.a.numerator}/{d.a.denominator},{d.b.numerator}/{d.b.denominator}"
+    return hmac.new(key, canon.encode(), hashlib.sha256).hexdigest()
+
+
+def protected_numbers(question: Equation) -> frozenset[Fraction]:
+    """Numbers the tutor must not show: the answer, and every value on the canonical path
+    a1 x + b1 = a2 x + b2  ->  (a1 - a2) x = b2 - b1  ->  x = s, except numbers already
+    printed in the question (the answer stays protected even then). Signs both ways."""
+    a1, b1, a2, b2 = question.lhs.a, question.lhs.b, question.rhs.a, question.rhs.b
+    sol = solve(question).value
+    path = {a1 - a2, b2 - b1, b1 - b2, a2 - a1}
+    printed = {Fraction(v) for v in question.literals}
+    out = {v for v in path if abs(v) not in printed} | {sol}
+    return frozenset(out | {-v for v in out})
+
+
+# ----------------------------------------------------------------- line checking
+@dataclass(frozen=True)
+class LineResult:
+    index: int               # 0 based index into the student's lines
+    status: str              # "valid", "error", "unreadable"
+    error_class: str | None = None
+    code: str | None = None
+
+
+@dataclass(frozen=True)
+class Verdict:
+    lines: list[LineResult]
+    first_error: int | None  # index of the first wrong or unreadable line
+    complete: bool           # last line is "v = s" (or "s = v") with the right s
+    error_class: str | None
+
+
+def _same_side_forms(l: Equation, lhs: Lin, rhs: Lin) -> bool:
+    return (l.lhs == lhs and l.rhs == rhs) or (l.lhs == rhs and l.rhs == lhs)
+
+
+def _coeffs_match(l: Equation, lhs: Lin, rhs: Lin) -> bool:
+    return (l.lhs.a == lhs.a and l.rhs.a == rhs.a) or (l.lhs.a == rhs.a and l.rhs.a == lhs.a)
+
+
+def classify_step(prev: Equation, line: Equation) -> str:
+    """Name the error between two lines whose solution sets differ."""
+    a1, b1, a2, b2 = prev.lhs.a, prev.lhs.b, prev.rhs.a, prev.rhs.b
+    F0 = Fraction(0)
+    # 1. A term crossed the equals sign and kept its sign.
+    kept_sign = [
+        (Lin(a1, F0), Lin(a2, b2 + b1)),            # constant left -> right
+        (Lin(a1, b1 + b2), Lin(a2, F0)),            # constant right -> left
+        (Lin(a1 + a2, b1), Lin(F0, b2)),            # variable right -> left
+        (Lin(F0, b1), Lin(a2 + a1, b2)),            # variable left -> right
+        (Lin(a1 - a2, F0), Lin(F0, b2 + b1)),       # both collected, constant kept its sign
+        (Lin(F0, b2 + b1), Lin(a1 - a2, F0)),
+    ]
+    for lhs, rhs in kept_sign:
+        if (lhs, rhs) != (prev.lhs, prev.rhs) and _same_side_forms(line, lhs, rhs):
+            return "moved_term_kept_sign"
+    # 2. Only one side changed. Lines are compared as canonical forms, so tidying a side
+    #    never counts as a change; a real step always changes both sides.
+    same = (line.lhs == prev.lhs) + (line.rhs == prev.rhs)
+    swapped = (line.lhs == prev.rhs) + (line.rhs == prev.lhs)
+    if same == 1 or swapped == 1:
+        return "operation_one_side"
+    # 3. Wrong inverse operation at the last step: a x = c  ->  x = ?
+    if a2 == 0 and b1 == 0 and a1 not in (0, 1) and line.lhs.a in (0, 1) and line.rhs.a in (0, 1) \
+            and (line.lhs.a + line.rhs.a) == 1:
+        got = line.rhs.b if line.lhs.a == 1 else line.lhs.b
+        if got in (b2 - a1, b2 + a1, b2 * a1, a1 / b2 if b2 != 0 else None):
+            return "inverse_operation_wrong"
+    # 4. Right kind of step, wrong arithmetic: the variable coefficients match a correct
+    #    next step but a constant does not.
+    correct = [
+        (Lin(a1, F0), Lin(a2, b2 - b1)),
+        (Lin(a1 - a2, b1), Lin(F0, b2)),
+        (Lin(a1 - a2, F0), Lin(F0, b2 - b1)),
+    ]
+    if a1 - a2 != 0:
+        correct.append((Lin(Fraction(1), F0), Lin(F0, (b2 - b1) / (a1 - a2))))
+    if any(_coeffs_match(line, lhs, rhs) for lhs, rhs in correct):
+        return "arithmetic_slip"
+    return "unclassified"
+
+
+def _is_final(eq: Equation, value: Fraction) -> bool:
+    return (eq.lhs == Lin(Fraction(1), Fraction(0)) and eq.rhs == Lin(Fraction(0), value)) or \
+           (eq.rhs == Lin(Fraction(1), Fraction(0)) and eq.lhs == Lin(Fraction(0), value))
+
+
+def check_lines(question: Equation, lines: list[str]) -> Verdict:
+    """Check the student's lines in order against the question. The first line whose
+    solution set differs from the question's is the error line; later lines are not judged."""
+    target = solve(question)
+    prev = question
+    results: list[LineResult] = []
+    first_error, error_class = None, None
+    for i, text in enumerate(lines):
+        try:
+            eq = parse_equation(text)
+        except AlgebraError as e:
+            results.append(LineResult(i, "unreadable", code=e.code))
+            first_error = i
+            break
+        if eq.var is not None and question.var is not None and eq.var != question.var:
+            results.append(LineResult(i, "unreadable", code="unsupported"))
+            first_error = i
+            break
+        if solve(eq) != target:
+            error_class = classify_step(prev, eq)
+            results.append(LineResult(i, "error", error_class=error_class))
+            first_error = i
+            break
+        results.append(LineResult(i, "valid"))
+        prev = eq
+    complete = first_error is None and bool(lines) and _is_final(prev, target.value)
+    return Verdict(results, first_error, complete, error_class)

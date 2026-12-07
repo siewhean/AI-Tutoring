@@ -56,3 +56,18 @@ def test_semantic_object_rules():
         with pytest.raises(ContractError):
             check_schema("semantic-object-2.1.schema.json", bad)
     check_schema("semantic-object-2.1.schema.json", dict(OBJ, kind="example_region", stroke_ids=[], transcription=None))
+
+
+def test_confirmed_lines_and_ask_text():
+    r = deepcopy(REQ)
+    r["confirmed_lines"] = {"L2": "3x = 22 + 7"}
+    validate_turn_request(r, LIVE)
+    r.update(intent="ask", ask_text="why is it minus?")
+    validate_turn_request(r, LIVE)
+    r["ask_text"] = None
+    with pytest.raises(ContractError):
+        validate_turn_request(r, LIVE)
+    r2 = deepcopy(REQ)
+    r2.update(intent="ask")
+    with pytest.raises(ContractError):
+        validate_turn_request(r2, LIVE)

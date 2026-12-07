@@ -1,0 +1,5 @@
+# Server runtime
+jsonschema==4.26.0
+fastapi==0.165.2
+uvicorn==0.54.0
+cryptography==50.0.1

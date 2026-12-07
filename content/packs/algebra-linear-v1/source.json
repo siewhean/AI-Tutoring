@@ -1,0 +1,63 @@
+{
+  "pack_id": "algebra-linear",
+  "version": 1,
+  "language": "en",
+  "review_status": "draft, not yet reviewed by an educator",
+  "concept": {
+    "concept_id": "math.algebra.linear.inverse_ops",
+    "version": 1,
+    "prerequisites": ["math.equality", "math.signed_numbers"],
+    "assessment_types": ["procedural", "transfer"],
+    "curriculum_mappings": []
+  },
+  "error_classes": {
+    "moved_term_kept_sign": {"misconception": "undo_addition_by_adding", "probe": "probe.why_operation"},
+    "operation_one_side": {"misconception": "balance_not_kept", "probe": "probe.both_sides"},
+    "inverse_operation_wrong": {"misconception": "inverse_operation_confusion", "probe": "probe.how_undo_multiply"},
+    "arithmetic_slip": {"misconception": null, "probe": null},
+    "unclassified": {"misconception": null, "probe": "probe.open"}
+  },
+  "reply_labels": {
+    "keeps_sign_when_moving": "undo_addition_by_adding",
+    "one_side_only": "balance_not_kept",
+    "inverse_confusion": "inverse_operation_confusion",
+    "slip": null,
+    "asks_for_answer": null,
+    "unclear": null
+  },
+  "example_families": {
+    "distinct_integer_linear_equation": {"a": [2, 9], "b": [1, 20], "solution": [1, 12], "variables": ["y", "n", "k", "m"]}
+  },
+  "cards": {
+    "math.algebra.linear.inverse_ops": {
+      "version": 1,
+      "slots": {
+        "ack.correct_step": {"text": "These steps keep both sides equal. Keep going.", "params": {}},
+        "ack.complete": {"text": "Every step keeps both sides equal, and you finished with {v} on its own.", "params": {"v": "var"}},
+        "clarify.confirm_line": {"text": "I want to read line {line} correctly. Please check what I read.", "params": {"line": "int"}},
+        "probe.why_operation": {"text": "What made you choose that operation on line {line}?", "params": {"line": "int"}},
+        "probe.both_sides": {"text": "On line {line}, did both sides change in the same way?", "params": {"line": "int"}},
+        "probe.how_undo_multiply": {"text": "How do you undo multiplying {v} by a number?", "params": {"v": "var"}},
+        "probe.open": {"text": "Talk me through line {line}. What did you do there?", "params": {"line": "int"}},
+        "hint.recheck_arithmetic": {"text": "Line {line} has the right idea. Check the arithmetic once more.", "params": {"line": "int"}},
+        "hint.inverse_operation": {"text": "To move a term, do the opposite operation to both sides.", "params": {}},
+        "hint.balance": {"text": "Whatever you do to one side, do to the other side too.", "params": {}},
+        "hint.limit": {"text": "You have used the hints for this question. Try a step and I will check it.", "params": {}},
+        "example.equation": {"text": "{a}{v} + {b} = {c}", "params": {"a": "int", "b": "int", "c": "int", "v": "var"}},
+        "example.balance": {"text": "Both pans of the balance hold the same amount.", "params": {"a": "int", "b": "int", "c": "int", "v": "var"}},
+        "example.step_subtract": {"text": "What can we do to both sides to remove plus {b}?", "params": {"b": "int"}},
+        "example.step_result": {"text": "Taking {b} from both sides gives {a}{v} = {d}.", "params": {"a": "int", "b": "int", "d": "int", "v": "var"}},
+        "example.solve_divide": {"text": "What do we divide both sides by to get {v} on its own?", "params": {"v": "var"}},
+        "example.final": {"text": "So {v} = {s} in this example.", "params": {"v": "var", "s": "int"}},
+        "return.try_original": {"text": "Now use the same idea on your own line.", "params": {}},
+        "assess.transfer": {"text": "Try this one on your own: {a}{v} + {b} = {c}", "params": {"a": "int", "b": "int", "c": "int", "v": "var"}},
+        "assess.result_correct": {"text": "That is right, and you did it on your own.", "params": {}},
+        "assess.result_retry": {"text": "Not yet. Look at your first step again.", "params": {}},
+        "ask.no_answer": {"text": "I will not give the answer, but I can give you a hint or show a different example.", "params": {}},
+        "mark.show_working": {"text": "Show me your working, line by line, and I will check each step.", "params": {}},
+        "fallback.unsupported": {"text": "I can only help with one variable linear equations for now.", "params": {}},
+        "fallback.try_again": {"text": "Let us look at this a different way. Try the first step again.", "params": {}}
+      }
+    }
+  }
+}

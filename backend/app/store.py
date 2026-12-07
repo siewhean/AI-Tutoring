@@ -1,0 +1,123 @@
+"""Durable server state in one SQLite file: invites, tokens, quotas and the disclosure ledger.
+
+Nothing here holds an equation, an image, a transcription or an answer. The ledger is keyed
+by a token hash and a question fingerprint (a keyed hash), so it survives new sessions
+without storing the question itself.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import sqlite3
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS invites (code_hash TEXT PRIMARY KEY, created REAL NOT NULL, redeemed REAL);
+CREATE TABLE IF NOT EXISTS tokens (token_hash TEXT PRIMARY KEY, device_key_id TEXT NOT NULL,
+  created REAL NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS usage_day (day TEXT NOT NULL, token_hash TEXT NOT NULL, turns INTEGER NOT NULL,
+  PRIMARY KEY (day, token_hash));
+CREATE TABLE IF NOT EXISTS spend_month (month TEXT PRIMARY KEY, cents REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS ledger (token_hash TEXT NOT NULL, fingerprint TEXT NOT NULL, doc TEXT NOT NULL,
+  updated REAL NOT NULL, PRIMARY KEY (token_hash, fingerprint));
+"""
+
+
+def _h(secret: str) -> str:
+    return hashlib.sha256(secret.encode()).hexdigest()
+
+
+@dataclass
+class LedgerEntry:
+    hints: int = 0
+    assistance: int = 0
+    bare_checks: int = 0
+    verdicts: int = 0
+    examples: list[dict] = field(default_factory=list)
+    assessed: bool = False
+
+    def to_json(self) -> str:
+        return json.dumps(self.__dict__, sort_keys=True)
+
+
+class Store:
+    def __init__(self, path: Path | str) -> None:
+        self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.executescript(SCHEMA)
+        self._lock = threading.Lock()
+
+    # invites and tokens -------------------------------------------------------
+    def create_invites(self, n: int) -> list[str]:
+        codes = [secrets.token_urlsafe(12) for _ in range(n)]
+        with self._lock:
+            for c in codes:
+                self._db.execute("INSERT INTO invites VALUES (?, ?, NULL)", (_h(c), time.time()))
+        return codes
+
+    def redeem(self, code: str, device_key_id: str) -> str | None:
+        """Single use: returns a new token, or None if the code is unknown or used."""
+        with self._lock:
+            cur = self._db.execute("UPDATE invites SET redeemed = ? WHERE code_hash = ? AND redeemed IS NULL",
+                                   (time.time(), _h(code)))
+            if cur.rowcount != 1:
+                return None
+            token = secrets.token_urlsafe(32)
+            self._db.execute("INSERT INTO tokens VALUES (?, ?, ?, 0)", (_h(token), device_key_id, time.time()))
+            return token
+
+    def token_hash_if_valid(self, token: str) -> str | None:
+        th = _h(token)
+        row = self._db.execute("SELECT revoked FROM tokens WHERE token_hash = ?", (th,)).fetchone()
+        return th if row is not None and row[0] == 0 else None
+
+    def revoke(self, token_hash: str) -> None:
+        with self._lock:
+            self._db.execute("UPDATE tokens SET revoked = 1 WHERE token_hash = ?", (token_hash,))
+
+    # quotas --------------------------------------------------------------------
+    def count_turn(self, token_hash: str, day: str, per_token: int, global_limit: int) -> bool:
+        """Adds one turn unless a cap would be passed. Returns False when refused."""
+        with self._lock:
+            mine = self._db.execute("SELECT turns FROM usage_day WHERE day = ? AND token_hash = ?",
+                                    (day, token_hash)).fetchone()
+            total = self._db.execute("SELECT COALESCE(SUM(turns), 0) FROM usage_day WHERE day = ?", (day,)).fetchone()[0]
+            if (mine[0] if mine else 0) >= per_token or total >= global_limit:
+                return False
+            self._db.execute("INSERT INTO usage_day VALUES (?, ?, 1) ON CONFLICT(day, token_hash) "
+                             "DO UPDATE SET turns = turns + 1", (day, token_hash))
+            return True
+
+    def reserve_spend(self, month: str, cents: float, cap_cents: float) -> bool:
+        with self._lock:
+            row = self._db.execute("SELECT cents FROM spend_month WHERE month = ?", (month,)).fetchone()
+            spent = row[0] if row else 0.0
+            if spent + cents > cap_cents:
+                return False
+            self._db.execute("INSERT INTO spend_month VALUES (?, ?) ON CONFLICT(month) "
+                             "DO UPDATE SET cents = cents + excluded.cents", (month, cents))
+            return True
+
+    def spent(self, month: str) -> float:
+        row = self._db.execute("SELECT cents FROM spend_month WHERE month = ?", (month,)).fetchone()
+        return row[0] if row else 0.0
+
+    # disclosure ledger --------------------------------------------------------
+    def ledger(self, token_hash: str, fingerprint: str) -> LedgerEntry:
+        row = self._db.execute("SELECT doc FROM ledger WHERE token_hash = ? AND fingerprint = ?",
+                               (token_hash, fingerprint)).fetchone()
+        return LedgerEntry(**json.loads(row[0])) if row else LedgerEntry()
+
+    def save_ledger(self, token_hash: str, fingerprint: str, entry: LedgerEntry) -> None:
+        with self._lock:
+            self._db.execute("INSERT INTO ledger VALUES (?, ?, ?, ?) ON CONFLICT(token_hash, fingerprint) "
+                             "DO UPDATE SET doc = excluded.doc, updated = excluded.updated",
+                             (token_hash, fingerprint, entry.to_json(), time.time()))
+
+    def delete_ledger_older_than(self, seconds: float) -> int:
+        with self._lock:
+            return self._db.execute("DELETE FROM ledger WHERE updated < ?", (time.time() - seconds,)).rowcount
