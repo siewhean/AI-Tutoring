@@ -527,6 +527,24 @@ Hints escalate along chapter 6's ladder: the first `CONCEPT_HINT` uses the error
 general balance hint, the third a concept note in the example region. A `stale` or `wrong_input` reply never
 reaches `decide`; the orchestrator answers it from the checkpoint.
 
+Hint ladder, as built (policy-0.3):
+
+* `BudgetView.hints_given` is the ledger's `assistance["hint"]` count for the question key, so the ladder
+  carries on across sessions and restated questions and never steps back down. `hint_rung(hints_given)` gives
+  1, 2 or 3 (it stays at 3; the hint budget ends the ladder). Every `CONCEPT_HINT` decision carries `hint_rung`,
+  from every path that reaches it: the hint intent, an ask with a label other than `asks_for_answer`, and a
+  `teach_example` reply with no region or no example.
+* The planner maps the rung to a card (`Planner.hint_ladder_slot`): rung 1 the error class hint (or
+  `hint.inverse_operation` with no error class), spoken; rung 2 `hint.balance`, spoken (or
+  `hint.inverse_operation` when rung 1 was already `hint.balance`, so no rung repeats a card); rung 3
+  `hint.concept_note`, written with placement `concept_note` in the offered example region, or spoken when no
+  region is offered. No rung card has params, so the answer gate has nothing to block.
+* A recheck spends the shared hint budget (`hints`) but does not climb a rung.
+
+Tests: `tests/backend/test_policy_table.py` (rung per hint count, rung on every `CONCEPT_HINT` path, the full
+climb to `hint.limit`, a new session, a recheck, a new question) and `tests/backend/test_planner.py` (each
+rung's actions and card, distinct cards per rung); eval case D10 checks the three cards in order.
+
 Invariants: `decide` is total (every phase and intent has a row); a `charge` is applied only if the gated envelope
 is delivered; feedback counts as assistance (D03).
 
@@ -817,7 +835,7 @@ class CurriculumPack:
 
 Pack format additions (the pack is not one of the 2.1 protocol schemas): param type `position` (the `line`
 params); `error_classes` gain `simpler_probe` and `hint`; new slots `mark.final_limit`, `assess.no_help`,
-`probe.rewrite`, `probe.which_operation`, `probe.simpler`, `review.item`; a `review_bank` list. All new text is
+`probe.rewrite`, `probe.which_operation`, `probe.simpler`, `review.item`, `hint.concept_note`; a `review_bank` list. All new text is
 draft until an educator reviews it.
 
 Lint rules (added to `content.lint`): every review item parses, is in scope, has one integer answer, differs from

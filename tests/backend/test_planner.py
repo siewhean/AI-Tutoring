@@ -42,7 +42,7 @@ TABLE = {
     Act.DIAGNOSE: ({}, "diagnose", ["POINT", "CIRCLE", "ASK", "WAIT"], ["probe.why_operation"]),
     Act.SIMPLER_PROBE: ({"probe_slot": "probe.simpler"}, "diagnose", ["POINT", "ASK", "WAIT"], ["probe.simpler"]),
     Act.RECHECK: ({}, "hint", ["POINT", "SPEAK", "WAIT"], ["hint.recheck_arithmetic"]),
-    Act.CONCEPT_HINT: ({}, "hint", ["POINT", "WRITE", "WAIT"], ["hint.balance"]),
+    Act.CONCEPT_HINT: ({}, "hint", ["POINT", "SPEAK", "WAIT"], ["hint.balance"]),
     Act.REFUSE_ANSWER: ({}, "hint", ["SPEAK", "WAIT"], ["ask.no_answer"]),
     Act.EXAMPLE_START: ({}, "example", ["EQUATION", "DRAW", "ASK", "WAIT"],
                         ["example.equation", "example.balance", "example.step_subtract"]),
@@ -86,3 +86,37 @@ def test_safe_facts_hold_no_solution():
         text = str(tp)
         for banned in ("Fraction", "Equation", "SolutionVault", "ProtectedSet", "Verdict"):
             assert banned not in text, (name, text)
+
+
+# The hint ladder (ARCHITECTURE 3.8): error class hint, general balance hint, concept note.
+LADDER = [
+    # (error class hint, rung, region, action types, slot)
+    ("hint.inverse_operation", 1, "rgn-ex-1", ["POINT", "SPEAK", "WAIT"], "hint.inverse_operation"),
+    ("hint.inverse_operation", 2, "rgn-ex-1", ["POINT", "SPEAK", "WAIT"], "hint.balance"),
+    ("hint.inverse_operation", 3, "rgn-ex-1", ["POINT", "WRITE", "WAIT"], "hint.concept_note"),
+    ("hint.balance", 1, "rgn-ex-1", ["POINT", "SPEAK", "WAIT"], "hint.balance"),
+    ("hint.balance", 2, "rgn-ex-1", ["POINT", "SPEAK", "WAIT"], "hint.inverse_operation"),
+    ("hint.rewrite", 2, None, ["POINT", "SPEAK", "WAIT"], "hint.balance"),
+    ("hint.rewrite", 3, None, ["POINT", "SPEAK", "WAIT"], "hint.concept_note"),
+    (None, 1, None, ["POINT", "SPEAK", "WAIT"], "hint.inverse_operation"),
+]
+
+
+@pytest.mark.parametrize("error_hint,rung,region,types,slot", LADDER)
+def test_hint_ladder_rungs(error_hint, rung, region, types, slot):
+    f = dataclasses.replace(FACTS, hint_slot=error_hint, hint_rung=rung, region=region)
+    env = PLANNER.finish(PLANNER.compile(Act.CONCEPT_HINT, f), HEAD, "cp-1", "gd-1", "gate-0.1")
+    assert [a["type"] for a in env["actions"]] == types
+    assert [a["card"]["slot"] for a in env["actions"] if "card" in a] == [slot]
+    assert env["actions"][-1]["accepted_inputs"] == ["ink"]
+    validate_envelope(env, CTX)
+    if "WRITE" in types:
+        assert env["actions"][1]["placement"] == "concept_note" and env["actions"][1]["region_id"] == region
+
+
+@pytest.mark.parametrize("error_hint", ["hint.inverse_operation", "hint.balance", "hint.rewrite", None])
+def test_every_rung_is_a_different_card_without_params(error_hint):
+    cards = [Planner.hint_ladder_slot(error_hint, r) for r in (1, 2, 3)]
+    assert len(set(cards)) == 3
+    for slot in cards:
+        assert CurriculumPack(PACK).param_types(slot) == {}

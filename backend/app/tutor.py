@@ -239,7 +239,8 @@ class TurnRunner:
     def _budgets(self, e: LedgerEntry) -> BudgetView:
         return BudgetView(hints_left=max(0, self.limits.hints_per_question - e.hints),
                           examples_left=max(0, self.limits.examples_per_question - len(e.examples)),
-                          assistance_so_far=e.assistance_total)
+                          assistance_so_far=e.assistance_total,
+                          hints_given=e.assistance.get("hint", 0))
 
     def _validation_ctx(self, req: dict, s: Session) -> dict:
         objects = {oid: {"kind": "line", "created_rev": 0, "invalidated_rev": None}
@@ -572,7 +573,8 @@ class TurnRunner:
                 s.example, s.example_region = example, region
                 return self._emit(s, ctx, d, SafeFacts(item=example, region=region))
             return self._emit(s, ctx, d, SafeFacts(hint_slot=self._hint_slot(s), region=region,
-                                                   error_target=self._error_target(s, req)))
+                                                   error_target=self._error_target(s, req),
+                                                   hint_rung=d.hint_rung or 1))
 
         d = decide(PolicyInput("reply", s.phase, budgets))
         return self._emit(s, ctx, d, SafeFacts(item=s.example, region=s.example_region,
@@ -604,7 +606,8 @@ class TurnRunner:
             reask = s.open_ask if d.wait_inputs != ("ink",) else None
             return self._emit(s, ctx, d, SafeFacts(reask=reask))
         return self._emit(s, ctx, d, SafeFacts(hint_slot=self._hint_slot(s), region=self._region(req),
-                                               error_target=self._error_target(s, req)))
+                                               error_target=self._error_target(s, req),
+                                               hint_rung=d.hint_rung or 1))
 
     def _ask(self, s: Session, ctx: TurnContext) -> dict:
         if s.vault is None or s.pending is not None:
