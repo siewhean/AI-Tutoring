@@ -1,7 +1,7 @@
 {
   "expect_text": "What made you choose that operation on line 2?",
   "name": "probe.why_operation",
-  "pack_sha256": "cf535499fcadfc78bb11d951192005b363b34c78aad55263a6dab187692fe3c5",
+  "pack_sha256": "141a2bf17de4d806bcf7919e07e11a76f2c15fd8bd38b9a6bb4921d1a6c42cd3",
   "ref": {
     "id": "math.algebra.linear.inverse_ops",
     "params": {

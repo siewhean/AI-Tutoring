@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Literal
 
-POLICY_VERSION = "policy-0.2"
+POLICY_VERSION = "policy-0.3"
 
 
 class Phase(str, Enum):
@@ -52,6 +52,18 @@ class BudgetView:
     hints_left: int
     examples_left: int
     assistance_so_far: int
+    hints_given: int = 0                  # concept hints already delivered for this question
+
+
+HINT_RUNGS = 3
+
+
+def hint_rung(hints_given: int) -> int:
+    """The rung of the hint ladder (chapter 6) the next concept hint uses: 1 the error class
+    hint, 2 the general balance hint, 3 a concept note in the example region. The count comes
+    from the disclosure ledger, so the ladder carries on across sessions and restated questions
+    and never steps back down. Past the top rung it stays there; the hint budget ends it."""
+    return min(max(hints_given, 0) + 1, HINT_RUNGS)
 
 
 @dataclass(frozen=True)
@@ -94,6 +106,7 @@ class Decision:
     next_phase: Phase
     charge: Charge | None = None
     wait_inputs: tuple[str, ...] = field(default=())   # () ends the group without WAIT
+    hint_rung: int | None = None          # set only for CONCEPT_HINT
 
 
 INK = ("ink",)
@@ -103,7 +116,8 @@ INK_TEXT = ("ink", "text")
 
 def _hint(p: PolicyInput) -> Decision:
     if p.budgets.hints_left > 0:
-        return Decision(Act.CONCEPT_HINT, Phase.WAIT_MARK, Charge("hint"), INK)
+        return Decision(Act.CONCEPT_HINT, Phase.WAIT_MARK, Charge("hint"), INK,
+                        hint_rung=hint_rung(p.budgets.hints_given))
     return Decision(Act.HINT_LIMIT, Phase.OBSERVE)
 
 
