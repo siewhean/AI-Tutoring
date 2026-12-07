@@ -1,8 +1,7 @@
 import 'dart:math' as math;
 
-import 'package:flutter/cupertino.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart' show Icons;
 import 'package:universal_ink/universal_ink.dart';
 
 import '../design/tokens.dart';
@@ -171,7 +170,7 @@ class _Toolbar extends StatelessWidget {
 
     final tools = Row(mainAxisSize: MainAxisSize.min, children: [
       _IconButton(icon: CupertinoIcons.pencil, label: 'Pen', selected: c.tool == Tool.pen, onPressed: () => c.setTool(Tool.pen)),
-      _IconButton(icon: Icons.ink_eraser, label: 'Eraser', selected: c.tool == Tool.eraser, onPressed: () => c.setTool(Tool.eraser)),
+      _IconButton(glyph: const _EraserGlyph(), label: 'Eraser', selected: c.tool == Tool.eraser, onPressed: () => c.setTool(Tool.eraser)),
       _IconButton(
           icon: CupertinoIcons.crop,
           label: 'Select Question',
@@ -220,9 +219,11 @@ class _Toolbar extends StatelessWidget {
 }
 
 class _IconButton extends StatelessWidget {
-  const _IconButton({required this.icon, required this.label, this.onPressed, this.selected = false});
+  const _IconButton({this.icon, this.glyph, required this.label, this.onPressed, this.selected = false})
+      : assert(icon != null || glyph != null);
 
-  final IconData icon;
+  final IconData? icon;
+  final Widget? glyph; // for symbols the bundled icon fonts lack, such as an eraser
   final String label; // read by VoiceOver; HIG: every icon only control has a text label
   final VoidCallback? onPressed;
   final bool selected;
@@ -236,7 +237,7 @@ class _IconButton extends StatelessWidget {
       label: label,
       excludeSemantics: true,
       child: CupertinoButton(
-        minSize: Tokens.minTarget,
+        minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
         padding: EdgeInsets.zero,
         onPressed: onPressed,
         child: Container(
@@ -244,7 +245,14 @@ class _IconButton extends StatelessWidget {
           height: Tokens.minTarget,
           decoration: BoxDecoration(color: selected ? fill : null, borderRadius: BorderRadius.circular(10)),
           // Monochrome symbols; indigo is kept for the tutor (toolbars.md).
-          child: Icon(icon, size: 24, color: onPressed == null ? CupertinoColors.tertiaryLabel.resolveFrom(context) : CupertinoColors.label.resolveFrom(context)),
+          child: IconTheme(
+            data: IconThemeData(
+                size: 24,
+                color: onPressed == null
+                    ? CupertinoColors.tertiaryLabel.resolveFrom(context)
+                    : CupertinoColors.label.resolveFrom(context)),
+            child: glyph ?? Icon(icon),
+          ),
         ),
       ),
     );
@@ -258,7 +266,7 @@ class _TextButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => CupertinoButton(
-        minSize: Tokens.minTarget,
+        minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         onPressed: onPressed,
         child: Text(label, style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
@@ -274,7 +282,7 @@ class _MarkButton extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4),
         child: CupertinoButton(
-          minSize: Tokens.minTarget,
+          minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
           padding: const EdgeInsets.symmetric(horizontal: 20),
           color: Tokens.tutorAccent.resolveFrom(context),
           borderRadius: BorderRadius.circular(22),
@@ -440,4 +448,42 @@ class _PageCanvasState extends State<_PageCanvas> {
       );
     });
   }
+}
+
+
+/// A simple eraser symbol drawn in the current icon colour (CupertinoIcons has none).
+class _EraserGlyph extends StatelessWidget {
+  const _EraserGlyph();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = IconTheme.of(context);
+    return CustomPaint(size: Size.square(theme.size ?? 24), painter: _EraserPainter(theme.color ?? const Color(0xFF000000)));
+  }
+}
+
+class _EraserPainter extends CustomPainter {
+  _EraserPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 24;
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8 * s
+      ..strokeJoin = StrokeJoin.round;
+    canvas.save();
+    canvas.translate(12 * s, 11 * s);
+    canvas.rotate(-math.pi / 4);
+    final body = RRect.fromRectAndRadius(Rect.fromCenter(center: Offset.zero, width: 16 * s, height: 8 * s), Radius.circular(2 * s));
+    canvas.drawRRect(body, paint);
+    canvas.drawLine(Offset(-2 * s, -4 * s), Offset(-2 * s, 4 * s), paint);
+    canvas.restore();
+    canvas.drawLine(Offset(4 * s, 21 * s), Offset(20 * s, 21 * s), paint);
+  }
+
+  @override
+  bool shouldRepaint(_EraserPainter old) => old.color != color;
 }

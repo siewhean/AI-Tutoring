@@ -10,6 +10,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  cupertino_ui: any  # pin to the version CI resolves
   cupertino_icons: ^1.0.8
   path_provider: ^2.1.4
   universal_ink:

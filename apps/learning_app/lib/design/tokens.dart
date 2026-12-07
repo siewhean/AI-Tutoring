@@ -1,4 +1,4 @@
-import 'package:flutter/cupertino.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 
 /// Design tokens from docs/design/notebook-screen.md.
 /// One colour, one meaning: indigo is the tutor and nothing else.

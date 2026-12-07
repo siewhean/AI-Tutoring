@@ -37,7 +37,7 @@ void main() {
 
   test('a stroke that slides off the page is clamped, not refused', () async {
     final c = await NotebookController.open(File('${tmp.path}/p1.jsonl'));
-    await c.commitStroke([InkPoint(700, 100, 0), InkPoint(900, 1200, 16)], tool: 'stylus');
+    await c.commitStroke(const [InkPoint(700, 100, 0), InkPoint(900, 1200, 16)], tool: 'stylus');
     final s = c.page.strokes.values.single;
     expect(s.points.last.x, 768);
     expect(s.points.last.y, 1024);

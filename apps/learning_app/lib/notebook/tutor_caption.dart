@@ -1,4 +1,4 @@
-import 'package:flutter/cupertino.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 
 import '../design/tokens.dart';
 
@@ -63,28 +63,28 @@ class TutorCaption extends StatelessWidget {
             if (message != null) Text(message!, style: body),
             if (phase == TutorPhase.yourTurn && onTypeReply != null)
               CupertinoButton(
-                minSize: Tokens.minTarget,
+                minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
                 padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
                 onPressed: onTypeReply,
                 child: const Text('Type Reply'),
               ),
             if (onNotWhatIWrote != null)
               CupertinoButton(
-                minSize: Tokens.minTarget,
+                minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
                 padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
                 onPressed: onNotWhatIWrote,
                 child: const Text("That's Not What I Wrote"),
               ),
             if (phase == TutorPhase.unavailable && onStop != null)
               CupertinoButton(
-                minSize: Tokens.minTarget,
+                minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
                 padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
                 onPressed: onStop,
                 child: const Text('Close'),
               ),
             if (active && onStop != null)
               CupertinoButton(
-                minSize: Tokens.minTarget,
+                minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
                 padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
                 onPressed: onStop,
                 child: const Row(mainAxisSize: MainAxisSize.min, children: [

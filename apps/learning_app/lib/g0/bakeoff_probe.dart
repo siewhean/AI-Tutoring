@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show FrameTiming;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
