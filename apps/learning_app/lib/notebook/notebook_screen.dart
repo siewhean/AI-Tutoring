@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -5,18 +6,25 @@ import 'package:flutter/gestures.dart';
 import 'package:universal_ink/universal_ink.dart';
 
 import '../ai_writing/ai_stage_layer.dart';
+import '../clarify/clarify.dart';
+import '../clarify/clarify_sheet.dart';
 import '../design/tokens.dart';
 import '../g0/bakeoff_probe.dart';
 import 'notebook_controller.dart';
 import 'page_painters.dart';
 import 'tutor_caption.dart';
+import '../tutor_session/tutor_session.dart';
 
 /// The notebook page. Layout and controls follow docs/design/notebook-screen.md.
 class NotebookScreen extends StatefulWidget {
-  const NotebookScreen({super.key, required this.controller, required this.title});
+  const NotebookScreen({super.key, required this.controller, required this.title, this.tutor});
 
   final NotebookController controller;
   final String title;
+
+  /// The tutor for this page, or null when it is not set up on this device
+  /// (no server, invite or signed content pack): Mark then says it is offline.
+  final TutorSession? tutor;
 
   @override
   State<NotebookScreen> createState() => _NotebookScreenState();
@@ -24,27 +32,90 @@ class NotebookScreen extends StatefulWidget {
 
 class _NotebookScreenState extends State<NotebookScreen> {
   NotebookController get c => widget.controller;
+  TutorSession? get tutor => widget.tutor;
   TutorPhase _phase = TutorPhase.idle;
+  bool _sheetOpen = false;
 
   @override
   void initState() {
     super.initState();
     c.addListener(_changed);
+    tutor?.addListener(_tutorChanged);
     BakeoffProbe.instance.start();
   }
 
   @override
   void dispose() {
     c.removeListener(_changed);
+    tutor?.removeListener(_tutorChanged);
     super.dispose();
   }
 
   void _changed() => setState(() {});
 
+  void _tutorChanged() {
+    setState(() {});
+    final form = tutor?.clarify;
+    if (form != null && !_sheetOpen) unawaited(_showClarify(form));
+  }
+
+  Future<void> _showClarify(ClarifyForm form) async {
+    final t = tutor!;
+    _sheetOpen = true;
+    await showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => ClarifySheet(
+        form: form,
+        prompt: t.clarifyPrompt,
+        onSend: (answers) {
+          Navigator.pop(ctx);
+          unawaited(t.sendClarify(answers));
+        },
+        onCancel: () {
+          Navigator.pop(ctx);
+          t.cancelClarify();
+        },
+      ),
+    );
+    _sheetOpen = false;
+    if (identical(t.clarify, form)) t.cancelClarify(); // dismissed by a tap outside
+  }
+
+  Future<void> _typeReply() async {
+    final t = tutor;
+    if (t == null) return;
+    final field = TextEditingController();
+    final text = await showCupertinoDialog<String>(
+      context: context,
+      builder: (d) => CupertinoAlertDialog(
+        title: const Text('Your Reply'),
+        content: Padding(
+          padding: const EdgeInsets.only(top: Tokens.gap),
+          child: CupertinoTextField(controller: field, maxLength: 500, autofocus: true),
+        ),
+        actions: [
+          CupertinoDialogAction(onPressed: () => Navigator.pop(d), child: const Text('Cancel')),
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            onPressed: () => Navigator.pop(d, field.text),
+            child: const Text('Send'),
+          ),
+        ],
+      ),
+    );
+    field.dispose();
+    if (text != null && text.trim().isNotEmpty) await t.reply(text);
+  }
+
   void _mark() {
-    // Week one: the tutor service is not connected yet (backend arrives in G3).
-    // Mark shows the labelled line objects a Mark turn would send, and says plainly
-    // that the tutor is offline instead of pretending to answer.
+    final t = tutor;
+    if (t != null) {
+      unawaited(t.mark());
+      return;
+    }
+    // No tutor on this device: Mark shows the labelled line objects a Mark
+    // turn would send, and says plainly that the tutor is offline instead of
+    // pretending to answer.
     if (!c.showLines) c.toggleLines();
     setState(() => _phase = TutorPhase.unavailable);
   }
@@ -95,6 +166,8 @@ class _NotebookScreenState extends State<NotebookScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Reduce Motion: groups appear at once, with their captions.
+    tutor?.player.reducedMotion = MediaQuery.disableAnimationsOf(context);
     return CupertinoPageScaffold(
       backgroundColor: CupertinoColors.systemGroupedBackground,
       child: SafeArea(
@@ -102,10 +175,19 @@ class _NotebookScreenState extends State<NotebookScreen> {
         child: Column(
           children: [
             _Toolbar(title: widget.title, controller: c, onMark: _mark, onMore: _more),
-            TutorCaption(
-              phase: _phase,
-              onStop: () => setState(() => _phase = TutorPhase.idle),
-            ),
+            if (tutor == null)
+              TutorCaption(
+                phase: _phase,
+                onStop: () => setState(() => _phase = TutorPhase.idle),
+              )
+            else
+              TutorCaption(
+                phase: tutor!.phase,
+                message: tutor!.message,
+                onStop: tutor!.stop,
+                onTypeReply: tutor!.canTypeReply ? _typeReply : null,
+                onNotWhatIWrote: tutor!.correctableLabel != null ? tutor!.notWhatIWrote : null,
+              ),
             if (c.recoveredTornBytes > 0)
               const _Notice('The last change before the app closed was incomplete and was not kept.'),
             if (c.quarantinedOps > 0)

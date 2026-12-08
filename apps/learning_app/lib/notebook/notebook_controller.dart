@@ -81,8 +81,14 @@ class NotebookController extends ChangeNotifier {
       payload: payload,
     );
     await notebook.apply(op);
+    onStudentEdit?.call(page.revision, false);
     notifyListeners();
   }
+
+  /// Called after every student operation and question region change (not
+  /// after the AI's own ink), so the lesson player can stop a group that is
+  /// playing. The tutor session sets it.
+  void Function(int revision, bool questionChanged)? onStudentEdit;
 
   /// Commit a finished pen stroke. Points are already in page units.
   Future<void> commitStroke(List<InkPoint> points, {required String tool}) async {
@@ -154,6 +160,7 @@ class NotebookController extends ChangeNotifier {
     } else {
       await notebook.setQuestionRegion(r.bounds);
     }
+    onStudentEdit?.call(page.revision, true);
     notifyListeners();
   }
 
