@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:universal_ink/universal_ink.dart';
 
+import '../ai_writing/ink_stage.dart';
 import '../design/tokens.dart';
 
 enum Tool { pen, eraser, selectQuestion }
@@ -21,6 +22,11 @@ class NotebookController extends ChangeNotifier {
   }
 
   final SemanticNotebook notebook;
+
+  /// Where the tutor writes on this page (C05). Its commits are the AI's own
+  /// ink and repaint the page, but they are not student edits.
+  late final InkLessonStage stage = InkLessonStage(notebook: notebook, newId: newId)..addListener(notifyListeners);
+
   LineIndex get lines => notebook.lines;
   final _rand = Random();
   int _counter = 0;
@@ -59,7 +65,8 @@ class NotebookController extends ChangeNotifier {
     return [for (final id in plan.labels.values) lines.objects[id]!];
   }
 
-  String _newId(String prefix) {
+  /// A fresh ID: the client owns every ID and never reuses one.
+  String newId(String prefix) {
     _counter++;
     final r = _rand.nextInt(1 << 32).toRadixString(16).padLeft(8, '0');
     return '$prefix-${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-$_counter-$r';
@@ -67,7 +74,7 @@ class NotebookController extends ChangeNotifier {
 
   Future<void> _append(OpPayload payload) async {
     final op = NotebookOp(
-      opId: _newId('op'),
+      opId: newId('op'),
       pageId: page.pageId,
       seq: page.revision + 1,
       author: InkAuthor.student,
@@ -86,7 +93,7 @@ class NotebookController extends ChangeNotifier {
         p.moved(p.x.clamp(0, Tokens.pageWidth).toDouble(), p.y.clamp(0, Tokens.pageHeight).toDouble())
     ];
     await _append(AddStroke(Stroke(
-      strokeId: _newId('s'),
+      strokeId: newId('s'),
       layer: InkLayer.studentInk,
       tool: tool,
       brushVersion: 'pen-1',
@@ -156,4 +163,11 @@ class NotebookController extends ChangeNotifier {
   }
 
   Future<void> close() => notebook.close();
+
+  @override
+  void dispose() {
+    stage.removeListener(notifyListeners);
+    stage.dispose();
+    super.dispose();
+  }
 }

@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:universal_ink/universal_ink.dart';
 
+import '../ai_writing/ai_stage_layer.dart';
 import '../design/tokens.dart';
 import '../g0/bakeoff_probe.dart';
 import 'notebook_controller.dart';
@@ -445,6 +446,7 @@ class _PageCanvasState extends State<_PageCanvas> {
                 ),
               ),
             ),
+            AiStageLayer(stage: c.stage),
             RepaintBoundary(child: CustomPaint(painter: LiveStrokePainter(_live, Tokens.studentInk))),
           ]),
         ),
