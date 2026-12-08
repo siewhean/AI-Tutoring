@@ -988,19 +988,29 @@ class OpenWait {
   bool get resolvedByMark => acceptedInputs.length == 1 && acceptedInputs.contains('ink');
 }
 
-abstract class LessonPlayer {
+class LessonPlayer {
+  LessonPlayer({required TutorClient client, required PlayerPage page, required CardSource cards,
+      required LessonStage stage, bool reducedMotion = false});
   ValueListenable<PlayerPhase> get phase;
-  int get cancelEpoch;
+  ValueListenable<String?> get caption; // the latest SPEAK or ASK text, rendered from the pack
+  int get cancelEpoch; // the tutor client's epoch: one counter for the device
   OpenWait? get openWait;
-  Future<void> play(Map<String, dynamic> envelope); // validates first; drops stale, cancelled or invalid groups
+  bool get canMark; // off while a turn runs or a group plays
+  bool get canTypeReply; // only while a WAIT that accepts text is open
+  Future<PlayResult> play(Map<String, dynamic> envelope); // Played, Waiting or Dropped(code); validates first
   void stop(); // raises the epoch locally, stops audio and ink at once, then notifies the server
-  void onPageChanged(int newRevision); // an edit or a region change: stop and drop queued actions
-  Map<String, dynamic>? replyRequest(String text, String input); // null if no open wait accepts this input
+  void onPageChanged(int newRevision, {bool questionChanged = false});
+  Map<String, dynamic>? replyRequest(String text, String input, {required Map<String, dynamic> base}); // null if no open wait accepts this input
+  Map<String, dynamic>? markRequest({required Map<String, dynamic> base});
+  Future<TurnOutcome> send(Map<String, dynamic> request, {Uint8List? cropPng, Set<String>? liveObjectIds});
 }
 ```
 
 Invariants (chapter 30): WAIT blocks the queue until the matching reply or, for an ink only WAIT, the next mark;
 no timer resumes play; a response with an old epoch never plays; a target that is no longer live is never drawn.
+An edit stops a group that is playing or a turn in flight, but leaves an open WAIT alone (writing is how an ink only
+WAIT is answered, and a cancel would close the server's checkpoint); a question region change ends everything.
+`LessonStage` (C05 and speech implement it) receives `StageAction`s whose text is already rendered from the pack.
 
 ### 4.5 AI writing and layout engine (`packages/handwriting_renderer`)
 
