@@ -13,6 +13,8 @@ dependencies:
   cupertino_ui: ^1.1.7
   cupertino_icons: ^1.0.8
   path_provider: ^2.1.4
+  education_protocol:
+    path: ../../packages/education_protocol
   universal_ink:
     path: ../../packages/universal_ink
 
