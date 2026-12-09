@@ -52,6 +52,8 @@ List<List<String>> groupLines(Iterable<Stroke> strokes) {
   final heights = [for (final it in items) it.h]..sort();
   final typical = heights[heights.length ~/ 2] < 1.0 ? 1.0 : heights[heights.length ~/ 2];
   final margin = typical / 2;
+  final columnGap = typical * 5.0 > 65.0 ? typical * 5.0 : 65.0;
+  final boundsById = {for (final it in items) it.id: it.b};
 
   items.sort((a, b) {
     var c = _cmpNum(b.h, a.h);
@@ -86,24 +88,51 @@ List<List<String>> groupLines(Iterable<Stroke> strokes) {
     }
   }
 
+  final segments = <(int, double, double, double, List<String>)>[];
+  for (final ln in lines) {
+    final ordered = List.of(ln.ids)
+      ..sort((a, b) {
+        final c = _cmpNum(boundsById[a]!.x0, boundsById[b]!.x0);
+        return c != 0 ? c : a.compareTo(b);
+      });
+    var seg = <String>[ordered[0]];
+    final b0 = boundsById[ordered[0]]!;
+    var segMaxX1 = b0.x1;
+    var segTop = b0.y0;
+    var segBottom = b0.y1;
+    var segLeft = b0.x0;
+    for (var i = 1; i < ordered.length; i++) {
+      final sid = ordered[i];
+      final b = boundsById[sid]!;
+      if (b.x0 - segMaxX1 > columnGap) {
+        segments.add((segments.length, segTop, segBottom, segLeft, seg));
+        seg = <String>[sid];
+        segMaxX1 = b.x1;
+        segTop = b.y0;
+        segBottom = b.y1;
+        segLeft = b.x0;
+      } else {
+        seg.add(sid);
+        if (b.x1 > segMaxX1) segMaxX1 = b.x1;
+        if (b.y0 < segTop) segTop = b.y0;
+        if (b.y1 > segBottom) segBottom = b.y1;
+      }
+    }
+    segments.add((segments.length, segTop, segBottom, segLeft, seg));
+  }
+
   // Python's sort is stable; Dart's List.sort is not guaranteed to be, so ties
   // fall back to the creation index to keep the order identical.
-  final indexed = [for (var i = 0; i < lines.length; i++) (i, lines[i])];
-  indexed.sort((a, b) {
-    var c = _cmpNum(a.$2.top, b.$2.top);
+  segments.sort((a, b) {
+    var c = _cmpNum(a.$2, b.$2);
     if (c != 0) return c;
-    c = _cmpNum(a.$2.bottom, b.$2.bottom);
+    c = _cmpNum(a.$3, b.$3);
+    if (c != 0) return c;
+    c = _cmpNum(a.$4, b.$4);
     if (c != 0) return c;
     return a.$1.compareTo(b.$1);
   });
-  return [
-    for (final (_, ln) in indexed)
-      (List.of(ln.ids)
-        ..sort((a, b) {
-          final c = _cmpNum(ln.xs[a]!, ln.xs[b]!);
-          return c != 0 ? c : a.compareTo(b);
-        }))
-  ];
+  return [for (final s in segments) s.$5];
 }
 
 /// A line object. IDs are never reused: any change to a line's strokes

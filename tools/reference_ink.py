@@ -221,6 +221,8 @@ def group_lines(strokes: list[dict], region: tuple[float, float, float, float] |
     heights = sorted(it[4] - it[2] for it in items)
     typical = max(1.0, heights[len(heights) // 2])
     margin = typical / 2
+    column_gap = max(typical * 5.0, 65.0)
+    bounds_by_id = {it[0]: (it[1], it[2], it[3], it[4]) for it in items}
     items.sort(key=lambda it: (-(it[4] - it[2]), it[5], it[1], it[0]))
 
     lines: list[dict] = []
@@ -232,15 +234,35 @@ def group_lines(strokes: list[dict], region: tuple[float, float, float, float] |
                 if best_dist is None or dist < best_dist:
                     best, best_dist = ln, dist
         if best is None:
-            lines.append({"ids": [sid], "top": y0, "bottom": y1, "xs": {sid: x0}})
+            lines.append({"ids": [sid], "top": y0, "bottom": y1})
         else:
             best["ids"].append(sid)
-            best["xs"][sid] = x0
             best["top"] = min(best["top"], y0)
             best["bottom"] = max(best["bottom"], y1)
 
-    lines.sort(key=lambda ln: (ln["top"], ln["bottom"]))
-    return [sorted(ln["ids"], key=lambda i: (ln["xs"][i], i)) for ln in lines]
+    segments: list[tuple[float, float, float, list[str]]] = []
+    for ln in lines:
+        ordered = sorted(ln["ids"], key=lambda i: (bounds_by_id[i][0], i))
+        seg = [ordered[0]]
+        b0 = bounds_by_id[ordered[0]]
+        seg_max_x1 = b0[2]
+        seg_top, seg_bottom, seg_left = b0[1], b0[3], b0[0]
+        for sid in ordered[1:]:
+            b = bounds_by_id[sid]
+            if b[0] - seg_max_x1 > column_gap:
+                segments.append((seg_top, seg_bottom, seg_left, seg))
+                seg = [sid]
+                seg_max_x1 = b[2]
+                seg_top, seg_bottom, seg_left = b[1], b[3], b[0]
+            else:
+                seg.append(sid)
+                seg_max_x1 = max(seg_max_x1, b[2])
+                seg_top = min(seg_top, b[1])
+                seg_bottom = max(seg_bottom, b[3])
+        segments.append((seg_top, seg_bottom, seg_left, seg))
+
+    segments.sort(key=lambda s: (s[0], s[1], s[2]))
+    return [s[3] for s in segments]
 
 
 @dataclass
