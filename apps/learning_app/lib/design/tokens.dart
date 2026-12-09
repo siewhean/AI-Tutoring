@@ -42,5 +42,15 @@ class Tokens {
 
   // Nominal student pen width in page units; pressure moves it between 0.55x and 1.45x.
   static const double penWidth = 2.5;
+
+  // Pen choices: three colours and three sizes, no more (plan: fewer options that each feel
+  // right). Contrast measured on #FFFFFF and on paperDark #ECECE8.
+  static const penColorHex = ['#1C1C1E', '#0B57D0', '#C5221F']; // on white / paperDark: 17.0 / 14.4, 6.4 / 5.4, 5.8 / 4.9 to 1
+  static const penColorNames = ['Black', 'Blue', 'Red'];
+  static const penWidths = [1.6, penWidth, 4.0];
+  static const sizeNames = ['Fine', 'Medium', 'Bold'];
+
+  // Eraser radius in page units.
+  static const eraserRadii = [5.0, 10.0, 20.0];
   static const double marginX = 64;
 }

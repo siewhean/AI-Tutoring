@@ -1,11 +1,13 @@
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show Offset;
 
 import 'package:flutter/foundation.dart';
 import 'package:universal_ink/universal_ink.dart';
 
 import '../ai_writing/ink_stage.dart';
 import '../design/tokens.dart';
+import 'eraser.dart';
 import 'pencil_input.dart';
 
 enum Tool { pen, eraser, selectQuestion }
@@ -73,7 +75,13 @@ class NotebookController extends ChangeNotifier {
     return '$prefix-${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-$_counter-$r';
   }
 
-  Future<void> _append(OpPayload payload) async {
+  /// Ops made by one gesture (a partial erase can split several strokes) share a group, so
+  /// one Undo or Redo takes or restores the whole gesture. Undo and Redo ops join the group of
+  /// the op they target.
+  final Map<String, int> _opGroup = {};
+  int _groups = 0;
+
+  Future<String> _append(OpPayload payload, {int? group}) async {
     final op = NotebookOp(
       opId: newId('op'),
       pageId: page.pageId,
@@ -82,8 +90,10 @@ class NotebookController extends ChangeNotifier {
       payload: payload,
     );
     await notebook.apply(op);
+    if (group != null) _opGroup[op.opId] = group;
     onStudentEdit?.call(page.revision, false);
     notifyListeners();
+    return op.opId;
   }
 
   /// Called after every student operation and question region change (not
@@ -104,8 +114,8 @@ class NotebookController extends ChangeNotifier {
       layer: InkLayer.studentInk,
       tool: tool,
       brushVersion: 'pen-2', // smoothed variable-width outline (stroke_outline.dart)
-      width: Tokens.penWidth,
-      color: '#1C1C1E',
+      width: Tokens.penWidths[penSize],
+      color: Tokens.penColorHex[penColor],
       points: clamped,
     )));
   }
@@ -136,17 +146,118 @@ class NotebookController extends ChangeNotifier {
     await _append(EraseStrokes(live));
   }
 
+  /// What a partial erase along [path] would leave of each student stroke it touches:
+  /// stroke ID to surviving pieces (empty when the whole stroke goes). Used for the live
+  /// preview and for the commit, so they always agree.
+  Map<String, List<List<InkPoint>>> partialEraseResult(List<Offset> path, double radius, {Iterable<String>? only}) {
+    final out = <String, List<List<InkPoint>>>{};
+    for (final id in only ?? page.strokes.keys) {
+      final s = page.strokes[id];
+      if (s == null || s.layer != InkLayer.studentInk) continue;
+      final cut = PartialErase.cut(s.points, s.width, path, radius);
+      if (cut != null) out[id] = cut;
+    }
+    return out;
+  }
+
+  /// Commits a partial erase gesture: strokes erased whole go in one erase op, strokes cut
+  /// in two or more go in one split op each, and all of them form one undo group.
+  Future<void> commitPartialErase(Map<String, List<List<InkPoint>>> result) async {
+    if (result.isEmpty) return;
+    final group = ++_groups;
+    final gone = [for (final e in result.entries) if (e.value.isEmpty && page.strokes.containsKey(e.key)) e.key];
+    if (gone.isNotEmpty) await _append(EraseStrokes(gone), group: group);
+    for (final e in result.entries) {
+      final orig = page.strokes[e.key];
+      if (e.value.isEmpty || orig == null) continue;
+      await _append(
+          SplitStroke(orig.strokeId, [
+            for (final piece in e.value)
+              Stroke(
+                strokeId: newId('s'),
+                layer: orig.layer,
+                tool: orig.tool,
+                brushVersion: orig.brushVersion,
+                width: orig.width,
+                color: orig.color,
+                points: piece,
+                parentStrokeIds: [orig.strokeId],
+              ),
+          ]),
+          group: group);
+    }
+  }
+
   bool get canUndo => page.undoCandidate(InkAuthor.student) != null;
   bool get canRedo => page.redoCandidate(InkAuthor.student) != null;
 
   Future<void> undo() async {
-    final t = page.undoCandidate(InkAuthor.student);
-    if (t != null) await _append(Undo(t));
+    var t = page.undoCandidate(InkAuthor.student);
+    final g = t == null ? null : _opGroup[t];
+    while (t != null) {
+      await _append(Undo(t), group: g);
+      t = page.undoCandidate(InkAuthor.student);
+      if (g == null || t == null || _opGroup[t] != g) break;
+    }
   }
 
   Future<void> redo() async {
-    final t = page.redoCandidate(InkAuthor.student);
-    if (t != null) await _append(Redo(t));
+    var t = page.redoCandidate(InkAuthor.student);
+    final g = t == null ? null : _opGroup[t];
+    while (t != null) {
+      await _append(Redo(t), group: g);
+      t = page.redoCandidate(InkAuthor.student);
+      if (g == null || t == null || _opGroup[t] != g) break;
+    }
+  }
+
+  /// Pen choices, as indexes into Tokens.penColorHex and Tokens.penWidths.
+  int penColor = 0;
+  int penSize = 1;
+
+  EraserMode eraserMode = EraserMode.partial;
+  int eraserSize = 1;
+  double get eraserRadius => Tokens.eraserRadii[eraserSize];
+
+  /// The tool whose options popover is open, if any. Tapping the active pen or eraser again
+  /// opens it; any other tap or a pen-down on the page closes it.
+  Tool? optionsFor;
+
+  void tapTool(Tool t) {
+    if (t == tool && (t == Tool.pen || t == Tool.eraser)) {
+      optionsFor = optionsFor == t ? null : t;
+      notifyListeners();
+      return;
+    }
+    optionsFor = null;
+    setTool(t);
+    notifyListeners();
+  }
+
+  void closeOptions() {
+    if (optionsFor == null) return;
+    optionsFor = null;
+    notifyListeners();
+  }
+
+  void setPenColor(int i) {
+    penColor = i;
+    notifyListeners();
+  }
+
+  void setPenSize(int i) {
+    penSize = i;
+    notifyListeners();
+  }
+
+  void setEraserMode(EraserMode m) {
+    eraserMode = m;
+    notifyListeners();
+  }
+
+  void setEraserSize(int i) {
+    eraserSize = i;
+    notifyListeners();
   }
 
   /// The tool before the current one, for the Pencil's "switch to previous" double tap.

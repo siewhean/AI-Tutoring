@@ -11,6 +11,7 @@ import '../clarify/clarify_sheet.dart';
 import '../design/tokens.dart';
 import '../g0/bakeoff_probe.dart';
 import 'notebook_controller.dart';
+import 'eraser.dart';
 import 'page_painters.dart';
 import 'pencil_input.dart';
 import 'tutor_caption.dart';
@@ -194,7 +195,13 @@ class _NotebookScreenState extends State<NotebookScreen> {
             if (c.quarantinedOps > 0)
               const _Notice('Some recent changes on this page could not be restored. '
                   'They have been set aside, and the rest of your page is here.'),
-            Expanded(child: _PageCanvas(controller: c)),
+            Expanded(
+              child: Stack(children: [
+                Positioned.fill(child: _PageCanvas(controller: c)),
+                if (c.optionsFor != null)
+                  Positioned(top: Tokens.gap, left: 0, right: 0, child: Center(child: ToolOptions(controller: c))),
+              ]),
+            ),
             if (BakeoffProbe.enabled) _ProbeFooter(),
           ],
         ),
@@ -256,13 +263,17 @@ class _Toolbar extends StatelessWidget {
     ]);
 
     final tools = Row(mainAxisSize: MainAxisSize.min, children: [
-      _IconButton(icon: CupertinoIcons.pencil, label: 'Pen', selected: c.tool == Tool.pen, onPressed: () => c.setTool(Tool.pen)),
-      _IconButton(glyph: const _EraserGlyph(), label: 'Eraser', selected: c.tool == Tool.eraser, onPressed: () => c.setTool(Tool.eraser)),
+      _IconButton(
+          glyph: _PenGlyph(color: strokeColor(Tokens.penColorHex[c.penColor])),
+          label: 'Pen, ${Tokens.penColorNames[c.penColor]}, ${Tokens.sizeNames[c.penSize]}',
+          selected: c.tool == Tool.pen,
+          onPressed: () => c.tapTool(Tool.pen)),
+      _IconButton(glyph: const _EraserGlyph(), label: 'Eraser', selected: c.tool == Tool.eraser, onPressed: () => c.tapTool(Tool.eraser)),
       _IconButton(
           icon: CupertinoIcons.crop,
           label: 'Select Question',
           selected: c.tool == Tool.selectQuestion,
-          onPressed: () => c.setTool(Tool.selectQuestion)),
+          onPressed: () => c.tapTool(Tool.selectQuestion)),
       const SizedBox(width: Tokens.gapL),
       _IconButton(icon: CupertinoIcons.arrow_uturn_left, label: 'Undo', onPressed: c.canUndo ? c.undo : null),
       _IconButton(icon: CupertinoIcons.arrow_uturn_right, label: 'Redo', onPressed: c.canRedo ? c.redo : null),
@@ -392,7 +403,10 @@ class _PageCanvas extends StatefulWidget {
 
 class _PageCanvasState extends State<_PageCanvas> {
   final _live = LiveStroke();
-  final Set<String> _pendingErase = {};
+  final Set<String> _pendingErase = {}; // whole-stroke mode
+  Map<String, List<List<InkPoint>>> _partial = const {}; // partial mode preview
+  final List<Offset> _erasePath = [];
+  final ValueNotifier<Offset?> _eraserAt = ValueNotifier(null);
   int _eraseVersion = 0;
   Duration? _strokeStart;
   int? _pointer;
@@ -418,6 +432,7 @@ class _PageCanvasState extends State<_PageCanvas> {
   @override
   void dispose() {
     _pencilSub?.cancel();
+    _eraserAt.dispose();
     super.dispose();
   }
 
@@ -486,6 +501,7 @@ class _PageCanvasState extends State<_PageCanvas> {
 
   void _down(PointerDownEvent e, PageTransform t) {
     if (_pointer != null || !_accepts(e)) return;
+    c.closeOptions();
     _pointer = e.pointer;
     _strokeStart = e.timeStamp;
     _toolKind = switch (e.kind) {
@@ -542,9 +558,19 @@ class _PageCanvasState extends State<_PageCanvas> {
         await c.commitStroke(points, tool: _toolKind);
       case Tool.eraser:
         final ids = Set.of(_pendingErase);
-        _pendingErase.clear();
-        _eraseVersion++;
-        await c.eraseStrokes(ids);
+        final partial = _partial;
+        setState(() {
+          _pendingErase.clear();
+          _partial = const {};
+          _erasePath.clear();
+          _eraseVersion++;
+        });
+        _eraserAt.value = null;
+        if (c.eraserMode == EraserMode.whole) {
+          await c.eraseStrokes(ids);
+        } else {
+          await c.commitPartialErase(partial);
+        }
       case Tool.selectQuestion:
         final a = _selStart, b = _selEnd;
         setState(() => _selStart = _selEnd = null);
@@ -563,19 +589,39 @@ class _PageCanvasState extends State<_PageCanvas> {
     _live.take(); // a cancelled touch leaves no ink
     _native.clear();
     _pendingErase.clear();
+    _partial = const {};
+    _erasePath.clear();
+    _eraserAt.value = null;
     _eraseVersion++;
     setState(() => _selStart = _selEnd = null);
   }
 
   void _erase(PointerEvent e, PageTransform t) {
     final p = t.toPage(e.localPosition);
-    final hits = c.hitTest(p.dx, p.dy, radius: 10);
-    if (hits.any((h) => !_pendingErase.contains(h))) {
-      setState(() {
-        _pendingErase.addAll(hits);
-        _eraseVersion++;
-      });
+    _erasePath.add(p);
+    _eraserAt.value = p;
+    final r = c.eraserRadius;
+    final seg = _erasePath.length < 2 ? [p] : _erasePath.sublist(_erasePath.length - 2);
+    // Strokes the newest segment touches; only these can change this move.
+    final touched = <String>[
+      for (final s in c.page.strokes.values)
+        if (s.layer == InkLayer.studentInk && PartialErase.touches(s.points, s.width, seg, r)) s.strokeId,
+    ];
+    if (c.eraserMode == EraserMode.whole) {
+      if (touched.any((h) => !_pendingErase.contains(h))) {
+        setState(() {
+          _pendingErase.addAll(touched);
+          _eraseVersion++;
+        });
+      }
+      return;
     }
+    if (touched.isEmpty) return;
+    final again = c.partialEraseResult(_erasePath, r, only: {..._partial.keys, ...touched});
+    setState(() {
+      _partial = again;
+      _eraseVersion++;
+    });
   }
 
   @override
@@ -604,6 +650,7 @@ class _PageCanvasState extends State<_PageCanvas> {
                   paper: Tokens.paper(context),
                   rule: Tokens.rule(context),
                   pendingErase: _pendingErase,
+                  partialPreview: _partial,
                   eraseVersion: _eraseVersion,
                   lines: c.showLines ? c.markLines() : null,
                   region: selection,
@@ -611,7 +658,15 @@ class _PageCanvasState extends State<_PageCanvas> {
               ),
             ),
             AiStageLayer(stage: c.stage),
-            RepaintBoundary(child: CustomPaint(painter: LiveStrokePainter(_live, Tokens.studentInk))),
+            RepaintBoundary(
+                child: CustomPaint(
+                    painter: LiveStrokePainter(_live, strokeColor(Tokens.penColorHex[c.penColor]),
+                        width: Tokens.penWidths[c.penSize]))),
+            if (c.tool == Tool.eraser)
+              IgnorePointer(
+                  child: CustomPaint(
+                      painter: EraserCursorPainter(
+                          _eraserAt, c.eraserRadius, CupertinoColors.secondaryLabel.resolveFrom(context)))),
           ]),
         ),
       );
@@ -655,4 +710,142 @@ class _EraserPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_EraserPainter old) => old.color != color;
+}
+
+/// The pen symbol with a dot in the current ink colour, so the colour shows without opening
+/// the options.
+class _PenGlyph extends StatelessWidget {
+  const _PenGlyph({required this.color});
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.square(
+      dimension: 24,
+      child: Stack(clipBehavior: Clip.none, children: [
+        const Icon(CupertinoIcons.pencil),
+        Positioned(
+          right: -3,
+          bottom: -3,
+          child: Container(
+            width: 9,
+            height: 9,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: Border.all(color: CupertinoColors.systemBackground.resolveFrom(context), width: 1.5),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Options for the active pen or eraser, opened by tapping it again. Three colours and three
+/// sizes for the pen; mode and three sizes for the eraser. Every choice is a 44 point target
+/// and is named for VoiceOver.
+class ToolOptions extends StatelessWidget {
+  const ToolOptions({super.key, required this.controller});
+  final NotebookController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final label = CupertinoColors.label.resolveFrom(context);
+    final selectedRing = CupertinoColors.systemBlue.resolveFrom(context);
+
+    Widget choice({required String name, required bool selected, required VoidCallback onTap, required Widget child}) =>
+        Semantics(
+          button: true,
+          selected: selected,
+          label: name,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: SizedBox.square(
+              dimension: Tokens.minTarget,
+              child: Center(
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: selected ? selectedRing : const Color(0x00000000), width: 2),
+                  ),
+                  child: Center(child: ExcludeSemantics(child: child)),
+                ),
+              ),
+            ),
+          ),
+        );
+
+    Widget sizeDots(int selected, void Function(int) set, {required List<double> diameters, Color? fill}) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < 3; i++)
+              choice(
+                name: Tokens.sizeNames[i],
+                selected: selected == i,
+                onTap: () => set(i),
+                child: Container(
+                  width: diameters[i],
+                  height: diameters[i],
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: fill,
+                    border: fill == null ? Border.all(color: label, width: 1.5) : null,
+                  ),
+                ),
+              ),
+          ],
+        );
+
+    final List<Widget> rows;
+    if (c.optionsFor == Tool.pen) {
+      rows = [
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          for (var i = 0; i < Tokens.penColorHex.length; i++)
+            choice(
+              name: Tokens.penColorNames[i],
+              selected: c.penColor == i,
+              onTap: () => c.setPenColor(i),
+              child: Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(Tokens.penColorHex[i])),
+              ),
+            ),
+          const SizedBox(width: Tokens.gap),
+          sizeDots(c.penSize, c.setPenSize,
+              diameters: [for (final w in Tokens.penWidths) w * 2.4], fill: strokeColor(Tokens.penColorHex[c.penColor])),
+        ]),
+      ];
+    } else {
+      rows = [
+        CupertinoSlidingSegmentedControl<EraserMode>(
+          groupValue: c.eraserMode,
+          onValueChanged: (m) {
+            if (m != null) c.setEraserMode(m);
+          },
+          children: const {
+            EraserMode.partial: Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('Part of stroke')),
+            EraserMode.whole: Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('Whole stroke')),
+          },
+        ),
+        const SizedBox(height: Tokens.gap),
+        sizeDots(c.eraserSize, c.setEraserSize, diameters: const [8, 14, 22]),
+      ];
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(Tokens.gap),
+      decoration: BoxDecoration(
+        color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 4))],
+      ),
+      child: Column(mainAxisSize: MainAxisSize.min, children: rows),
+    );
+  }
 }

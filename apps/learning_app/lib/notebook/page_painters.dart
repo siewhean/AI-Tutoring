@@ -30,6 +30,14 @@ final Expando<Path> _outlineCache = Expando<Path>('strokeOutline');
 
 Path _outlineOf(Stroke s) => _outlineCache[s] ??= StrokeOutline.path(s.points, s.width);
 
+final Map<String, Color> _colorCache = {};
+
+/// A stroke's stored "#RRGGBB" colour; anything unreadable draws in the default ink.
+Color strokeColor(String hex) => _colorCache[hex] ??= () {
+      final v = hex.length == 7 && hex.startsWith('#') ? int.tryParse(hex.substring(1), radix: 16) : null;
+      return v == null ? Tokens.studentInk : Color(0xFF000000 | v);
+    }();
+
 /// Draws a page-unit path through the page transform.
 void _fillInPage(Canvas canvas, PageTransform t, Path path, Color color, {double opacity = 1}) {
   canvas.save();
@@ -53,6 +61,7 @@ class CommittedInkPainter extends CustomPainter {
     required this.paper,
     required this.rule,
     required this.pendingErase,
+    this.partialPreview = const {},
     required this.eraseVersion,
     required this.lines,
     required this.region,
@@ -63,7 +72,10 @@ class CommittedInkPainter extends CustomPainter {
   final Color paper;
   final Color rule;
   final Set<String> pendingErase;
-  final int eraseVersion; // bumps whenever pendingErase changes
+
+  /// During a partial erase: what is left of each touched stroke, drawn instead of it.
+  final Map<String, List<List<InkPoint>>> partialPreview;
+  final int eraseVersion; // bumps whenever pendingErase or partialPreview changes
   final List<LineObject>? lines; // null when the overlay is off
   final Region? region;
 
@@ -84,7 +96,14 @@ class CommittedInkPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(pageRect);
     for (final s in page.strokes.values) {
-      final color = s.layer == InkLayer.studentInk ? Tokens.studentInk : Tokens.tutorInk;
+      final color = s.layer == InkLayer.studentInk ? strokeColor(s.color) : Tokens.tutorInk;
+      final pieces = partialPreview[s.strokeId];
+      if (pieces != null) {
+        for (final piece in pieces) {
+          _fillInPage(canvas, t, StrokeOutline.path(piece, s.width), color);
+        }
+        continue;
+      }
       _fillInPage(canvas, t, _outlineOf(s), color, opacity: pendingErase.contains(s.strokeId) ? 0.25 : 1);
     }
 
@@ -157,6 +176,32 @@ class LiveStroke extends ChangeNotifier {
     notifyListeners();
     return out;
   }
+}
+
+/// The eraser's circle under the Pencil, so the student sees exactly what will go.
+class EraserCursorPainter extends CustomPainter {
+  EraserCursorPainter(this.at, this.radius, this.color) : super(repaint: at);
+
+  final ValueNotifier<Offset?> at; // page units
+  final double radius; // page units
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = at.value;
+    if (p == null) return;
+    final t = PageTransform.fit(size);
+    canvas.drawCircle(
+        t.toScreen(p.dx, p.dy),
+        radius * t.scale,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5);
+  }
+
+  @override
+  bool shouldRepaint(EraserCursorPainter old) => old.at != at || old.radius != radius || old.color != color;
 }
 
 class LiveStrokePainter extends CustomPainter {
