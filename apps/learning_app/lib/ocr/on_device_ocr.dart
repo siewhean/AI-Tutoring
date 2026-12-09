@@ -96,18 +96,22 @@ bool isPlausibleEquation(String normalized) {
   return depth == 0;
 }
 
+typedef OcrLineDiagnostic = ({String? pass0, String? pass1});
+
 sealed class OnDeviceReadResult {
   const OnDeviceReadResult();
 }
 
 class OnDeviceAgreed extends OnDeviceReadResult {
-  const OnDeviceAgreed(this.readings);
+  const OnDeviceAgreed(this.readings, {this.diagnostics = const {}});
   final Map<String, String> readings;
+  final Map<String, OcrLineDiagnostic> diagnostics;
 }
 
 class OnDeviceNeedsClarify extends OnDeviceReadResult {
-  const OnDeviceNeedsClarify(this.lines);
+  const OnDeviceNeedsClarify(this.lines, {this.diagnostics = const {}});
   final List<ClarifyLine> lines;
+  final Map<String, OcrLineDiagnostic> diagnostics;
 }
 
 class OnDeviceUnavailable extends OnDeviceReadResult {
@@ -130,6 +134,7 @@ class OnDeviceCropReader {
   }) async {
     final agreed = <String, String>{};
     final clarify = <ClarifyLine>[];
+    final diagnostics = <String, OcrLineDiagnostic>{};
 
     for (final entry in plan.labels.entries) {
       final label = entry.key;
@@ -151,6 +156,10 @@ class OnDeviceCropReader {
 
       final n0 = normalizeMathOcr(raw0);
       final n1 = normalizeMathOcr(raw1);
+      diagnostics[label] = (
+        pass0: n0.isEmpty ? null : n0,
+        pass1: n1.isEmpty ? null : n1,
+      );
       final p0 = isPlausibleEquation(n0);
       final p1 = isPlausibleEquation(n1);
 
@@ -165,7 +174,7 @@ class OnDeviceCropReader {
       }
     }
 
-    if (clarify.isNotEmpty) return OnDeviceNeedsClarify(clarify);
-    return OnDeviceAgreed(agreed);
+    if (clarify.isNotEmpty) return OnDeviceNeedsClarify(clarify, diagnostics: diagnostics);
+    return OnDeviceAgreed(agreed, diagnostics: diagnostics);
   }
 }
