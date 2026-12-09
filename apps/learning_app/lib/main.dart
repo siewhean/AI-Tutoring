@@ -5,6 +5,8 @@ import 'package:path_provider/path_provider.dart';
 
 import 'notebook/notebook_controller.dart';
 import 'notebook/notebook_screen.dart';
+import 'tutor_session/tutor_session.dart';
+import 'tutor_session/tutor_setup.dart';
 
 void main() => runApp(const LearningApp());
 
@@ -30,16 +32,17 @@ class _Home extends StatefulWidget {
 }
 
 class _HomeState extends State<_Home> {
-  late final Future<NotebookController> _controller = _open();
+  late final Future<(NotebookController, TutorSession?)> _controller = _open();
 
-  Future<NotebookController> _open() async {
+  Future<(NotebookController, TutorSession?)> _open() async {
     final dir = await getApplicationDocumentsDirectory();
-    return NotebookController.open(File('${dir.path}/notebooks/p1.jsonl'));
+    final c = await NotebookController.open(File('${dir.path}/notebooks/p1.jsonl'));
+    return (c, await TutorSetup.open(c, dir));
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<NotebookController>(
+    return FutureBuilder<(NotebookController, TutorSession?)>(
       future: _controller,
       builder: (context, snap) {
         if (snap.hasError) {
@@ -54,7 +57,8 @@ class _HomeState extends State<_Home> {
           );
         }
         if (!snap.hasData) return const CupertinoPageScaffold(child: Center(child: CupertinoActivityIndicator()));
-        return NotebookScreen(controller: snap.data!, title: 'Linear equations, page 1');
+        final (controller, tutor) = snap.data!;
+        return NotebookScreen(controller: controller, tutor: tutor, title: 'Linear equations, page 1');
       },
     );
   }

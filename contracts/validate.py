@@ -15,7 +15,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping
 
-from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema import Draft202012Validator, FormatChecker, validators
+from jsonschema.exceptions import ValidationError
 
 SCHEMA_DIR = Path(__file__).parent / "schemas"
 
@@ -56,11 +57,81 @@ class ContractError(ValueError):
         self.detail = detail
 
 
+def ecma_pattern(pattern: str) -> str:
+    """Rewrite a JSON Schema (ECMA-262) pattern for Python re. ECMA `$` matches only at the
+    very end of the string, but Python `$` also matches before a trailing newline, so "abc\n"
+    would pass "^[a-z]+$". Each unescaped `$` outside a character class becomes `\\Z`."""
+    out: list[str] = []
+    i, in_class = 0, False
+    while i < len(pattern):
+        c = pattern[i]
+        if c == "\\":
+            out.append(pattern[i:i + 2])
+            i += 2
+            continue
+        if in_class:
+            in_class = c != "]"
+        elif c == "[":
+            in_class = True
+        elif c == "$":
+            c = r"\Z"
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 @lru_cache(maxsize=None)
-def _validator(name: str) -> Draft202012Validator:
+def _ecma_regex(pattern: str) -> re.Pattern[str]:
+    # ASCII: ECMA \d and \w match ASCII only, as Dart RegExp does.
+    return re.compile(ecma_pattern(pattern), re.ASCII)
+
+
+def _pattern(validator, pattern, instance, schema):
+    if validator.is_type(instance, "string") and not _ecma_regex(pattern).search(instance):
+        yield ValidationError(f"{instance!r} does not match {pattern!r}")
+
+
+_DATE_TIME = re.compile(
+    r"([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?"
+    r"([Zz]|[+-]([0-9]{2}):([0-9]{2}))")
+_DAYS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+
+def is_rfc3339_date_time(s: object) -> bool:
+    """RFC 3339 date-time with the day-of-month and leap second limits. Same rule as
+    isRfc3339DateTime in packages/education_protocol. Non-strings pass, as format requires."""
+    if not isinstance(s, str):
+        return True
+    m = _DATE_TIME.fullmatch(s)
+    if m is None:
+        return False
+    y, mo, d, h, mi, sec = (int(m[k]) for k in range(1, 7))
+    if not 1 <= mo <= 12 or d < 1:
+        return False
+    leap = (y % 4 == 0 and y % 100 != 0) or y % 400 == 0
+    if d > (29 if mo == 2 and leap else _DAYS[mo - 1]):
+        return False
+    if h > 23 or mi > 59 or sec > 60:
+        return False
+    if m[9] is not None and (int(m[9]) > 23 or int(m[10]) > 59):
+        return False
+    return True
+
+
+# jsonschema skips format "date-time" unless rfc3339-validator is installed. Check it here
+# instead of adding a dependency, with the exact rule the Dart validator uses.
+FORMAT_CHECKER = FormatChecker()
+FORMAT_CHECKER.checks("date-time")(is_rfc3339_date_time)
+
+ProtocolValidator = validators.extend(
+    Draft202012Validator, {"pattern": _pattern})
+
+
+@lru_cache(maxsize=None)
+def _validator(name: str):
     schema = json.loads((SCHEMA_DIR / name).read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(schema)
-    return Draft202012Validator(schema, format_checker=FormatChecker())
+    return ProtocolValidator(schema, format_checker=FORMAT_CHECKER)
 
 
 def check_schema(name: str, doc: Any) -> None:
@@ -148,7 +219,7 @@ def validate_envelope(event: Mapping[str, Any], ctx: Mapping[str, Any]) -> None:
         raise ContractError("group_end", f"a {purpose} group must end with WAIT")
 
 
-_VAR = re.compile(r"^[a-z]$")
+_VAR = re.compile(r"[a-z]")
 
 
 def _check_card_params(ref: Mapping[str, Any], spec: Mapping[str, str]) -> None:
@@ -164,7 +235,7 @@ def _check_card_params(ref: Mapping[str, Any], spec: Mapping[str, str]) -> None:
             if not isinstance(v, int) or isinstance(v, bool):
                 raise ContractError("card_params", f"{slot}.{name} must be an integer")
         elif kind == "var":
-            if not isinstance(v, str) or not _VAR.match(v):
+            if not isinstance(v, str) or not _VAR.fullmatch(v):
                 raise ContractError("card_params", f"{slot}.{name} must be one lower case letter")
         else:
             raise ContractError("card_params", f"{slot}.{name} has unknown type {kind}")

@@ -21,6 +21,22 @@ token (the least recently used is dropped when a fourth starts, and expired sess
 every start), 3 hints and 2 examples per question, 2 bare answer checks and 4 distinct final values
 per answer.
 
+## Connect the iPad app
+
+The app talks to the tutor only when it is set up for it; otherwise the notebook works alone and Mark says the
+tutor is offline.
+
+1. Make a signing key once and sign the pack (the key never goes in the repo):
+   `python3 -I tools/build_pack.py --new-key ~/.keys/pack_signing.pem` prints the public key;
+   `python3 -I tools/build_pack.py content/packs/algebra-linear-v1 --key ~/.keys/pack_signing.pem` writes `pack.sig`.
+2. Copy `pack.json` and `pack.sig` into the app's documents folder as `content/pack.json` and `content/pack.sig`
+   (Finder file sharing, or the simulator's data folder).
+3. Run the app with the server, an invite code and the public key:
+   `flutter run --dart-define=TUTOR_URL=http://<mac>:8080/ --dart-define=TUTOR_INVITE=<code> --dart-define=PACK_PUBLIC_KEY=<base64>`
+
+The device redeems the invite once and keeps its token in `tutor/token` in the documents folder (alpha only; the
+Keychain before any real student). Code: `apps/learning_app/lib/tutor_session/`.
+
 ## Routes
 
 | Route | Does |

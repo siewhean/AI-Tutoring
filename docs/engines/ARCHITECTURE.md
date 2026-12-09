@@ -109,7 +109,7 @@ flowchart LR
 | Protocol validator and pack renderer | `packages/education_protocol` (new) | Client | Yes | 30 |
 | Tutor client | `apps/learning_app/lib/tutor/` (new) | Client | Yes | 31 |
 | Interaction engine (lesson player) | `apps/learning_app/lib/lesson_player/` (new) | Client | Yes | 26, 27, 30 |
-| AI writing and layout engine | `packages/handwriting_renderer` (new) | Client | Yes, fixed glyphs and 2 templates | 24 |
+| AI writing and layout engine | `packages/handwriting_renderer` | Client | Yes, fixed glyphs and 2 templates | 24 |
 | Evidence store | `apps/learning_app/lib/learning_progress/` (new) | Client | Yes | 12, 31 |
 | Retention engine | reference `tools/reference_retention.py` (new); Dart port in `learning_progress` | Client | Yes if time allows (chapter 13) | 12, 13 |
 | Intervention engine | client signals plus a policy input | Both | Later (G8) | 6, 26 |
@@ -948,32 +948,33 @@ with the same codes as Python.
 
 ### 4.3 Tutor client (`apps/learning_app/lib/tutor/`)
 
+Built (C03). `RemoteTutorClient` talks to the server through a `TutorTransport` (`HttpTutorTransport` uses
+`dart:io`, so the app needs no HTTP package; tests put a fake server behind the seam).
+
 ```dart
 sealed class TurnOutcome {}
+class EnvelopeOutcome extends TurnOutcome { Map<String, Object?> envelope; Map<String, Object?>? verdict; }
+class ClarifyOutcome extends TurnOutcome { List<({String label, List<String> candidates, String problem})> lines; } // empty candidates: ask to type
+class ErrorOutcome extends TurnOutcome { TutorErrorCode code; Set<String>? acceptedInputs; String? serverPackSha256; TutorUiState get uiState; }
 
-class EnvelopeOutcome extends TurnOutcome {
-  EnvelopeOutcome(this.envelope, this.verdict);
-  final Map<String, dynamic> envelope;
-  final Map<String, dynamic>? verdict;
-}
+enum TutorErrorCode { stale, epoch, wrongInput, busy, quota, offline, disabled, expired, forbidden, pack, badRequest, protocol }
 
-class ClarifyOutcome extends TurnOutcome {
-  ClarifyOutcome(this.lines);
-  final List<({String label, List<String> candidates, String problem})> lines; // empty candidates: ask to type
-}
-
-class ErrorOutcome extends TurnOutcome {
-  ErrorOutcome(this.code);
-  final String code; // stale, epoch, wrong_input, busy, quota, offline, disabled, expired, forbidden, pack
-}
-
-abstract class TutorClient {
+abstract interface class TutorClient {
+  int get cancelEpoch;                                                   // only rises
   Future<void> redeem(String inviteCode, String deviceKeyId);
   Future<String> startSession({required String pageId, required String packSha256});
-  Future<TurnOutcome> turn(Map<String, dynamic> request, {Uint8List? cropPng}); // reuses the key on retry
-  Future<void> cancel(int epoch);
+  Future<TurnOutcome> turn(Map<String, Object?> request, {Uint8List? cropPng, Set<String>? liveObjectIds});
+  Future<void> cancel(int epoch);                                        // raises cancelEpoch before the network call
 }
 ```
+
+Rules: one idempotency key per logical turn, fixed before the first attempt and sent with the same body on every
+retry (timeout, connection failure, `busy`, a gateway page without JSON); one turn at a time on the device; a
+request whose `cancel_epoch` is below `cancelEpoch` is never sent, and an answer that lands after a cancel is
+dropped as `epoch`; the request is schema checked (and live ID checked when `liveObjectIds` is given) before it
+leaves, and a 200 answer must pass `validateTurnResponse`. Server error bodies never reach the screen: each code
+maps to a `TutorUiState` whose words come from the pack. Redeem, start and cancel throw `TutorException` with the
+same codes. Tests: `apps/learning_app/test/tutor/`.
 
 ### 4.4 Interaction engine, lesson player (`apps/learning_app/lib/lesson_player/`)
 
@@ -987,46 +988,67 @@ class OpenWait {
   bool get resolvedByMark => acceptedInputs.length == 1 && acceptedInputs.contains('ink');
 }
 
-abstract class LessonPlayer {
+class LessonPlayer {
+  LessonPlayer({required TutorClient client, required PlayerPage page, required CardSource cards,
+      required LessonStage stage, bool reducedMotion = false});
   ValueListenable<PlayerPhase> get phase;
-  int get cancelEpoch;
+  ValueListenable<String?> get caption; // the latest SPEAK or ASK text, rendered from the pack
+  int get cancelEpoch; // the tutor client's epoch: one counter for the device
   OpenWait? get openWait;
-  Future<void> play(Map<String, dynamic> envelope); // validates first; drops stale, cancelled or invalid groups
+  bool get canMark; // off while a turn runs or a group plays
+  bool get canTypeReply; // only while a WAIT that accepts text is open
+  Future<PlayResult> play(Map<String, dynamic> envelope); // Played, Waiting or Dropped(code); validates first
   void stop(); // raises the epoch locally, stops audio and ink at once, then notifies the server
-  void onPageChanged(int newRevision); // an edit or a region change: stop and drop queued actions
-  Map<String, dynamic>? replyRequest(String text, String input); // null if no open wait accepts this input
+  void onPageChanged(int newRevision, {bool questionChanged = false});
+  Map<String, dynamic>? replyRequest(String text, String input, {required Map<String, dynamic> base}); // null if no open wait accepts this input
+  Map<String, dynamic>? markRequest({required Map<String, dynamic> base});
+  Future<TurnOutcome> send(Map<String, dynamic> request, {Uint8List? cropPng, Set<String>? liveObjectIds});
 }
 ```
 
 Invariants (chapter 30): WAIT blocks the queue until the matching reply or, for an ink only WAIT, the next mark;
 no timer resumes play; a response with an old epoch never plays; a target that is no longer live is never drawn.
+An edit stops a group that is playing or a turn in flight, but leaves an open WAIT alone (writing is how an ink only
+WAIT is answered, and a cancel would close the server's checkpoint); a question region change ends everything.
+`LessonStage` (C05 and speech implement it) receives `StageAction`s whose text is already rendered from the pack.
 
-### 4.5 AI writing and layout engine (`packages/handwriting_renderer`)
+### 4.5 AI writing and layout engine (`packages/handwriting_renderer`, stage in `apps/learning_app/lib/ai_writing/`)
+
+Built in C05. The package is pure Dart (no Flutter types), so every rule is tested in CI without a device.
 
 ```dart
-abstract class GlyphAtlas {
-  GlyphPath? glyph(String ch); // centreline strokes in em units
+abstract interface class GlyphAtlas {
+  GlyphPath? glyph(String ch); // centreline strokes in glyph units: cap height 10, baseline y 10
   double advance(String ch);
+  bool supports(String ch);
 }
 
 class LaidOutCard {
-  const LaidOutCard(this.strokes, this.bounds, this.caption, this.accessibilityText);
-  final List<List<Offset>> strokes; // page units
-  final Rect bounds;
+  final List<List<Pt>> strokes; // page units, rounded to 0.01
+  final Bounds bounds;
   final String caption; // pack text, shown in the caption strip
   final String accessibilityText;
+  final CardForm form; // ink, or typeset when a character has no glyph (commits nothing)
 }
 
-abstract class AiWritingEngine {
-  LaidOutCard layoutCard(Map<String, dynamic> cardRef, SemanticObject region, String renderedText); // throws if it does not fit
-  LaidOutCard layoutTemplate(String template, Map<String, dynamic> cardRef, SemanticObject region); // balance_scale, number_line
-  Stream<PenFrame> play(LaidOutCard card, {required bool reducedMotion, required int epoch}); // one clock for ink and cursor
-  List<NotebookOp> commit(LaidOutCard card, {required String pageId, required int nextSeq}); // ai_teaching layer only
+class AiWritingEngine {
+  LaidOutCard layoutCard(String actionType, String renderedText, Bounds region, {double? top}); // throws LayoutError
+  LaidOutCard layoutTemplate(String template, Map<String, Object?> params, Bounds region,
+      {required String caption, double? top}); // balance_scale, number_line
+  PenTimeline play(LaidOutCard card, {required int durationMs}); // at(tMs) gives ink and cursor from one clock
+  List<NotebookOp> commit(LaidOutCard card, {required String pageId, required int nextSeq,
+      required String Function(String prefix) newId, ...}); // ai_teaching layer only
 }
+
+class InkLessonStage extends ChangeNotifier implements LessonStage { ... } // in the app
 ```
 
-Invariants (chapter 24): never draws outside the region; never touches student ink (the op log refuses it anyway);
-unsupported glyphs fall back to typeset text; reduced motion shows whole groups with captions.
+Invariants (chapter 24): never draws outside the region; a card goes below what the AI already wrote in that region;
+never touches student ink (the op log refuses it anyway); unsupported glyphs fall back to typeset text; reduced
+motion shows whole groups with captions; a card is committed only when its pen finishes, so Stop leaves nothing half
+written. The engine takes a region's `Bounds` rather than the `SemanticObject`, and a DRAW card's params reach the
+stage on `StageAction.params`. AI commits raise the page revision but are not student edits, so the screen must not
+pass them to `LessonPlayer.onPageChanged`.
 
 ### 4.6 Evidence store (`apps/learning_app/lib/learning_progress/`)
 
