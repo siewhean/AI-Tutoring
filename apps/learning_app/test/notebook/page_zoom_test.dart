@@ -102,7 +102,6 @@ void main() {
       final area = await open(tester);
       final centre = area.center;
       await pinch(tester, centre, 50, 100); // 2x about the centre
-      expect(find.text('200%'), findsNothing, reason: 'the badge shows only while pinching');
       await drawAt(tester, centre);
 
       final fitted = PageTransform.fit(area.size);
@@ -158,6 +157,39 @@ void main() {
       expect(firsts, hasLength(2));
       expect(firsts[0].x, closeTo(firsts[1].x, 0.01), reason: 'the page did not move between the strokes');
       expect(firsts[0].y, closeTo(firsts[1].y, 0.01));
+    });
+
+    testWidgets('a quick one-finger flick keeps the page gliding after the finger lifts', (tester) async {
+      final area = await open(tester);
+      await pinch(tester, area.center, 50, 150); // 3x
+      final f = await tester.createGesture(kind: PointerDeviceKind.touch, pointer: 50);
+      var at = area.center;
+      await f.down(at, timeStamp: Duration.zero);
+      for (var i = 1; i <= 5; i++) {
+        at += const Offset(0, -20);
+        await f.moveTo(at, timeStamp: Duration(milliseconds: i * 10));
+      }
+      await f.up(timeStamp: const Duration(milliseconds: 60));
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await drawAt(tester, area.center);
+
+      // The finger moved 100 points; with momentum the page moved much further.
+      final fitted = PageTransform.fit(area.size);
+      final zoomedOnly = PageZoom.pinch(PageZoom.fit, area.center - area.topLeft, area.center - area.topLeft, 3);
+      final noFling = fitted.toPage(zoomedOnly.toFitted(area.center - area.topLeft + const Offset(0, 100)));
+      expect(c.page.strokes.values.single.points.first.y, greaterThan(noFling.dy + 20));
+    });
+
+    testWidgets('the zoom level stays visible while zoomed, and tapping it fits the page', (tester) async {
+      final area = await open(tester);
+      expect(find.text('100%'), findsNothing);
+      await pinch(tester, area.center, 50, 100);
+      expect(find.text('200%'), findsOneWidget);
+      await tester.tap(find.text('200%'));
+      await tester.pump();
+      expect(find.text('200%'), findsNothing);
     });
   });
 }

@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/physics.dart' show FrictionSimulation;
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:universal_ink/universal_ink.dart';
 
 import '../ai_writing/ai_stage_layer.dart';
@@ -417,7 +419,7 @@ class _PageCanvas extends StatefulWidget {
   State<_PageCanvas> createState() => _PageCanvasState();
 }
 
-class _PageCanvasState extends State<_PageCanvas> {
+class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderStateMixin {
   final _live = LiveStroke();
   final Set<String> _pendingErase = {}; // whole-stroke mode
   Map<String, List<List<InkPoint>>> _partial = const {}; // partial mode preview
@@ -452,6 +454,42 @@ class _PageCanvasState extends State<_PageCanvas> {
 
   bool get _pinching => _touches.length >= 2;
 
+  // Momentum: after the fingers lift, the page keeps gliding and slows down, as in any iPad
+  // scroll view. Any new touch or Pencil-down stops it.
+  VelocityTracker _velocity = VelocityTracker.withKind(PointerDeviceKind.touch);
+  late final Ticker _flingTicker = createTicker(_flingTick);
+  FrictionSimulation? _flingX, _flingY;
+
+  /// UIScrollView's normal deceleration rate, as a per-second drag coefficient.
+  static const double _drag = 0.135;
+  static const double _minFlingSpeed = 50; // points per second
+
+  void _startFling(Velocity v) {
+    final px = v.pixelsPerSecond;
+    if (px.distance < _minFlingSpeed) return;
+    _flingX = FrictionSimulation(_drag, _view.pan.dx, px.dx);
+    _flingY = FrictionSimulation(_drag, _view.pan.dy, px.dy);
+    _flingTicker
+      ..stop()
+      ..start();
+  }
+
+  void _stopFling() {
+    if (_flingTicker.isActive) _flingTicker.stop();
+  }
+
+  void _flingTick(Duration elapsed) {
+    final t = elapsed.inMicroseconds / 1e6;
+    final fx = _flingX!, fy = _flingY!;
+    final next = PageZoom(_view.zoom, Offset(fx.x(t), fy.x(t))).clamped(_viewSize, _fittedPage);
+    final stuck = t > 0.05 && next == _view; // pinned at an edge, or stopped
+    setState(() => _view = next);
+    if ((fx.isDone(t) && fy.isDone(t)) || stuck) _stopFling();
+  }
+
+  /// A fresh velocity history: the focal point jumps when a finger is added or lifted.
+  void _resetVelocity() => _velocity = VelocityTracker.withKind(PointerDeviceKind.touch);
+
   Offset get _focal {
     var sum = Offset.zero;
     for (final p in _touches.values) {
@@ -471,6 +509,7 @@ class _PageCanvasState extends State<_PageCanvas> {
 
   void _rebaseline() {
     if (_touches.isEmpty) return;
+    _resetVelocity();
     _gestureStart = _view;
     _focalStart = _lastFocal = _focal;
     _spanStart = _span;
@@ -482,8 +521,10 @@ class _PageCanvasState extends State<_PageCanvas> {
     if (e.kind != PointerDeviceKind.touch || _accepts(e)) return false;
     if (_pointer != null) return true; // the Pencil is writing: a touch now is the hand
     if (e.radiusMajor > palmRadius) return true;
+    _stopFling();
     _touches[e.pointer] = e.localPosition;
     _rebaseline();
+    _velocity.addPosition(e.timeStamp, _focal);
     return true;
   }
 
@@ -495,6 +536,7 @@ class _PageCanvasState extends State<_PageCanvas> {
         ? PageZoom.pinch(_gestureStart, _focalStart, focal, _spanStart > 0 ? _span / _spanStart : 1)
         : _view.panBy(focal - _lastFocal);
     _lastFocal = focal;
+    _velocity.addPosition(e.timeStamp, focal);
     final v = next.clamped(_viewSize, _fittedPage);
     if (v != _view) setState(() => _view = v);
     return true;
@@ -505,6 +547,7 @@ class _PageCanvasState extends State<_PageCanvas> {
     if (_touches.isEmpty) {
       final v = _view.snapped(_viewSize, _fittedPage);
       setState(() => _view = v);
+      if (e is PointerUpEvent) _startFling(_velocity.getVelocity());
     } else {
       setState(_rebaseline);
     }
@@ -523,6 +566,7 @@ class _PageCanvasState extends State<_PageCanvas> {
   void dispose() {
     _pencilSub?.cancel();
     _eraserAt.dispose();
+    _flingTicker.dispose();
     super.dispose();
   }
 
@@ -773,11 +817,20 @@ class _PageCanvasState extends State<_PageCanvas> {
                                 _eraserAt, c.eraserRadius, CupertinoColors.secondaryLabel.resolveFrom(context)))),
                 ]),
               ),
-              if (_pinching)
+              // Shown while pinching and whenever the page is not at 100%; tap it to go back.
+              if (_pinching || _view.zoom != 1)
                 Positioned(
                   top: Tokens.gap,
                   right: Tokens.gap,
-                  child: _ZoomBadge(zoom: _view.zoom),
+                  child: _ZoomBadge(
+                    zoom: _view.zoom,
+                    onReset: _pinching
+                        ? null
+                        : () {
+                            _stopFling();
+                            setState(() => _view = PageZoom.fit);
+                          },
+                  ),
                 ),
             ]),
           ),
@@ -789,17 +842,35 @@ class _PageCanvasState extends State<_PageCanvas> {
 
 /// The zoom level while pinching, so the student knows when the page is back at 100%.
 class _ZoomBadge extends StatelessWidget {
-  const _ZoomBadge({required this.zoom});
+  const _ZoomBadge({required this.zoom, this.onReset});
   final double zoom;
+  final VoidCallback? onReset;
 
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
-          borderRadius: BorderRadius.circular(10),
+  Widget build(BuildContext context) => Semantics(
+        button: onReset != null,
+        label: 'Zoom ${(zoom * 100).round()} percent${onReset != null ? '. Double tap to fit the page' : ''}',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onReset,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: Tokens.minTarget, minHeight: Tokens.minTarget),
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+                  borderRadius: BorderRadius.circular(10),
+                  boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 8, offset: Offset(0, 2))],
+                ),
+                child: ExcludeSemantics(
+                  child: Text('${(zoom * 100).round()}%',
+                      style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
+                ),
+              ),
+            ),
+          ),
         ),
-        child: Text('${(zoom * 100).round()}%', style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
       );
 }
 
