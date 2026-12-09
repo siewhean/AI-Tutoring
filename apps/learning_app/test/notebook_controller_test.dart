@@ -95,4 +95,21 @@ void main() {
     expect(again.revision, 2);
     await again.close();
   });
+
+  test('toggleTutorInk toggles visibility without changing revision or student strokes', () async {
+    final c = await NotebookController.open(File('${tmp.path}/p1.jsonl'));
+    await c.commitStroke(line(100), tool: 'stylus');
+    final rev = c.revision;
+    final strokes = Map.of(c.page.strokes);
+    expect(c.showTutorInk, isTrue);
+
+    c.toggleTutorInk();
+    expect(c.showTutorInk, isFalse);
+    expect(c.revision, rev);
+    expect(c.page.strokes.keys, strokes.keys);
+
+    c.toggleTutorInk();
+    expect(c.showTutorInk, isTrue);
+    await c.close();
+  });
 }

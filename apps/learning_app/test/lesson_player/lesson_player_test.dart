@@ -443,4 +443,23 @@ void main() {
     expect(p.isLive(line.objectId), isTrue);
     expect(p.isLive('nope'), isFalse);
   });
+
+  group('hintRequest and askRequest', () {
+    test('hintRequest builds a valid hint turn request', () {
+      final req = player.hintRequest(base: base(page))!;
+      expect(req['intent'], 'hint');
+      expect(req['checkpoint_reply'], isNull);
+      expect(req['cancel_epoch'], player.cancelEpoch);
+    });
+
+    test('askRequest builds a valid ask turn request and rejects empty or overlong text', () {
+      expect(player.askRequest('', base: base(page)), isNull);
+      expect(player.askRequest('a' * 501, base: base(page)), isNull);
+      final req = player.askRequest('how do I isolate x?', base: base(page))!;
+      expect(req['intent'], 'ask');
+      expect(req['ask_text'], 'how do I isolate x?');
+      expect(req['checkpoint_reply'], isNull);
+      expect(req['cancel_epoch'], player.cancelEpoch);
+    });
+  });
 }

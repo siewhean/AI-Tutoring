@@ -26,6 +26,9 @@ class TutorCaption extends StatelessWidget {
     this.onStop,
     this.onTypeReply,
     this.onNotWhatIWrote,
+    this.onSolveTransfer,
+    this.onToggleTutorInk,
+    this.tutorInkHidden = false,
   });
 
   final TutorPhase phase;
@@ -33,6 +36,9 @@ class TutorCaption extends StatelessWidget {
   final VoidCallback? onStop;
   final VoidCallback? onTypeReply;
   final VoidCallback? onNotWhatIWrote;
+  final VoidCallback? onSolveTransfer;
+  final VoidCallback? onToggleTutorInk;
+  final bool tutorInkHidden;
 
   String get _status => switch (phase) {
         TutorPhase.idle => '',
@@ -79,12 +85,26 @@ class TutorCaption extends StatelessWidget {
                 onPressed: onTypeReply,
                 child: const Text('Type Reply'),
               ),
+            if (onSolveTransfer != null)
+              CupertinoButton(
+                minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+                padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
+                onPressed: onSolveTransfer,
+                child: const Text('Solve Transfer on Page'),
+              ),
             if (onNotWhatIWrote != null)
               CupertinoButton(
                 minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
                 padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
                 onPressed: onNotWhatIWrote,
                 child: const Text("That's Not What I Wrote"),
+              ),
+            if (onToggleTutorInk != null)
+              CupertinoButton(
+                minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+                padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
+                onPressed: onToggleTutorInk,
+                child: Text(tutorInkHidden ? 'Show Tutor Ink' : 'Hide Tutor Ink'),
               ),
             if (phase == TutorPhase.unavailable && onStop != null)
               CupertinoButton(
