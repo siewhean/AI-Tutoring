@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:universal_ink/universal_ink.dart';
 
@@ -39,10 +41,14 @@ Color strokeColor(String hex) => _colorCache[hex] ??= () {
     }();
 
 /// Draws a page-unit path through the page transform.
-void _fillInPage(Canvas canvas, PageTransform t, Path path, Color color, {double opacity = 1}) {
+void _fillInPage(Canvas canvas, PageTransform t, Path path, Color color, {double opacity = 1, List<double>? m}) {
   canvas.save();
   canvas.translate(t.offset.dx, t.offset.dy);
   canvas.scale(t.scale);
+  if (m != null) {
+    // Affine [a, b, c, d, tx, ty] in page units, as in a transform operation.
+    canvas.transform(Float64List.fromList([m[0], m[1], 0, 0, m[2], m[3], 0, 0, 0, 0, 1, 0, m[4], m[5], 0, 1]));
+  }
   canvas.drawPath(
       path,
       Paint()
@@ -65,6 +71,9 @@ class CommittedInkPainter extends CustomPainter {
     required this.eraseVersion,
     required this.lines,
     required this.region,
+    this.selection = const {},
+    this.selectionMatrix,
+    this.selectionVersion = 0,
   });
 
   final PageLog page;
@@ -78,6 +87,12 @@ class CommittedInkPainter extends CustomPainter {
   final int eraseVersion; // bumps whenever pendingErase or partialPreview changes
   final List<LineObject>? lines; // null when the overlay is off
   final Region? region;
+
+  /// Lasso-selected strokes, drawn inside a dashed box; [selectionMatrix] is a move or resize
+  /// in progress, shown before it is committed.
+  final Set<String> selection;
+  final List<double>? selectionMatrix;
+  final int selectionVersion; // bumps whenever selection or selectionMatrix changes
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -104,8 +119,13 @@ class CommittedInkPainter extends CustomPainter {
         }
         continue;
       }
-      _fillInPage(canvas, t, _outlineOf(s), color, opacity: pendingErase.contains(s.strokeId) ? 0.25 : 1);
+      _fillInPage(canvas, t, _outlineOf(s), color,
+          opacity: pendingErase.contains(s.strokeId) ? 0.25 : 1,
+          m: selection.contains(s.strokeId) ? selectionMatrix : null);
     }
+
+    final box = selectionBox(page, selection, selectionMatrix);
+    if (box != null) _paintSelection(canvas, t, box);
 
     if (region != null) {
       final r = Rect.fromPoints(t.toScreen(region!.x0, region!.y0), t.toScreen(region!.x1, region!.y1));
@@ -144,7 +164,8 @@ class CommittedInkPainter extends CustomPainter {
       old.paper != paper ||
       old.eraseVersion != eraseVersion ||
       old.lines != lines ||
-      old.region != region;
+      old.region != region ||
+      old.selectionVersion != selectionVersion;
 }
 
 /// Only the stroke being drawn right now. Repaints on every pointer move, alone.
@@ -224,4 +245,78 @@ class LiveStrokePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(LiveStrokePainter old) => old.color != color || old.live != live || old.width != width;
+}
+
+/// The selection box in page units (ink bounds plus a margin), after [m] if given.
+Rect? selectionBox(PageLog page, Set<String> ids, List<double>? m) {
+  Rect? r;
+  for (final id in ids) {
+    final s = page.strokes[id];
+    if (s == null) continue;
+    final b = s.bounds, h = s.width / 2;
+    final sr = Rect.fromLTRB(b.x0 - h, b.y0 - h, b.x1 + h, b.y1 + h);
+    r = r == null ? sr : r.expandToInclude(sr);
+  }
+  if (r == null) return null;
+  if (m != null) {
+    Offset map(Offset p) => Offset(m[0] * p.dx + m[2] * p.dy + m[4], m[1] * p.dx + m[3] * p.dy + m[5]);
+    r = Rect.fromPoints(map(r.topLeft), map(r.bottomRight));
+  }
+  return r.inflate(SelectionStyle.margin);
+}
+
+/// Sizes for the lasso selection's box and resize handle.
+class SelectionStyle {
+  static const double margin = 6; // page units around the ink
+  static const double handleRadius = 7; // screen points
+  static const Color color = Color(0xFF0A84FF);
+}
+
+void _paintSelection(Canvas canvas, PageTransform t, Rect box) {
+  final r = Rect.fromPoints(t.toScreen(box.left, box.top), t.toScreen(box.right, box.bottom));
+  final dash = Paint()
+    ..color = SelectionStyle.color
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.5;
+  void dashed(Offset a, Offset b) {
+    final len = (b - a).distance;
+    final dir = (b - a) / len;
+    for (var d = 0.0; d < len; d += 10) {
+      canvas.drawLine(a + dir * d, a + dir * (d + 5 < len ? d + 5 : len), dash);
+    }
+  }
+
+  dashed(r.topLeft, r.topRight);
+  dashed(r.topRight, r.bottomRight);
+  dashed(r.bottomRight, r.bottomLeft);
+  dashed(r.bottomLeft, r.topLeft);
+  canvas.drawCircle(r.bottomRight, SelectionStyle.handleRadius, Paint()..color = const Color(0xFFFFFFFF));
+  canvas.drawCircle(r.bottomRight, SelectionStyle.handleRadius, dash);
+}
+
+/// The lasso loop while it is being drawn.
+class LassoLoopPainter extends CustomPainter {
+  LassoLoopPainter(this.loop) : super(repaint: loop);
+  final ValueNotifier<List<Offset>> loop; // page units
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pts = loop.value;
+    if (pts.length < 2) return;
+    final t = PageTransform.fit(size);
+    final path = Path()..moveTo(t.toScreen(pts.first.dx, pts.first.dy).dx, t.toScreen(pts.first.dx, pts.first.dy).dy);
+    for (final p in pts.skip(1)) {
+      final o = t.toScreen(p.dx, p.dy);
+      path.lineTo(o.dx, o.dy);
+    }
+    canvas.drawPath(
+        path,
+        Paint()
+          ..color = SelectionStyle.color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5);
+  }
+
+  @override
+  bool shouldRepaint(LassoLoopPainter old) => old.loop != loop;
 }

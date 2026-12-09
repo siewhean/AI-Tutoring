@@ -110,7 +110,7 @@ void main() {
       await tester.pump();
       expect(c.tool, Tool.pen);
 
-      c.setTool(Tool.selectQuestion);
+      c.setTool(Tool.lasso);
       native.add(const PencilDoubleTap(PencilTapAction.switchPrevious));
       await tester.pump();
       expect(c.tool, Tool.pen);

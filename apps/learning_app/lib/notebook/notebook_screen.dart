@@ -14,6 +14,7 @@ import '../design/tokens.dart';
 import '../g0/bakeoff_probe.dart';
 import 'notebook_controller.dart';
 import 'eraser.dart';
+import 'lasso.dart';
 import 'page_nav.dart';
 import 'page_painters.dart';
 import 'pencil_input.dart';
@@ -288,10 +289,10 @@ class _Toolbar extends StatelessWidget {
           selected: c.tool == Tool.eraser,
           onPressed: () => c.tapTool(Tool.eraser)),
       _IconButton(
-          icon: CupertinoIcons.crop,
-          label: 'Select Question',
-          selected: c.tool == Tool.selectQuestion,
-          onPressed: () => c.tapTool(Tool.selectQuestion)),
+          glyph: const _LassoGlyph(),
+          label: 'Lasso',
+          selected: c.tool == Tool.lasso,
+          onPressed: () => c.tapTool(Tool.lasso)),
       const SizedBox(width: Tokens.gapL),
       _IconButton(icon: CupertinoIcons.arrow_uturn_left, label: 'Undo', onPressed: c.canUndo ? c.undo : null),
       _IconButton(icon: CupertinoIcons.arrow_uturn_right, label: 'Redo', onPressed: c.canRedo ? c.redo : null),
@@ -428,7 +429,13 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   int _eraseVersion = 0;
   Duration? _strokeStart;
   int? _pointer;
-  Offset? _selStart, _selEnd;
+  // Lasso: drawing a loop, or moving or resizing the selection.
+  final ValueNotifier<List<Offset>> _loop = ValueNotifier(const []);
+  _LassoDrag _drag = _LassoDrag.none;
+  Offset _dragFrom = Offset.zero; // page units
+  Offset _anchor = Offset.zero; // resize anchor, page units
+  List<double>? _dragMatrix;
+  int _selVersion = 0;
   String _toolKind = 'stylus';
 
   // Full-rate Pencil samples from iOS (pencil_input.dart) for the stroke in progress.
@@ -461,14 +468,14 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   FrictionSimulation? _flingX, _flingY;
 
   /// UIScrollView's normal deceleration rate, as a per-second drag coefficient.
-  static const double _drag = 0.135;
+  static const double _flingDrag = 0.135;
   static const double _minFlingSpeed = 50; // points per second
 
   void _startFling(Velocity v) {
     final px = v.pixelsPerSecond;
     if (px.distance < _minFlingSpeed) return;
-    _flingX = FrictionSimulation(_drag, _view.pan.dx, px.dx);
-    _flingY = FrictionSimulation(_drag, _view.pan.dy, px.dy);
+    _flingX = FrictionSimulation(_flingDrag, _view.pan.dx, px.dx);
+    _flingY = FrictionSimulation(_flingDrag, _view.pan.dy, px.dy);
     _flingTicker
       ..stop()
       ..start();
@@ -566,6 +573,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   void dispose() {
     _pencilSub?.cancel();
     _eraserAt.dispose();
+    _loop.dispose();
     _flingTicker.dispose();
     super.dispose();
   }
@@ -654,8 +662,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         _live.add(_point(e, t));
       case Tool.eraser:
         _erase(e, t);
-      case Tool.selectQuestion:
-        setState(() => _selStart = _selEnd = t.toPage(e.localPosition));
+      case Tool.lasso:
+        _lassoDown(e, t);
     }
   }
 
@@ -672,8 +680,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         }
       case Tool.eraser:
         _erase(e, t);
-      case Tool.selectQuestion:
-        setState(() => _selEnd = t.toPage(e.localPosition));
+      case Tool.lasso:
+        _lassoMove(e, t);
     }
   }
 
@@ -711,15 +719,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         } else {
           await c.commitPartialErase(partial);
         }
-      case Tool.selectQuestion:
-        final a = _selStart, b = _selEnd;
-        setState(() => _selStart = _selEnd = null);
-        if (a != null && b != null && (a - b).distance > 12) {
-          double clampX(double v) => v.clamp(0.0, Tokens.pageWidth).toDouble();
-          double clampY(double v) => v.clamp(0.0, Tokens.pageHeight).toDouble();
-          await c.setQuestionRegion(Region(clampX(math.min(a.dx, b.dx)), clampY(math.min(a.dy, b.dy)),
-              clampX(math.max(a.dx, b.dx)), clampY(math.max(a.dy, b.dy))));
-        }
+      case Tool.lasso:
+        await _lassoUp();
     }
   }
 
@@ -734,7 +735,93 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     _erasePath.clear();
     _eraserAt.value = null;
     _eraseVersion++;
-    setState(() => _selStart = _selEnd = null);
+    _loop.value = const [];
+    setState(() {
+      _drag = _LassoDrag.none;
+      _dragMatrix = null;
+      _selVersion++;
+    });
+  }
+
+  // ---- Lasso ------------------------------------------------------------------------------
+
+  void _lassoDown(PointerEvent e, PageTransform t) {
+    final p = t.toPage(e.localPosition);
+    final box = selectionBox(c.page, c.selection, null);
+    if (box != null) {
+      final handle = t.toScreen(box.right, box.bottom);
+      if ((handle - e.localPosition).distance <= 22) {
+        final pts = Lasso.pointBounds(c.selectedStrokes)!;
+        setState(() {
+          _drag = _LassoDrag.resize;
+          _anchor = pts.topLeft;
+          _dragFrom = p;
+        });
+        return;
+      }
+      if (box.contains(p)) {
+        setState(() {
+          _drag = _LassoDrag.move;
+          _dragFrom = p;
+        });
+        return;
+      }
+    }
+    c.clearSelection();
+    _drag = _LassoDrag.loop;
+    _loop.value = [p];
+  }
+
+  void _lassoMove(PointerEvent e, PageTransform t) {
+    final p = t.toPage(e.localPosition);
+    switch (_drag) {
+      case _LassoDrag.loop:
+        _loop.value = [..._loop.value, p];
+      case _LassoDrag.move:
+        final pts = Lasso.pointBounds(c.selectedStrokes);
+        if (pts == null) return;
+        final d = Lasso.clampMove(pts, p - _dragFrom, Tokens.pageWidth, Tokens.pageHeight);
+        setState(() {
+          _dragMatrix = Lasso.translate(d);
+          _selVersion++;
+        });
+      case _LassoDrag.resize:
+        final pts = Lasso.pointBounds(c.selectedStrokes);
+        if (pts == null) return;
+        final from = _dragFrom - _anchor, now = p - _anchor;
+        final len2 = from.dx * from.dx + from.dy * from.dy;
+        if (len2 < 1) return;
+        final scale = (now.dx * from.dx + now.dy * from.dy) / len2;
+        final sc = Lasso.clampScale(pts, _anchor, scale, Tokens.pageWidth, Tokens.pageHeight);
+        setState(() {
+          _dragMatrix = Lasso.scaleAbout(_anchor, sc);
+          _selVersion++;
+        });
+      case _LassoDrag.none:
+        break;
+    }
+  }
+
+  Future<void> _lassoUp() async {
+    final drag = _drag, m = _dragMatrix;
+    _drag = _LassoDrag.none;
+    switch (drag) {
+      case _LassoDrag.loop:
+        final loop = _loop.value;
+        _loop.value = const [];
+        c.select(Lasso.pick(c.page.strokes.values, loop));
+      case _LassoDrag.move:
+        if (m != null) await c.moveSelection(Offset(m[4], m[5]));
+      case _LassoDrag.resize:
+        if (m != null) await c.scaleSelection(_anchor, m[0]);
+      case _LassoDrag.none:
+        break;
+    }
+    if (!mounted) return;
+    setState(() {
+      _dragMatrix = null;
+      _selVersion++;
+    });
   }
 
   void _erase(PointerEvent e, PageTransform t) {
@@ -767,16 +854,14 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, box) {
-      final size = Size(box.maxWidth, box.maxHeight);
+    return LayoutBuilder(builder: (context, constraints) {
+      final size = Size(constraints.maxWidth, constraints.maxHeight);
       final fitted = PageTransform.fit(size);
       _viewSize = size;
       _fittedPage = fitted.pageRect();
       final t = _t = _view.compose(fitted);
-      final selection = (_selStart != null && _selEnd != null)
-          ? Region(math.min(_selStart!.dx, _selEnd!.dx), math.min(_selStart!.dy, _selEnd!.dy),
-              math.max(_selStart!.dx, _selEnd!.dx), math.max(_selStart!.dy, _selEnd!.dy))
-          : c.questionRegion;
+      final selected = c.selection;
+      final box = selectionBox(c.page, selected, _dragMatrix);
       return Semantics(
         label: 'Notebook page. ${c.page.strokes.length} strokes. ${c.lines.liveLines().length} lines.',
         child: Listener(
@@ -801,7 +886,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                         partialPreview: _partial,
                         eraseVersion: _eraseVersion,
                         lines: c.showLines ? c.markLines() : null,
-                        region: selection,
+                        region: c.questionRegion,
+                        selection: selected,
+                        selectionMatrix: _dragMatrix,
+                        selectionVersion: _selVersion + c.revision,
                       ),
                     ),
                   ),
@@ -810,6 +898,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                       child: CustomPaint(
                           painter: LiveStrokePainter(_live, strokeColor(Tokens.penColorHex[c.penColor]),
                               width: Tokens.penWidths[c.penSize]))),
+                  if (c.tool == Tool.lasso) IgnorePointer(child: CustomPaint(painter: LassoLoopPainter(_loop))),
                   if (c.tool == Tool.eraser)
                     IgnorePointer(
                         child: CustomPaint(
@@ -817,6 +906,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                                 _eraserAt, c.eraserRadius, CupertinoColors.secondaryLabel.resolveFrom(context)))),
                 ]),
               ),
+              if (box != null && _drag == _LassoDrag.none && c.tool == Tool.lasso)
+                _SelectionActions.positioned(controller: c, box: box, t: t, view: size),
               // Shown while pinching and whenever the page is not at 100%; tap it to go back.
               if (_pinching || _view.zoom != 1)
                 Positioned(
@@ -1050,4 +1141,117 @@ class ToolOptions extends StatelessWidget {
       child: Column(mainAxisSize: MainAxisSize.min, children: rows),
     );
   }
+}
+
+enum _LassoDrag { none, loop, move, resize }
+
+/// Actions for the lasso selection, floating just above it (or below when there is no room).
+class _SelectionActions extends StatelessWidget {
+  const _SelectionActions({required this.controller});
+  final NotebookController controller;
+
+  static const double width = 360, height = 52;
+
+  static Widget positioned(
+      {required NotebookController controller, required Rect box, required PageTransform t, required Size view}) {
+    final top = t.toScreen(box.left, box.top), bottom = t.toScreen(box.right, box.bottom);
+    final left = ((top.dx + bottom.dx) / 2 - width / 2).clamp(8.0, math.max(8.0, view.width - width - 8)).toDouble();
+    var y = top.dy - height - 10;
+    if (y < 8) y = math.min(bottom.dy + 10, view.height - height - 8);
+    return Positioned(left: left, top: y, child: _SelectionActions(controller: controller));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final label = CupertinoColors.label.resolveFrom(context);
+    Widget action(String name, IconData icon, Future<void> Function() run) => Semantics(
+          button: true,
+          label: name,
+          child: CupertinoButton(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+            onPressed: run,
+            child: ExcludeSemantics(child: Icon(icon, color: label, size: 22)),
+          ),
+        );
+    return Container(
+      height: height,
+      decoration: BoxDecoration(
+        color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 4))],
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        CupertinoButton(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+          onPressed: c.setQuestionFromSelection,
+          child: Text('Set as Question', style: TextStyle(color: Tokens.tutorAccent.resolveFrom(context))),
+        ),
+        action('Duplicate', CupertinoIcons.plus_square_on_square, c.duplicateSelection),
+        action('Delete', CupertinoIcons.trash, c.deleteSelection),
+        for (var i = 0; i < Tokens.penColorHex.length; i++)
+          Semantics(
+            button: true,
+            label: 'Make ${Tokens.penColorNames[i]}',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => c.recolorSelection(Tokens.penColorHex[i]),
+              child: SizedBox(
+                width: 36,
+                height: Tokens.minTarget,
+                child: Center(
+                  child: Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(Tokens.penColorHex[i])),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+/// A dashed loop with a small tail: the lasso symbol (CupertinoIcons has none that fits).
+class _LassoGlyph extends StatelessWidget {
+  const _LassoGlyph();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = IconTheme.of(context);
+    return CustomPaint(size: Size.square(theme.size ?? 24), painter: _LassoPainter(theme.color ?? const Color(0xFF000000)));
+  }
+}
+
+class _LassoPainter extends CustomPainter {
+  _LassoPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 24;
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8 * s
+      ..strokeCap = StrokeCap.round;
+    final oval = Rect.fromLTWH(3 * s, 4 * s, 18 * s, 12 * s);
+    const dashes = 10;
+    for (var i = 0; i < dashes; i++) {
+      final a = i * 2 * math.pi / dashes;
+      canvas.drawArc(oval, a, math.pi / dashes, false, paint);
+    }
+    final tail = Path()
+      ..moveTo(9 * s, 15.5 * s)
+      ..quadraticBezierTo(7 * s, 19 * s, 10 * s, 21 * s);
+    canvas.drawPath(tail, paint);
+  }
+
+  @override
+  bool shouldRepaint(_LassoPainter old) => old.color != color;
 }

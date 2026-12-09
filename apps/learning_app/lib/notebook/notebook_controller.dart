@@ -8,9 +8,12 @@ import 'package:universal_ink/universal_ink.dart';
 import '../ai_writing/ink_stage.dart';
 import '../design/tokens.dart';
 import 'eraser.dart';
+import 'lasso.dart';
 import 'pencil_input.dart';
 
-enum Tool { pen, eraser, selectQuestion }
+/// Pen, eraser and lasso. The lasso picks ink to move, resize, delete, duplicate, recolour,
+/// or set as the question for Mark (it replaced the rectangle "Select Question" tool).
+enum Tool { pen, eraser, lasso }
 
 /// Owns one page through its [SemanticNotebook]: the operation log on disk, the
 /// live strokes, the line objects and the question region. Every change goes
@@ -271,11 +274,124 @@ class NotebookController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Student strokes picked by the lasso. Strokes removed since (by undo, erase) drop out.
+  Set<String> get selection => {
+        for (final id in _selection)
+          if (page.strokes[id]?.layer == InkLayer.studentInk) id,
+      };
+  Set<String> _selection = {};
+
+  Iterable<Stroke> get selectedStrokes => [for (final id in selection) page.strokes[id]!];
+
+  void select(Set<String> ids) {
+    _selection = Set.of(ids);
+    notifyListeners();
+  }
+
+  void clearSelection() {
+    if (_selection.isEmpty) return;
+    _selection = {};
+    notifyListeners();
+  }
+
+  /// Moves the selection by [delta] page units, kept inside the page. One undo step.
+  Future<void> moveSelection(Offset delta) async {
+    final ids = selection.toList();
+    final pts = Lasso.pointBounds(selectedStrokes);
+    if (ids.isEmpty || pts == null) return;
+    final d = Lasso.clampMove(pts, delta, Tokens.pageWidth, Tokens.pageHeight);
+    if (d.distance < 0.01) return;
+    await _append(TransformStrokes(ids, Lasso.translate(d)));
+  }
+
+  /// Scales the selection about [anchor], kept inside the page. One undo step.
+  Future<void> scaleSelection(Offset anchor, double scale) async {
+    final ids = selection.toList();
+    final pts = Lasso.pointBounds(selectedStrokes);
+    if (ids.isEmpty || pts == null) return;
+    final s = Lasso.clampScale(pts, anchor, scale, Tokens.pageWidth, Tokens.pageHeight);
+    if ((s - 1).abs() < 0.005) return;
+    await _append(TransformStrokes(ids, Lasso.scaleAbout(anchor, s)));
+  }
+
+  Future<void> deleteSelection() async {
+    final ids = selection.toList();
+    if (ids.isEmpty) return;
+    _selection = {};
+    await _append(EraseStrokes(ids));
+  }
+
+  /// Copies the selection a little down and right; the copies become the selection.
+  Future<void> duplicateSelection() async {
+    final strokes = selectedStrokes.toList();
+    final pts = Lasso.pointBounds(strokes);
+    if (strokes.isEmpty || pts == null) return;
+    final d = Lasso.clampMove(pts, const Offset(24, 24), Tokens.pageWidth, Tokens.pageHeight);
+    final group = ++_groups;
+    final copies = <String>{};
+    for (final s in strokes) {
+      final id = newId('s');
+      copies.add(id);
+      await _append(
+          AddStroke(Stroke(
+            strokeId: id,
+            layer: s.layer,
+            tool: s.tool,
+            brushVersion: s.brushVersion,
+            width: s.width,
+            color: s.color,
+            points: [for (final p in s.points) p.moved(p.x + d.dx, p.y + d.dy)],
+          )),
+          group: group);
+    }
+    select(copies);
+  }
+
+  /// Recolours the selection (one split per stroke, keeping lineage). One undo step.
+  Future<void> recolorSelection(String hex) async {
+    final strokes = [for (final s in selectedStrokes) if (s.color != hex) s];
+    if (strokes.isEmpty) return;
+    final group = ++_groups;
+    final next = Set.of(selection);
+    for (final s in strokes) {
+      final id = newId('s');
+      await _append(
+          SplitStroke(s.strokeId, [
+            Stroke(
+              strokeId: id,
+              layer: s.layer,
+              tool: s.tool,
+              brushVersion: s.brushVersion,
+              width: s.width,
+              color: hex,
+              points: s.points,
+              parentStrokeIds: [s.strokeId],
+            ),
+          ]),
+          group: group);
+      next
+        ..remove(s.strokeId)
+        ..add(id);
+    }
+    select(next);
+  }
+
+  /// Makes the selected ink the question region that Mark reads.
+  Future<void> setQuestionFromSelection() async {
+    final b = Lasso.inkBounds(selectedStrokes);
+    if (b == null) return;
+    double cx(double v) => v.clamp(0.0, Tokens.pageWidth).toDouble();
+    double cy(double v) => v.clamp(0.0, Tokens.pageHeight).toDouble();
+    await setQuestionRegion(Region(cx(b.left - 6), cy(b.top - 6), cx(b.right + 6), cy(b.bottom + 6)));
+    clearSelection();
+  }
+
   /// The tool before the current one, for the Pencil's "switch to previous" double tap.
   Tool previousTool = Tool.pen;
 
   void setTool(Tool t) {
     if (t == tool) return;
+    if (t != Tool.lasso) _selection = {};
     previousTool = tool;
     tool = t;
     notifyListeners();
