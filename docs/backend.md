@@ -21,6 +21,20 @@ token (the least recently used is dropped when a fourth starts, and expired sess
 every start), 3 hints and 2 examples per question, 2 bare answer checks and 4 distinct final values
 per answer.
 
+### Local vision provider (free, Ollama / MLX-VLM)
+
+To enable handwriting recognition at \$0 using a local open-weights VLM (e.g. `qwen2.5vl:7b` via Ollama or MLX-VLM):
+
+```
+brew install ollama
+ollama pull qwen2.5vl:7b
+export TUTOR_VISION_URL=http://127.0.0.1:11434/v1
+export TUTOR_VISION_MODEL=qwen2.5vl:7b
+export TUTOR_PROVIDER_TIMEOUT_S=20
+```
+
+Optional environment variables: `TUTOR_VISION_MODEL_B` (distinct second model for `variant=1`), `TUTOR_VISION_API_KEY`, `TUTOR_VISION_COST_CENTS` (default `0`). Benchmark a local VLM on labelled crop PNGs with `python3 -I backend/tools/bench_vision.py --manifest <cases.json>`.
+
 ## Connect the iPad app
 
 The app talks to the tutor only when it is set up for it; otherwise the notebook works alone and Mark says the
