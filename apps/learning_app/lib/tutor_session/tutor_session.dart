@@ -15,8 +15,8 @@ import '../ocr/on_device_ocr.dart';
 import '../tutor/tutor_client.dart';
 
 /// Size of the example region offered to the server, in page units.
-const double exampleRegionWidth = 320;
-const double exampleRegionHeight = 220;
+const double exampleRegionWidth = 360;
+const double exampleRegionHeight = 260;
 
 /// Connects one notebook page to the tutor: the tutor client (C03), the lesson
 /// player (C04), the writing stage (C05) and the clarify sheet (C06).
@@ -240,6 +240,7 @@ class TutorSession extends ChangeNotifier {
   /// A typed reply to the open question.
   Future<void> reply(String text) async {
     if (!canTypeReply) return;
+    controller.stage.clearMarks();
     final page = await _page(withImage: false);
     if (page == null) return;
     final req = player.replyRequest(text.trim(), 'text', base: page.base);

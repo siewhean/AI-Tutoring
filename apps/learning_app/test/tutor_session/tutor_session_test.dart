@@ -408,4 +408,90 @@ void main() {
     await tester.pump();
     await tester.binding.setSurfaceSize(null);
   });
+
+  test('EXAMPLE_RETURN shows return.try_original caption and enters ink-only yourTurn', () async {
+    await writeQuestion();
+    final qId = c.notebook.questionRegion!.objectId;
+    final exRegion = (await c.notebook.allocateExampleRegion(minW: exampleRegionWidth, minH: exampleRegionHeight))!;
+    final returnEnv = {
+      'protocol_version': '2.1',
+      'event_id': 'evt-ret',
+      'session_id': 's-1',
+      'turn_id': 't-ret',
+      'page_id': 'p1',
+      'page_revision': c.revision,
+      'cancel_epoch': client.cancelEpoch,
+      'pack_sha256': pack.sha256,
+      'policy_version': 'policy-0.1',
+      'gate_decision_id': 'gd-1',
+      'gate_version': 'gate-0.1',
+      'model_version': 'none',
+      'confidence': 'high',
+      'verification_status': 'verified',
+      'purpose': 'return',
+      'interrupt_policy': 'cancel_on_edit_or_stop',
+      'actions': [
+        {
+          'seq': 1,
+          'type': 'DRAW',
+          'start_ms': 0,
+          'duration_ms': 100,
+          'region_id': exRegion.objectId,
+          'placement': 'reserved_example',
+          'template': 'balance_scale',
+          'card': {
+            'id': pack.cardId,
+            'version': 1,
+            'slot': 'example.final_balance',
+            'params': {'a': 2, 's': 4, 'v': 'y'},
+          },
+        },
+        {
+          'seq': 2,
+          'type': 'SPEAK',
+          'start_ms': 100,
+          'duration_ms': 100,
+          'card': {
+            'id': pack.cardId,
+            'version': 1,
+            'slot': 'example.final',
+            'params': {'v': 'y', 's': 4},
+          },
+        },
+        {
+          'seq': 3,
+          'type': 'RETURN_TO_ORIGINAL',
+          'start_ms': 200,
+          'duration_ms': 100,
+          'target_id': qId,
+        },
+        {
+          'seq': 4,
+          'type': 'SPEAK',
+          'start_ms': 300,
+          'duration_ms': 100,
+          'card': {
+            'id': pack.cardId,
+            'version': 1,
+            'slot': 'return.try_original',
+            'params': {},
+          },
+        },
+        {
+          'seq': 5,
+          'type': 'WAIT',
+          'start_ms': 400,
+          'checkpoint_id': 'cp-ret',
+          'accepted_inputs': ['ink'],
+        },
+      ],
+    };
+    server.script('/turn', [TransportResponse(200, {'envelope': returnEnv})]);
+    await tutor.mark();
+    await c.stage.settled;
+    expect(tutor.phase, TutorPhase.yourTurn);
+    expect(tutor.canTypeReply, isFalse);
+    expect(tutor.canMark, isTrue);
+    expect(tutor.message, 'Now look back at your own working, fix your step, and tap Mark.');
+  });
 }

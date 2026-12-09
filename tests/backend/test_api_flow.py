@@ -111,7 +111,7 @@ def test_full_chapter_28_flow(env):
     r, _ = t.send("reply", reply={"checkpoint_id": checkpoint(e), "input": "text", "text": "divide"})
     e = r.json()["envelope"]
     assert e["purpose"] == "return"
-    assert [a["type"] for a in e["actions"]] == ["SPEAK", "RETURN_TO_ORIGINAL", "SPEAK", "WAIT"]
+    assert [a["type"] for a in e["actions"]] == ["DRAW", "SPEAK", "RETURN_TO_ORIGINAL", "SPEAK", "WAIT"]
 
     # 5. The student fixes their work: right, but they had help, so an unseen transfer item follows.
     vision.set(L1="3x + 7 = 22", L2="3x = 22 - 7", L3="3x = 15", L4="x = 5")

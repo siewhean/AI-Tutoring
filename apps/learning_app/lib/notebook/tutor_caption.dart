@@ -45,7 +45,8 @@ class TutorCaption extends StatelessWidget {
         TutorPhase.reading => 'Reading your line',
         TutorPhase.checking => 'Checking each step',
         TutorPhase.speaking => '',
-        TutorPhase.yourTurn => 'Your turn',
+        TutorPhase.yourTurn =>
+          onTypeReply == null ? 'Your turn — fix your line, then tap Mark' : 'Your turn',
         TutorPhase.said => '',
         TutorPhase.unavailable => 'The tutor is offline. Your notebook still works.',
       };

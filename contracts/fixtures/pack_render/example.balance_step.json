@@ -1,0 +1,16 @@
+{
+  "expect_text": "Taking 4 from both sides keeps the balance level: 2y = 8.",
+  "name": "example.balance_step",
+  "pack_sha256": "a0870935c065945ceac3451b27566715387d0dcab2258339b6396f718c605d0d",
+  "ref": {
+    "id": "math.algebra.linear.inverse_ops",
+    "params": {
+      "a": 2,
+      "b": 4,
+      "d": 8,
+      "v": "y"
+    },
+    "slot": "example.balance_step",
+    "version": 1
+  }
+}

@@ -31,20 +31,56 @@ class Templates {
         _ => throw LayoutError('unsupported_template', template),
       };
 
-  /// A level balance: `{a}{v} + {b}` on the left pan, `{c}` on the right,
-  /// the same reading as the `example.equation` card.
+  /// A level balance:
+  /// * `{a, b, c, v}`: `{a}{v} + {b}` on the left pan, `{c}` on the right;
+  /// * `{a, b, d, v}`: `- {b}` shown above both pans, `{a}{v}` on left, `{d}` on right;
+  /// * `{a, s, v}`: `÷ {a}` shown above both pans, `{v}` on left, `{s}` on right.
   LaidOutCard balanceScale(Map<String, Object?> params, {required Bounds region, double? top, required String caption}) {
-    final a = params['a'], b = params['b'], c = params['c'], v = params['v'];
-    if (a is! int || b is! int || c is! int || v is! String) {
-      throw LayoutError('template_params', 'balance_scale needs int a, b, c and var v');
+    final a = params['a'], b = params['b'], c = params['c'], d = params['d'], s = params['s'], v = params['v'];
+    if (a is int && b is int && c is int && v is String) {
+      final left = '$a$v + $b', right = '$c';
+      for (final str in [left, right]) {
+        if (!text.supports(str)) throw LayoutError('template_params', 'no glyph in "$str"');
+      }
+      const vw = 300.0, vh = 180.0;
+      final f = _Frame.fit(text.usable(region, top: top), vw, vh, minScale: 0.35, maxScale: 1.5);
+
+      final strokes = <List<Pt>>[
+        f.poly([[40, 110], [260, 110]]), // beam, level
+        f.poly([[150, 110], [125, 172], [175, 172], [150, 110]]), // fulcrum
+        f.poly([[100, 172], [200, 172]]), // ground
+        f.poly([[60, 110], [60, 96]]), // left post
+        f.arc(60, 88, 40, 8, 180, 0), // left pan, open upward
+        f.poly([[240, 110], [240, 96]]),
+        f.arc(240, 88, 40, 8, 180, 0),
+      ];
+      strokes.addAll(_label(f, left, cx: 60, baseline: 84, maxWidth: 76, maxCap: 20));
+      strokes.addAll(_label(f, right, cx: 240, baseline: 84, maxWidth: 76, maxCap: 20));
+      return LaidOutCard(
+        strokes: strokes,
+        bounds: f.bounds(vw, vh),
+        caption: caption,
+        accessibilityText: 'Balance scale, level. Left pan: $left. Right pan: $right.',
+      );
     }
-    final left = '$a$v + $b', right = '$c';
-    for (final s in [left, right]) {
-      if (!text.supports(s)) throw LayoutError('template_params', 'no glyph in "$s"');
+
+    final String left, right, op;
+    if (a is int && b is int && d is int && v is String && c == null && s == null) {
+      left = '$a$v';
+      right = '$d';
+      op = '- $b';
+    } else if (a is int && s is int && v is String && c == null && d == null) {
+      left = v;
+      right = '$s';
+      op = '÷ $a';
+    } else {
+      throw LayoutError('template_params', 'balance_scale needs {a,b,c,v}, {a,b,d,v}, or {a,s,v}');
+    }
+    for (final str in [left, right, op, '=']) {
+      if (!text.supports(str)) throw LayoutError('template_params', 'no glyph in "$str"');
     }
     const vw = 300.0, vh = 180.0;
     final f = _Frame.fit(text.usable(region, top: top), vw, vh, minScale: 0.35, maxScale: 1.5);
-
     final strokes = <List<Pt>>[
       f.poly([[40, 110], [260, 110]]), // beam, level
       f.poly([[150, 110], [125, 172], [175, 172], [150, 110]]), // fulcrum
@@ -54,13 +90,19 @@ class Templates {
       f.poly([[240, 110], [240, 96]]),
       f.arc(240, 88, 40, 8, 180, 0),
     ];
+    for (final cx in const [60.0, 240.0]) {
+      strokes.addAll(_label(f, op, cx: cx, baseline: 34, maxWidth: 68, maxCap: 15));
+      strokes.add(f.poly([[cx, 40], [cx, 54]]));
+      strokes.add(f.poly([[cx - 4, 49], [cx, 54], [cx + 4, 49]]));
+    }
     strokes.addAll(_label(f, left, cx: 60, baseline: 84, maxWidth: 76, maxCap: 20));
+    strokes.addAll(_label(f, '=', cx: 150, baseline: 84, maxWidth: 24, maxCap: 18));
     strokes.addAll(_label(f, right, cx: 240, baseline: 84, maxWidth: 76, maxCap: 20));
     return LaidOutCard(
       strokes: strokes,
       bounds: f.bounds(vw, vh),
       caption: caption,
-      accessibilityText: 'Balance scale, level. Left pan: $left. Right pan: $right.',
+      accessibilityText: 'Balance scale, level after $op on both sides. Left pan: $left. Right pan: $right.',
     );
   }
 

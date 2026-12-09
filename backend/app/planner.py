@@ -157,16 +157,31 @@ class Planner:
                 {"type": "ASK", "card": self._ref("example.step_subtract", b=ex.b)}), ("voice", "text"))
         if act is Act.EXAMPLE_STEP:
             ex = f.item
-            return EnvelopeDraft("example", (
-                {"type": "EQUATION", "region_id": f.region, "placement": "reserved_example",
-                 "card": self._ref("example.step_result", a=ex.a, b=ex.b, d=ex.d, v=ex.var)},
-                {"type": "ASK", "card": self._ref("example.solve_divide", v=ex.var)}), ("voice", "text"))
+            acts = []
+            if f.region:
+                acts.append({"type": "DRAW", "region_id": f.region, "placement": "reserved_example",
+                             "template": "balance_scale", "duration_ms": 1400,
+                             "card": self._ref("example.balance_step", a=ex.a, b=ex.b, d=ex.d, v=ex.var)})
+            acts.append({"type": "SPEAK", "duration_ms": 1800,
+                         "card": self._ref("example.step_result", a=ex.a, b=ex.b, d=ex.d, v=ex.var)})
+            acts.append({"type": "ASK", "duration_ms": 1500,
+                         "card": self._ref("example.solve_divide", v=ex.var)})
+            return EnvelopeDraft("example", tuple(acts), ("voice", "text"))
         if act is Act.EXAMPLE_RETURN:
             ex = f.item
-            return EnvelopeDraft("return", (
-                {"type": "SPEAK", "card": self._ref("example.final", v=ex.var, s=ex.solution)},
-                {"type": "RETURN_TO_ORIGINAL", "target_id": f.question_object},
-                {"type": "SPEAK", "card": self._ref("return.try_original")}), ("ink",))
+            acts = []
+            if f.region:
+                acts.append({"type": "DRAW", "region_id": f.region, "placement": "reserved_example",
+                             "template": "balance_scale", "duration_ms": 1400,
+                             "card": self._ref("example.final_balance", a=ex.a, s=ex.solution, v=ex.var)})
+            acts.append({"type": "SPEAK", "duration_ms": 2200,
+                         "card": self._ref("example.final", v=ex.var, s=ex.solution)})
+            acts.append({"type": "RETURN_TO_ORIGINAL", "target_id": f.question_object, "duration_ms": 800})
+            if f.error_target:
+                acts.append({"type": "POINT", "target_id": f.error_target, "duration_ms": 800})
+            acts.append({"type": "SPEAK", "duration_ms": 2000,
+                         "card": self._ref("return.try_original")})
+            return EnvelopeDraft("return", tuple(acts), ("ink",))
         raise PlanError(f"no group for act {act}")
 
     def finish(self, draft: EnvelopeDraft, head: EnvelopeHead, checkpoint_id: str | None,

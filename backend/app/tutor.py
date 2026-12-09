@@ -578,7 +578,8 @@ class TurnRunner:
 
         d = decide(PolicyInput("reply", s.phase, budgets))
         return self._emit(s, ctx, d, SafeFacts(item=s.example, region=s.example_region,
-                                               question_object=req["question"]["object_id"]))
+                                               question_object=req["question"]["object_id"],
+                                               error_target=self._error_target(s, req)))
 
     def _assess_typed(self, s: Session, ctx: TurnContext, text: str) -> dict:
         """A one line typed answer to the open transfer item: the letter and the final form count."""

@@ -1,7 +1,7 @@
 {
   "expect_text": "This one is for you to try on your own, so I will hold my help for now. Write your steps and press Mark.",
   "name": "assess.no_help",
-  "pack_sha256": "141a2bf17de4d806bcf7919e07e11a76f2c15fd8bd38b9a6bb4921d1a6c42cd3",
+  "pack_sha256": "a0870935c065945ceac3451b27566715387d0dcab2258339b6396f718c605d0d",
   "ref": {
     "id": "math.algebra.linear.inverse_ops",
     "params": {},

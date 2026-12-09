@@ -153,6 +153,21 @@ void main() {
       expect(card.caption, 'Both pans of the balance hold the same amount.');
     });
 
+    test('balance_scale renders step 2 and final balance stages inside region', () {
+      const r = Bounds(0, 0, 320, 220);
+      final step2 = e.layoutTemplate('balance_scale', {'a': 2, 'b': 4, 'd': 8, 'v': 'y'}, r, caption: 'step 2');
+      expectInside(step2, r);
+      expect(step2.accessibilityText, contains('- 4'));
+      expect(step2.accessibilityText, contains('Left pan: 2y'));
+      expect(step2.accessibilityText, contains('Right pan: 8'));
+
+      final step3 = e.layoutTemplate('balance_scale', {'a': 2, 's': 4, 'v': 'y'}, r, caption: 'step 3');
+      expectInside(step3, r);
+      expect(step3.accessibilityText, contains('÷ 2'));
+      expect(step3.accessibilityText, contains('Left pan: y'));
+      expect(step3.accessibilityText, contains('Right pan: 4'));
+    });
+
     test('number_line covers 0 and every param', () {
       final card = e.layoutTemplate('number_line', {'a': -7, 'b': 25}, const Bounds(0, 0, 400, 150), caption: '');
       expect(card.accessibilityText, 'Number line from -8 to 26, marked at -7, 25.');
