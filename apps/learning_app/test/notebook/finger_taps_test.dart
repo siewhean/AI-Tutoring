@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:learning_app/notebook/finger_taps.dart';
 import 'package:learning_app/notebook/notebook_controller.dart';
 import 'package:learning_app/notebook/notebook_screen.dart';
+import 'package:universal_ink/universal_ink.dart';
 import 'settle.dart';
 
 Duration ms(int v) => Duration(milliseconds: v);
@@ -115,6 +116,28 @@ void main() {
       expect(c.page.strokes, hasLength(2));
       expect(find.text('Redo'), findsWidgets);
       await tester.pump(const Duration(seconds: 1));
+    });
+
+    test('quick Undo taps in a row each count and are all saved', () async {
+      for (var i = 0; i < 3; i++) {
+        await c.commitStroke([
+          InkPoint(100, 100.0 + i * 40, 0),
+          InkPoint(160, 100.0 + i * 40, 16),
+        ], tool: 'stylus');
+      }
+      expect(c.page.strokes, hasLength(3));
+      // Three taps before any write finishes.
+      final taps = [c.undo(), c.undo(), c.undo()];
+      expect(c.page.strokes, isEmpty); // the page changed at once
+      await Future.wait(taps);
+      final again = [c.redo(), c.redo()];
+      expect(c.page.strokes, hasLength(2));
+      await Future.wait(again);
+      await c.close();
+      final reopened = await NotebookController.open(File('${tmp.path}/p1.jsonl'));
+      expect(reopened.page.strokes, hasLength(2));
+      await reopened.close();
+      c = await NotebookController.open(File('${tmp.path}/p1.jsonl'));
     });
 
     testWidgets('a two-finger scroll is not an undo', (tester) async {

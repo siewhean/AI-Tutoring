@@ -106,14 +106,16 @@ class NotebookController extends ChangeNotifier {
       author: InkAuthor.student,
       payload: payload,
     );
+    // The page changes before the first await inside apply; only the disk write is pending.
     final write = notebook.apply(op);
+    if (group != null) _opGroup[op.opId] = group;
+    notifyListeners(); // repaint now, so quick taps each show at once
     _inflight.add(write);
     try {
       await write;
     } finally {
       _inflight.remove(write);
     }
-    if (group != null) _opGroup[op.opId] = group;
     onStudentEdit?.call(page.revision, false);
     notifyListeners();
     return op.opId;
