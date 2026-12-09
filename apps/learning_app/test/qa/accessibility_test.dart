@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:education_protocol/education_protocol.dart';
@@ -251,7 +252,7 @@ void main() {
 
         expect(tutor.player.reducedMotion, isTrue);
 
-        for (final label in ['Notebooks', 'Eraser', 'Lasso', 'Undo', 'Redo', 'More']) {
+        for (final label in ['Notebooks', 'Eraser', 'Lasso', 'Select Question', 'Undo', 'Redo', 'More']) {
           final finder = find.bySemanticsLabel(label);
           expect(finder, findsOneWidget, reason: 'Missing semantics label "$label"');
           final rect = tester.getSize(finder);
@@ -266,6 +267,50 @@ void main() {
       } finally {
         sem.dispose();
       }
+    });
+
+    testWidgets('Select Question box tool selects questionRegion and More clears it', (tester) async {
+      const size = Size(1024, 768);
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final c = (await tester.runAsync(() => NotebookController.open(File('${tmp.path}/p1.jsonl'))))!;
+      addTearDown(() async {
+        await tester.runAsync(c.close);
+        c.dispose();
+      });
+
+      await tester.pumpWidget(mediaWrap(
+        size: size,
+        textScale: 1.0,
+        child: NotebookScreen(controller: c, title: 'Linear equations, page 1'),
+      ));
+      await tester.pump();
+
+      await tester.tap(find.bySemanticsLabel('Select Question'));
+      await tester.pump();
+      expect(c.tool, Tool.selectQuestion);
+
+      await tester.runAsync(() async {
+        final g = await tester.startGesture(const Offset(200, 200), kind: PointerDeviceKind.stylus);
+        await g.moveTo(const Offset(500, 420));
+        await g.up();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pumpAndSettle();
+      expect(c.questionRegion, isNotNull);
+
+      await tester.tap(find.bySemanticsLabel('More'));
+      await tester.pumpAndSettle();
+      expect(find.text('Clear Question Selection'), findsOneWidget);
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Clear Question Selection'));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pumpAndSettle();
+      expect(c.questionRegion, isNull);
     });
   });
 }
