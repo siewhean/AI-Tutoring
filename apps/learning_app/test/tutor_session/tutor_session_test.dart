@@ -495,4 +495,46 @@ void main() {
     expect(tutor.detail, pack.render(pack.ref('example.final', {'v': 'y', 's': 4})));
     expect(tutor.message, pack.render(pack.ref('return.try_original', {})));
   });
+
+  test('releases stale/overlapped exampleRegion and allocates a new one near the active question box', () async {
+    // 1. Pre-existing stale example region allocated at rev 0.
+    final stale = (await c.notebook.allocateExampleRegion(minW: exampleRegionWidth, minH: exampleRegionHeight))!;
+    // 2. Student writes inside that stale region and boxes a new question at bottom-right.
+    await c.commitStroke([
+      InkPoint(stale.bounds.x0 + 40, stale.bounds.y0 + 40, 0),
+      InkPoint(stale.bounds.x0 + 120, stale.bounds.y0 + 60, 16),
+    ], tool: 'stylus');
+    await c.commitStroke([
+      const InkPoint(490, 520, 0),
+      const InkPoint(600, 560, 16),
+    ], tool: 'stylus');
+    await c.setQuestionRegion(const Region(480, 510, 620, 580));
+
+    answerNextTurnWith('ok_acknowledge');
+    await tutor.mark();
+
+    final sentRegions = server.to('/turn').last.request['offered_regions'] as List;
+    expect(sentRegions, hasLength(1));
+    final offeredId = (sentRegions.single as Map)['id'] as String;
+    expect(offeredId, isNot(stale.objectId));
+    expect(c.notebook.byId(stale.objectId)!.isLive, isFalse);
+
+    final fresh = c.notebook.byId(offeredId)!;
+    // Fresh region must not overlap any student ink stroke and should be placed near y=510.
+    for (final s in c.page.strokes.values) {
+      final sb = s.bounds;
+      final overlaps = fresh.bounds.x0 < sb.x1 &&
+          sb.x0 < fresh.bounds.x1 &&
+          fresh.bounds.y0 < sb.y1 &&
+          sb.y0 < fresh.bounds.y1;
+      expect(overlaps, isFalse);
+    }
+    expect(fresh.bounds.y0, greaterThanOrEqualTo(350));
+
+    // Consecutive turns on the same question reuse the same live exampleRegion.
+    answerNextTurnWith('ok_acknowledge');
+    await tutor.mark();
+    final secondRegions = server.to('/turn').last.request['offered_regions'] as List;
+    expect((secondRegions.single as Map)['id'], offeredId);
+  });
 }
