@@ -39,5 +39,8 @@ class Tokens {
   static const double pageWidth = 768;
   static const double pageHeight = 1024;
   static const double ruleSpacing = 32;
+
+  // Nominal student pen width in page units; pressure moves it between 0.55x and 1.45x.
+  static const double penWidth = 2.5;
   static const double marginX = 64;
 }

@@ -6,6 +6,7 @@ import 'package:universal_ink/universal_ink.dart';
 
 import '../ai_writing/ink_stage.dart';
 import '../design/tokens.dart';
+import 'pencil_input.dart';
 
 enum Tool { pen, eraser, selectQuestion }
 
@@ -102,8 +103,8 @@ class NotebookController extends ChangeNotifier {
       strokeId: newId('s'),
       layer: InkLayer.studentInk,
       tool: tool,
-      brushVersion: 'pen-1',
-      width: 2.5,
+      brushVersion: 'pen-2', // smoothed variable-width outline (stroke_outline.dart)
+      width: Tokens.penWidth,
       color: '#1C1C1E',
       points: clamped,
     )));
@@ -148,9 +149,27 @@ class NotebookController extends ChangeNotifier {
     if (t != null) await _append(Redo(t));
   }
 
+  /// The tool before the current one, for the Pencil's "switch to previous" double tap.
+  Tool previousTool = Tool.pen;
+
   void setTool(Tool t) {
+    if (t == tool) return;
+    previousTool = tool;
     tool = t;
     notifyListeners();
+  }
+
+  /// Apple Pencil double tap, following the user's iPad setting.
+  void pencilDoubleTap(PencilTapAction action) {
+    switch (action) {
+      case PencilTapAction.switchEraser:
+        setTool(tool == Tool.eraser ? (previousTool == Tool.eraser ? Tool.pen : previousTool) : Tool.eraser);
+      case PencilTapAction.switchPrevious:
+        setTool(previousTool);
+      case PencilTapAction.showColorPalette:
+      case PencilTapAction.ignore:
+        break; // the colour popover arrives with pen colours and sizes
+    }
   }
 
   /// A new region gets a new object ID; line objects do not change (D10).

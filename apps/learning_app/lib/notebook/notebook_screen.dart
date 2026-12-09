@@ -12,6 +12,7 @@ import '../design/tokens.dart';
 import '../g0/bakeoff_probe.dart';
 import 'notebook_controller.dart';
 import 'page_painters.dart';
+import 'pencil_input.dart';
 import 'tutor_caption.dart';
 import '../tutor_session/tutor_session.dart';
 
@@ -398,7 +399,72 @@ class _PageCanvasState extends State<_PageCanvas> {
   Offset? _selStart, _selEnd;
   String _toolKind = 'stylus';
 
+  // Full-rate Pencil samples from iOS (pencil_input.dart) for the stroke in progress.
+  StreamSubscription<PencilEvent>? _pencilSub;
+  final List<PencilSample> _native = [];
+  List<PencilSample> _nativePredicted = const [];
+  bool _nativeDone = true;
+  Completer<void>? _nativeEnded;
+  PageTransform? _t;
+
   NotebookController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    if (PencilInput.hiResEnabled) _pencilSub = PencilInput.instance.events.listen(_onPencil);
+  }
+
+  @override
+  void dispose() {
+    _pencilSub?.cancel();
+    super.dispose();
+  }
+
+  void _onPencil(PencilEvent e) {
+    switch (e) {
+      case PencilDoubleTap(:final action):
+        c.pencilDoubleTap(action);
+      case PencilSamples(:final phase, :final coalesced, :final predicted):
+        if (phase == 'began') {
+          _native.clear();
+          _nativeDone = false;
+        }
+        _native.addAll(coalesced);
+        _nativePredicted = predicted;
+        if (phase == 'ended' || phase == 'cancelled') {
+          _nativeDone = true;
+          _nativePredicted = const [];
+          _nativeEnded?.complete();
+          _nativeEnded = null;
+        }
+        if (_pointer != null && c.tool == Tool.pen && _toolKind == 'stylus') _showNative();
+    }
+  }
+
+  /// Native samples for the current stroke in page units, or null when there are too few to
+  /// be better than Flutter's own events (another platform, or the plugin is off).
+  List<InkPoint>? _nativePoints(List<PencilSample> samples) {
+    final t = _t, start = _strokeStart;
+    final box = context.findRenderObject() as RenderBox?;
+    if (t == null || start == null || box == null || !box.hasSize) return null;
+    final startUs = start.inMicroseconds.toDouble();
+    return [
+      for (final s in samples)
+        if (s.timeUs >= startUs - 4000)
+          () {
+            final p = t.toPage(box.globalToLocal(Offset(s.x, s.y)));
+            return InkPoint(p.dx, p.dy, math.max(0, ((s.timeUs - startUs) / 1000).round()),
+                pressure: s.force, tiltRad: s.tilt, azimuthRad: s.azimuth);
+          }(),
+    ];
+  }
+
+  void _showNative() {
+    final pts = _nativePoints(_native);
+    if (pts == null || pts.length < 2) return;
+    _live.replace(pts, _nativePoints(_nativePredicted) ?? const []);
+  }
 
   bool _accepts(PointerEvent e) =>
       e.kind == PointerDeviceKind.stylus ||
@@ -444,7 +510,11 @@ class _PageCanvasState extends State<_PageCanvas> {
     BakeoffProbe.instance.move(e);
     switch (c.tool) {
       case Tool.pen:
-        _live.add(_point(e, t));
+        if (_toolKind == 'stylus' && !_nativeDone && _native.length >= 2) {
+          _showNative(); // 240 Hz samples already cover this frame
+        } else {
+          _live.add(_point(e, t));
+        }
       case Tool.eraser:
         _erase(e, t);
       case Tool.selectQuestion:
@@ -458,7 +528,18 @@ class _PageCanvasState extends State<_PageCanvas> {
     BakeoffProbe.instance.up();
     switch (c.tool) {
       case Tool.pen:
-        await c.commitStroke(_live.take(), tool: _toolKind);
+        var points = _live.take();
+        if (_toolKind == 'stylus' && _native.isNotEmpty) {
+          // The native "ended" batch can land just after Flutter's pointer up.
+          if (!_nativeDone) {
+            final done = _nativeEnded ??= Completer<void>();
+            await done.future.timeout(const Duration(milliseconds: 60), onTimeout: () {});
+          }
+          final hi = _nativePoints(_native);
+          if (hi != null && hi.length >= points.length) points = hi;
+          _native.clear();
+        }
+        await c.commitStroke(points, tool: _toolKind);
       case Tool.eraser:
         final ids = Set.of(_pendingErase);
         _pendingErase.clear();
@@ -480,6 +561,7 @@ class _PageCanvasState extends State<_PageCanvas> {
     if (e.pointer != _pointer) return;
     _pointer = null;
     _live.take(); // a cancelled touch leaves no ink
+    _native.clear();
     _pendingErase.clear();
     _eraseVersion++;
     setState(() => _selStart = _selEnd = null);
@@ -500,7 +582,7 @@ class _PageCanvasState extends State<_PageCanvas> {
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, box) {
       final size = Size(box.maxWidth, box.maxHeight);
-      final t = PageTransform.fit(size);
+      final t = _t = PageTransform.fit(size);
       final selection = (_selStart != null && _selEnd != null)
           ? Region(math.min(_selStart!.dx, _selEnd!.dx), math.min(_selStart!.dy, _selEnd!.dy),
               math.max(_selStart!.dx, _selEnd!.dx), math.max(_selStart!.dy, _selEnd!.dy))

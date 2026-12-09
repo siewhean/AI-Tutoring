@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:universal_ink/universal_ink.dart';
 
 import '../design/tokens.dart';
+import 'stroke_outline.dart';
 
 /// Maps page units to widget pixels: the page is scaled to fit and centred.
 class PageTransform {
@@ -23,24 +24,24 @@ class PageTransform {
   Rect pageRect() => Rect.fromLTWH(offset.dx, offset.dy, Tokens.pageWidth * scale, Tokens.pageHeight * scale);
 }
 
-void _paintStroke(Canvas canvas, PageTransform t, List<InkPoint> pts, Color color, double width, {double opacity = 1}) {
-  final paint = Paint()
-    ..color = color.withAlpha((opacity * 255).round())
-    ..strokeCap = StrokeCap.round
-    ..strokeJoin = StrokeJoin.round
-    ..style = PaintingStyle.stroke;
-  if (pts.length == 1) {
-    paint.style = PaintingStyle.fill;
-    canvas.drawCircle(t.toScreen(pts.first.x, pts.first.y), width * t.scale / 2, paint);
-    return;
-  }
-  for (var i = 1; i < pts.length; i++) {
-    final a = pts[i - 1], b = pts[i];
-    // Pressure changes width a little; with no pressure data the nominal width is used.
-    final p = ((a.pressure ?? 0.5) + (b.pressure ?? 0.5)) / 2;
-    paint.strokeWidth = width * t.scale * (0.7 + 0.6 * p);
-    canvas.drawLine(t.toScreen(a.x, a.y), t.toScreen(b.x, b.y), paint);
-  }
+/// Smoothed outlines of committed strokes, built once per stroke object. Strokes are
+/// immutable, so the cache never goes stale; an Expando lets erased strokes be collected.
+final Expando<Path> _outlineCache = Expando<Path>('strokeOutline');
+
+Path _outlineOf(Stroke s) => _outlineCache[s] ??= StrokeOutline.path(s.points, s.width);
+
+/// Draws a page-unit path through the page transform.
+void _fillInPage(Canvas canvas, PageTransform t, Path path, Color color, {double opacity = 1}) {
+  canvas.save();
+  canvas.translate(t.offset.dx, t.offset.dy);
+  canvas.scale(t.scale);
+  canvas.drawPath(
+      path,
+      Paint()
+        ..color = color.withAlpha((opacity * 255).round())
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true);
+  canvas.restore();
 }
 
 /// Paper, rules, margin line and every committed stroke. Repaints only when the
@@ -84,7 +85,7 @@ class CommittedInkPainter extends CustomPainter {
     canvas.clipRect(pageRect);
     for (final s in page.strokes.values) {
       final color = s.layer == InkLayer.studentInk ? Tokens.studentInk : Tokens.tutorInk;
-      _paintStroke(canvas, t, s.points, color, s.width, opacity: pendingErase.contains(s.strokeId) ? 0.25 : 1);
+      _fillInPage(canvas, t, _outlineOf(s), color, opacity: pendingErase.contains(s.strokeId) ? 0.25 : 1);
     }
 
     if (region != null) {
@@ -131,36 +132,51 @@ class CommittedInkPainter extends CustomPainter {
 class LiveStroke extends ChangeNotifier {
   final List<InkPoint> points = [];
 
+  /// Where iOS predicts the Pencil will be in the next few milliseconds. Drawn after the real
+  /// points to hide latency, never committed.
+  List<InkPoint> predicted = const [];
+
   void add(InkPoint p) {
     points.add(p);
+    notifyListeners();
+  }
+
+  /// Replaces the stroke with full-rate Pencil samples.
+  void replace(List<InkPoint> pts, List<InkPoint> ahead) {
+    points
+      ..clear()
+      ..addAll(pts);
+    predicted = ahead;
     notifyListeners();
   }
 
   List<InkPoint> take() {
     final out = List.of(points);
     points.clear();
+    predicted = const [];
     notifyListeners();
     return out;
   }
 }
 
 class LiveStrokePainter extends CustomPainter {
-  LiveStrokePainter(this.live, this.color) : super(repaint: live);
+  LiveStrokePainter(this.live, this.color, {this.width = Tokens.penWidth}) : super(repaint: live);
 
   final LiveStroke live;
   final Color color;
+  final double width;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final pts = live.points;
+    final pts = live.predicted.isEmpty ? live.points : [...live.points, ...live.predicted];
     if (pts.isEmpty) return;
     final t = PageTransform.fit(size);
     canvas.save();
     canvas.clipRect(t.pageRect());
-    _paintStroke(canvas, t, pts, color, 2.5);
+    _fillInPage(canvas, t, StrokeOutline.path(pts, width), color);
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(LiveStrokePainter old) => old.color != color || old.live != live;
+  bool shouldRepaint(LiveStrokePainter old) => old.color != color || old.live != live || old.width != width;
 }
