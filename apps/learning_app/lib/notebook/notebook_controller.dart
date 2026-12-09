@@ -13,7 +13,7 @@ import 'pencil_input.dart';
 
 /// Pen, eraser and lasso. The lasso picks ink to move, resize, delete, duplicate, recolour,
 /// or set as the question for Mark (it replaced the rectangle "Select Question" tool).
-enum Tool { pen, eraser, lasso }
+enum Tool { pen, eraser, lasso, selectQuestion }
 
 /// Owns one page through its [SemanticNotebook]: the operation log on disk, the
 /// live strokes, the line objects and the question region. Every change goes

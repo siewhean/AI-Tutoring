@@ -211,6 +211,14 @@ class _NotebookScreenState extends State<NotebookScreen> {
                   ? 'Review'
                   : 'Review (${widget.reviewQueue!.due.length} due)'),
             ),
+          if (c.questionRegion != null)
+            CupertinoActionSheetAction(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await c.setQuestionRegion(null);
+              },
+              child: const Text('Clear Question Selection'),
+            ),
           CupertinoActionSheetAction(
             onPressed: () {
               c.fingerDraws = !c.fingerDraws;
@@ -437,6 +445,11 @@ class _Toolbar extends StatelessWidget {
           label: 'Lasso',
           selected: c.tool == Tool.lasso,
           onPressed: () => c.tapTool(Tool.lasso)),
+      _IconButton(
+          icon: CupertinoIcons.crop,
+          label: 'Select Question',
+          selected: c.tool == Tool.selectQuestion,
+          onPressed: () => c.tapTool(Tool.selectQuestion)),
       const SizedBox(width: Tokens.gapL),
       _IconButton(icon: CupertinoIcons.arrow_uturn_left, label: 'Undo', onPressed: c.canUndo ? c.undo : null),
       _IconButton(icon: CupertinoIcons.arrow_uturn_right, label: 'Redo', onPressed: c.canRedo ? c.redo : null),
@@ -587,6 +600,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   Offset _anchor = Offset.zero; // resize anchor, page units
   List<double>? _dragMatrix;
   int _selVersion = 0;
+  Offset? _selStart, _selEnd;
   String _toolKind = 'stylus';
 
   // Full-rate Pencil samples from iOS (pencil_input.dart) for the stroke in progress.
@@ -815,6 +829,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         _erase(e, t);
       case Tool.lasso:
         _lassoDown(e, t);
+      case Tool.selectQuestion:
+        final p = t.toPage(e.localPosition);
+        setState(() => _selStart = _selEnd = p);
     }
   }
 
@@ -833,6 +850,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         _erase(e, t);
       case Tool.lasso:
         _lassoMove(e, t);
+      case Tool.selectQuestion:
+        setState(() => _selEnd = t.toPage(e.localPosition));
     }
   }
 
@@ -872,6 +891,19 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         }
       case Tool.lasso:
         await _lassoUp();
+      case Tool.selectQuestion:
+        final a = _selStart, b = _selEnd;
+        setState(() => _selStart = _selEnd = null);
+        if (a != null && b != null && (a - b).distance > 12) {
+          double clampX(double v) => v.clamp(0.0, Tokens.pageWidth).toDouble();
+          double clampY(double v) => v.clamp(0.0, Tokens.pageHeight).toDouble();
+          await c.setQuestionRegion(Region(
+            clampX(math.min(a.dx, b.dx)),
+            clampY(math.min(a.dy, b.dy)),
+            clampX(math.max(a.dx, b.dx)),
+            clampY(math.max(a.dy, b.dy)),
+          ));
+        }
     }
   }
 
@@ -890,6 +922,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     setState(() {
       _drag = _LassoDrag.none;
       _dragMatrix = null;
+      _selStart = _selEnd = null;
       _selVersion++;
     });
   }
@@ -1013,6 +1046,14 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       final t = _t = _view.compose(fitted);
       final selected = c.selection;
       final box = selectionBox(c.page, selected, _dragMatrix);
+      final region = (_selStart != null && _selEnd != null)
+          ? Region(
+              math.min(_selStart!.dx, _selEnd!.dx),
+              math.min(_selStart!.dy, _selEnd!.dy),
+              math.max(_selStart!.dx, _selEnd!.dx),
+              math.max(_selStart!.dy, _selEnd!.dy),
+            )
+          : c.questionRegion;
       return Semantics(
         label: 'Notebook page. ${c.page.strokes.length} strokes. ${c.lines.liveLines().length} lines.',
         child: Listener(
@@ -1037,7 +1078,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                         partialPreview: _partial,
                         eraseVersion: _eraseVersion,
                         lines: c.showLines ? c.markLines() : null,
-                        region: c.questionRegion,
+                        region: region,
                         showTutorInk: c.showTutorInk,
                         selection: selected,
                         selectionMatrix: _dragMatrix,
