@@ -90,6 +90,7 @@ class InkLessonStage extends ChangeNotifier implements LessonStage {
   final List<StageMark> _marks = [];
   final List<TypesetCard> _typeset = [];
   final Map<(String, String), _TemplateSlot> _templateSlots = {};
+  final Set<String> _pendingErase = {};
   Future<void> _commits = Future.value();
   final ValueNotifier<String?> _unplaced = ValueNotifier(null);
   String? _lastAccessibilityText;
@@ -151,22 +152,63 @@ class InkLessonStage extends ChangeNotifier implements LessonStage {
             prev.pendingCommit ||
             prev.strokeIds.any((id) => notebook.page.strokes[id]?.layer == InkLayer.aiTeaching));
 
-    final double? top;
-    final LaidOutCard card;
-    try {
-      top = activePrev ? prev.top : _usedBottom(region);
-      card = template != null
-          ? engine.layoutTemplate(template, a.params, region.bounds, caption: a.text ?? '', top: top)
-          : engine.layoutCard(a.type, a.text ?? '', region.bounds, top: top);
-    } on LayoutError {
-      _unplaced.value = a.text;
-      notifyListeners();
-      return;
+    double? top;
+    LaidOutCard card;
+    var clearRegionFirst = false;
+
+    LaidOutCard layoutAt(double? t) => template != null
+        ? engine.layoutTemplate(template, a.params, region.bounds, caption: a.text ?? '', top: t)
+        : engine.layoutCard(a.type, a.text ?? '', region.bounds, top: t);
+
+    if (activePrev) {
+      try {
+        top = prev.top;
+        card = layoutAt(top);
+      } on LayoutError {
+        _unplaced.value = a.text;
+        notifyListeners();
+        return;
+      }
+    } else if (a.type == 'EQUATION' && a.placement == 'reserved_example' && _hasAiInkInRegion(region)) {
+      try {
+        top = null;
+        card = layoutAt(null);
+        clearRegionFirst = true;
+      } on LayoutError {
+        _unplaced.value = a.text;
+        notifyListeners();
+        return;
+      }
+    } else {
+      try {
+        top = _usedBottom(region);
+        card = layoutAt(top);
+      } on LayoutError catch (e) {
+        if (e.code == 'no_fit' && _hasAiInkInRegion(region)) {
+          try {
+            top = null;
+            card = layoutAt(null);
+            clearRegionFirst = true;
+          } on LayoutError {
+            _unplaced.value = a.text;
+            notifyListeners();
+            return;
+          }
+        } else {
+          _unplaced.value = a.text;
+          notifyListeners();
+          return;
+        }
+      }
+    }
+
+    if (clearRegionFirst) {
+      _clearRegionAiInk(region);
     }
 
     _TemplateSlot? slot;
     if (key != null) {
-      if (activePrev) {
+      if (activePrev && !clearRegionFirst) {
         for (var i = _running.length - 1; i >= 0; i--) {
           final run = _running[i];
           if (run.regionId == regionId && run.template == template) {
@@ -215,7 +257,7 @@ class InkLessonStage extends ChangeNotifier implements LessonStage {
     }
 
     for (final s in notebook.page.strokes.values) {
-      if (s.layer == InkLayer.aiTeaching) take(s.bounds);
+      if (s.layer == InkLayer.aiTeaching && !_pendingErase.contains(s.strokeId)) take(s.bounds);
     }
     for (final run in _running) {
       if (run.regionId == region.objectId) take(run.card.bounds);
@@ -269,25 +311,64 @@ class InkLessonStage extends ChangeNotifier implements LessonStage {
     });
   }
 
-  void _eraseStrokes(List<String> ids) {
-    _commits = _commits.then((_) async {
-      final liveAi = [
-        for (final id in ids)
-          if (notebook.page.strokes[id]?.layer == InkLayer.aiTeaching) id,
-      ];
-      if (liveAi.isEmpty) return;
-      try {
-        await notebook.apply(NotebookOp(
-          opId: newId('op'),
-          pageId: notebook.pageId,
-          seq: notebook.revision + 1,
-          author: InkAuthor.ai,
-          payload: EraseStrokes(liveAi),
-        ));
-      } on OpError {
-        // Ignore if already erased.
+  List<String> _regionAiStrokeIds(SemanticObject region) {
+    final r = region.bounds;
+    return [
+      for (final s in notebook.page.strokes.values)
+        if (s.layer == InkLayer.aiTeaching &&
+            !_pendingErase.contains(s.strokeId) &&
+            s.bounds.x0 <= r.x1 &&
+            s.bounds.x1 >= r.x0 &&
+            s.bounds.y0 <= r.y1 &&
+            s.bounds.y1 >= r.y0)
+          s.strokeId,
+    ];
+  }
+
+  bool _hasAiInkInRegion(SemanticObject region) =>
+      _regionAiStrokeIds(region).isNotEmpty ||
+      _running.any((r) => r.regionId == region.objectId) ||
+      _typeset.any((t) => t.regionId == region.objectId);
+
+  void _clearRegionAiInk(SemanticObject region) {
+    for (var i = _running.length - 1; i >= 0; i--) {
+      final run = _running[i];
+      if (run.regionId == region.objectId) {
+        _timers.remove(run)?.cancel();
+        _runSlots.remove(run);
+        _running.removeAt(i);
       }
-      if (!_disposed) notifyListeners();
+    }
+    _typeset.removeWhere((t) => t.regionId == region.objectId);
+    _templateSlots.removeWhere((k, _) => k.$1 == region.objectId);
+    final ids = _regionAiStrokeIds(region);
+    if (ids.isNotEmpty) _eraseStrokes(ids);
+  }
+
+  void _eraseStrokes(List<String> ids) {
+    _pendingErase.addAll(ids);
+    _commits = _commits.then((_) async {
+      try {
+        final liveAi = [
+          for (final id in ids)
+            if (notebook.page.strokes[id]?.layer == InkLayer.aiTeaching) id,
+        ];
+        if (liveAi.isEmpty) return;
+        try {
+          await notebook.apply(NotebookOp(
+            opId: newId('op'),
+            pageId: notebook.pageId,
+            seq: notebook.revision + 1,
+            author: InkAuthor.ai,
+            payload: EraseStrokes(liveAi),
+          ));
+        } on OpError {
+          // Ignore if already erased.
+        }
+        if (!_disposed) notifyListeners();
+      } finally {
+        _pendingErase.removeAll(ids);
+      }
     });
   }
 

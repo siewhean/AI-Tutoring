@@ -277,7 +277,7 @@ void main() {
 
   test('SPEAK clears a prior unplaced caption so subsequent speech is never shadowed', () async {
     final localNb = SemanticNotebook.memory(pageId: 'p1', width: 768, height: 1024);
-    final localRegion = (await localNb.allocateExampleRegion(minW: 120, minH: 40))!;
+    final localRegion = (await localNb.allocateExampleRegion(minW: 60, minH: 30))!;
     var seq = 0;
     final localStage = InkLessonStage(notebook: localNb, newId: (p) => '$p-${++seq}');
 
@@ -285,13 +285,6 @@ void main() {
       StageAction(type: 'EQUATION', seq: 1, durationMs: 0, regionId: localRegion.objectId, text: '12345678901234567890'),
       animate: false,
     );
-    // Tiny region forces no_fit -> unplaced populated (or if it somehow fit, fill it first).
-    if (localStage.unplaced.value == null) {
-      localStage.perform(
-        StageAction(type: 'WRITE', seq: 2, durationMs: 0, regionId: localRegion.objectId, text: 'Another long line'),
-        animate: false,
-      );
-    }
     expect(localStage.unplaced.value, isNotNull);
 
     localStage.perform(
@@ -300,5 +293,174 @@ void main() {
     );
     expect(localStage.unplaced.value, isNull);
     localStage.dispose();
+  });
+
+  test('reopening a page with existing AI ink in exampleRegion clears old AI ink and edits balance_scale in place',
+      () async {
+    final localNb = SemanticNotebook.memory(pageId: 'p1', width: 768, height: 1024);
+    await localNb.apply(NotebookOp(
+      opId: 'op-st-1',
+      pageId: 'p1',
+      seq: 1,
+      author: InkAuthor.student,
+      payload: AddStroke(Stroke(
+        strokeId: 's-st-1',
+        layer: InkLayer.studentInk,
+        tool: 'stylus',
+        brushVersion: 'pen-1',
+        width: 2.5,
+        color: '#1C1C1E',
+        points: const [InkPoint(40, 40, 0), InkPoint(120, 44, 16)],
+      )),
+    ));
+    final localRegion = (await localNb.allocateExampleRegion(minW: 320, minH: 220))!;
+    var seq = 0;
+
+    // Prior session left an old equation + balance scale filling the region.
+    final priorStage = InkLessonStage(notebook: localNb, newId: (p) => 'old-$p-${++seq}');
+    priorStage.perform(
+      StageAction(
+        type: 'EQUATION',
+        seq: 1,
+        durationMs: 0,
+        regionId: localRegion.objectId,
+        placement: 'reserved_example',
+        text: '5n + 3 = 18',
+      ),
+      animate: false,
+    );
+    priorStage.perform(
+      StageAction(
+        type: 'DRAW',
+        seq: 2,
+        durationMs: 0,
+        regionId: localRegion.objectId,
+        placement: 'reserved_example',
+        template: 'balance_scale',
+        text: 'old',
+        params: const {'a': 5, 'b': 3, 'c': 18, 'v': 'n'},
+      ),
+      animate: false,
+    );
+    await priorStage.settled;
+    final oldAiIds = aiStrokes(localNb).map((s) => s.strokeId).toSet();
+    expect(oldAiIds, isNotEmpty);
+    priorStage.dispose();
+
+    // Fresh stage (simulates app restart with empty _templateSlots).
+    final stage2 = InkLessonStage(notebook: localNb, newId: (p) => 'new-$p-${++seq}');
+    stage2.perform(
+      StageAction(
+        type: 'EQUATION',
+        seq: 1,
+        durationMs: 0,
+        regionId: localRegion.objectId,
+        placement: 'reserved_example',
+        text: '2y + 4 = 12',
+      ),
+      animate: false,
+    );
+    stage2.perform(
+      StageAction(
+        type: 'DRAW',
+        seq: 2,
+        durationMs: 0,
+        regionId: localRegion.objectId,
+        placement: 'reserved_example',
+        template: 'balance_scale',
+        text: 'Both pans hold the same amount.',
+        params: const {'a': 2, 'b': 4, 'c': 12, 'v': 'y'},
+      ),
+      animate: false,
+    );
+    await stage2.settled;
+    expect(stage2.unplaced.value, isNull);
+    final afterStart = aiStrokes(localNb).map((s) => s.strokeId).toSet();
+    expect(afterStart.intersection(oldAiIds), isEmpty);
+    expect(afterStart, isNotEmpty);
+
+    // Step 2 and Step 3 update the balance_scale in place.
+    stage2.perform(
+      StageAction(
+        type: 'DRAW',
+        seq: 3,
+        durationMs: 0,
+        regionId: localRegion.objectId,
+        placement: 'reserved_example',
+        template: 'balance_scale',
+        text: '2y = 8',
+        params: const {'a': 2, 'b': 4, 'd': 8, 'v': 'y'},
+      ),
+      animate: false,
+    );
+    await stage2.settled;
+    expect(stage2.unplaced.value, isNull);
+    expect(stage2.lastAccessibilityText, contains('Left pan: 2y'));
+
+    stage2.perform(
+      StageAction(
+        type: 'DRAW',
+        seq: 4,
+        durationMs: 0,
+        regionId: localRegion.objectId,
+        placement: 'reserved_example',
+        template: 'balance_scale',
+        text: 'y = 4',
+        params: const {'a': 2, 's': 4, 'v': 'y'},
+      ),
+      animate: false,
+    );
+    await stage2.settled;
+    expect(stage2.unplaced.value, isNull);
+    expect(stage2.lastAccessibilityText, contains('Left pan: y'));
+    expect(localNb.page.strokes.values.any((s) => s.strokeId == 's-st-1'), isTrue);
+    expectInside(aiStrokes(localNb), localRegion.bounds);
+    stage2.dispose();
+  });
+
+  test('Rule C: DRAW on full region with stale AI ink clears stale ink on no_fit and draws cleanly', () async {
+    final localNb = SemanticNotebook.memory(pageId: 'p1', width: 768, height: 1024);
+    final localRegion = (await localNb.allocateExampleRegion(minW: 320, minH: 220))!;
+    var seq = 0;
+
+    final priorStage = InkLessonStage(notebook: localNb, newId: (p) => 'old-$p-${++seq}');
+    priorStage.perform(
+      StageAction(
+        type: 'DRAW',
+        seq: 1,
+        durationMs: 0,
+        regionId: localRegion.objectId,
+        placement: 'reserved_example',
+        template: 'balance_scale',
+        text: 'old',
+        params: const {'a': 5, 'b': 3, 'c': 18, 'v': 'n'},
+      ),
+      animate: false,
+    );
+    await priorStage.settled;
+    final oldIds = aiStrokes(localNb).map((s) => s.strokeId).toSet();
+    priorStage.dispose();
+
+    final freshStage = InkLessonStage(notebook: localNb, newId: (p) => 'new-$p-${++seq}');
+    freshStage.perform(
+      StageAction(
+        type: 'DRAW',
+        seq: 2,
+        durationMs: 0,
+        regionId: localRegion.objectId,
+        placement: 'reserved_example',
+        template: 'balance_scale',
+        text: '2y = 8',
+        params: const {'a': 2, 'b': 4, 'd': 8, 'v': 'y'},
+      ),
+      animate: false,
+    );
+    await freshStage.settled;
+    expect(freshStage.unplaced.value, isNull);
+    final liveIds = aiStrokes(localNb).map((s) => s.strokeId).toSet();
+    expect(liveIds.intersection(oldIds), isEmpty);
+    expect(liveIds, isNotEmpty);
+    expect(freshStage.lastAccessibilityText, contains('Left pan: 2y'));
+    freshStage.dispose();
   });
 }

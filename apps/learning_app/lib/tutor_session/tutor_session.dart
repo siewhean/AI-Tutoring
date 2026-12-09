@@ -151,7 +151,8 @@ class TutorSession extends ChangeNotifier {
     }
     final png = withImage ? await CropRenderer(notebook).renderPng(plan, marginLabels: true) : null;
     var region = notebook.live(kind: SemanticKind.exampleRegion).firstOrNull;
-    region ??= await notebook.allocateExampleRegion(minW: exampleRegionWidth, minH: exampleRegionHeight);
+    region ??= await notebook.allocateExampleRegion(minW: exampleRegionWidth, minH: exampleRegionHeight) ??
+        await notebook.allocateExampleRegion(minW: 260, minH: 180);
     _lastLabels = plan.labels;
     return (
       base: <String, Object?>{
