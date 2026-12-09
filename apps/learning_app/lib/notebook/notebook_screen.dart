@@ -17,6 +17,7 @@ import '../learning_progress/review_queue.dart';
 import '../learning_progress/review_screen.dart';
 import 'notebook_controller.dart';
 import 'eraser.dart';
+import 'finger_taps.dart';
 import 'lasso.dart';
 import 'page_nav.dart';
 import 'page_painters.dart';
@@ -610,6 +611,31 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
 
   bool get _pinching => _touches.length >= 2;
 
+  // Two-finger tap undoes, three-finger tap redoes; the same fingers otherwise scroll and zoom.
+  final FingerTapDetector _taps = FingerTapDetector();
+  PageZoom _tapView = PageZoom.fit; // the view when the first finger landed
+  final ValueNotifier<String?> _tapNote = ValueNotifier(null);
+  Timer? _tapNoteTimer;
+
+  Future<void> _fingerTap(FingerTap tap) async {
+    _stopFling();
+    setState(() => _view = _tapView); // a tap never scrolls, even by a point or two
+    c.closeOptions();
+    final String note;
+    switch (tap) {
+      case FingerTap.undo:
+        note = c.canUndo ? 'Undo' : 'Nothing to undo';
+        if (c.canUndo) await c.undo();
+      case FingerTap.redo:
+        note = c.canRedo ? 'Redo' : 'Nothing to redo';
+        if (c.canRedo) await c.redo();
+    }
+    if (!mounted) return;
+    _tapNote.value = note;
+    _tapNoteTimer?.cancel();
+    _tapNoteTimer = Timer(const Duration(milliseconds: 900), () => _tapNote.value = null);
+  }
+
   // Momentum: after the fingers lift, the page keeps gliding and slows down, as in any iPad
   // scroll view. Any new touch or Pencil-down stops it.
   VelocityTracker _velocity = VelocityTracker.withKind(PointerDeviceKind.touch);
@@ -678,6 +704,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (_pointer != null) return true; // the Pencil is writing: a touch now is the hand
     if (e.radiusMajor > palmRadius) return true;
     _stopFling();
+    if (_touches.isEmpty) _tapView = _view;
+    _taps.down(e.pointer, e.localPosition, e.timeStamp);
     _touches[e.pointer] = e.localPosition;
     _rebaseline();
     _velocity.addPosition(e.timeStamp, _focal);
@@ -687,6 +715,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   bool _navMove(PointerMoveEvent e) {
     if (!_touches.containsKey(e.pointer)) return false;
     _touches[e.pointer] = e.localPosition;
+    _taps.move(e.pointer, e.localPosition);
     final focal = _focal;
     final next = _pinching
         ? PageZoom.pinch(_gestureStart, _focalStart, focal, _spanStart > 0 ? _span / _spanStart : 1)
@@ -700,10 +729,18 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
 
   bool _navEnd(PointerEvent e) {
     if (_touches.remove(e.pointer) == null) return false;
-    if (_touches.isEmpty) {
+    FingerTap? tap;
+    if (e is PointerUpEvent) {
+      tap = _taps.up(e.pointer, e.timeStamp);
+    } else {
+      _taps.cancel(e.pointer);
+    }
+    if (tap != null) {
+      unawaited(_fingerTap(tap));
+    } else if (_touches.isEmpty) {
       final v = _view.snapped(_viewSize, _fittedPage);
       setState(() => _view = v);
-      if (e is PointerUpEvent) _startFling(_velocity.getVelocity());
+      if (e is PointerUpEvent && !_taps.candidate) _startFling(_velocity.getVelocity());
     } else {
       setState(_rebaseline);
     }
@@ -724,6 +761,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     _eraserAt.dispose();
     _loop.dispose();
     _flingTicker.dispose();
+    _tapNoteTimer?.cancel();
+    _tapNote.dispose();
     super.dispose();
   }
 
@@ -795,7 +834,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   void _down(PointerDownEvent e, PageTransform t) {
     if (_navDown(e)) return;
     if (_pointer != null || !_accepts(e)) return;
-    if (_touches.isNotEmpty) setState(_touches.clear); // a palm that landed first stops scrolling
+    if (_touches.isNotEmpty) {
+      _taps.reset(); // a palm that landed first stops scrolling and is never a tap
+      setState(_touches.clear);
+    }
     c.closeOptions();
     _pointer = e.pointer;
     _strokeStart = e.timeStamp;
@@ -1058,6 +1100,18 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
               ),
               if (box != null && _drag == _LassoDrag.none && c.tool == Tool.lasso)
                 _SelectionActions.positioned(controller: c, box: box, t: t, view: size),
+              // Brief confirmation of a two- or three-finger tap.
+              Positioned(
+                top: Tokens.gap,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: ValueListenableBuilder<String?>(
+                    valueListenable: _tapNote,
+                    builder: (context, note, _) => Center(child: _TapNote(note)),
+                  ),
+                ),
+              ),
               // Shown while pinching and whenever the page is not at 100%; tap it to go back.
               if (_pinching || _view.zoom != 1)
                 Positioned(
@@ -1113,6 +1167,38 @@ class _ZoomBadge extends StatelessWidget {
           ),
         ),
       );
+}
+
+/// A small pill that says what a finger tap did ("Undo", "Nothing to redo"), then fades.
+class _TapNote extends StatelessWidget {
+  const _TapNote(this.note);
+  final String? note;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    return AnimatedOpacity(
+      opacity: note == null ? 0 : 1,
+      duration: reduce ? Duration.zero : const Duration(milliseconds: 150),
+      child: note == null
+          ? const SizedBox.shrink()
+          : Semantics(
+              liveRegion: true,
+              label: note,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 8, offset: Offset(0, 2))],
+                ),
+                child: ExcludeSemantics(
+                  child: Text(note!, style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
+                ),
+              ),
+            ),
+    );
+  }
 }
 
 /// A simple eraser symbol drawn in the current icon colour (CupertinoIcons has none).
