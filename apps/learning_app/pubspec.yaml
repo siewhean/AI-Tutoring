@@ -17,8 +17,6 @@ dependencies:
     path: ../../packages/education_protocol
   universal_ink:
     path: ../../packages/universal_ink
-  education_protocol:
-    path: ../../packages/education_protocol
   handwriting_renderer:
     path: ../../packages/handwriting_renderer
 
