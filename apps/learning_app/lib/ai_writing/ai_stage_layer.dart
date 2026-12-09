@@ -93,7 +93,7 @@ class AiStagePainter extends CustomPainter {
     for (final run in stage.running) {
       final f = stage.frameOf(run);
       for (final s in f.ink) {
-        _ink(canvas, t, s);
+        _ink(canvas, t, s, run.strokeWidth);
       }
       final cur = f.cursor;
       if (cur != null) {
@@ -105,15 +105,15 @@ class AiStagePainter extends CustomPainter {
     canvas.restore();
   }
 
-  void _ink(Canvas canvas, PageTransform t, List<Pt> s) {
+  void _ink(Canvas canvas, PageTransform t, List<Pt> s, double width) {
     final paint = Paint()
       ..color = Tokens.tutorInk
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..style = PaintingStyle.stroke
-      ..strokeWidth = AiPen.width * t.scale;
+      ..strokeWidth = width * t.scale;
     if (s.length == 1) {
-      canvas.drawCircle(t.toScreen(s.first.x, s.first.y), AiPen.width * t.scale / 2, paint..style = PaintingStyle.fill);
+      canvas.drawCircle(t.toScreen(s.first.x, s.first.y), width * t.scale / 2, paint..style = PaintingStyle.fill);
       return;
     }
     final path = Path()..moveTo(t.toScreen(s.first.x, s.first.y).dx, t.toScreen(s.first.x, s.first.y).dy);
