@@ -18,7 +18,13 @@ class _ScriptedRecognizer implements OnDeviceLineRecognizer {
   final Map<int, String> replies;
 
   @override
-  Future<String?> recognizeLine(Uint8List pngBytes, {required int variant}) async => replies[variant];
+  Future<String?> recognizeLine(
+    Uint8List pngBytes, {
+    required int variant,
+    List<List<List<double>>>? strokes,
+    double? lineHeight,
+  }) async =>
+      replies[variant];
 }
 
 void main() {

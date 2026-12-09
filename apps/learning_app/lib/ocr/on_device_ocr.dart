@@ -7,10 +7,16 @@ import '../tutor/turn_outcome.dart';
 /// (for example on non-iOS platforms or when the native plugin is absent)
 /// so callers fall back to server-side vision.
 abstract interface class OnDeviceLineRecognizer {
-  Future<String?> recognizeLine(Uint8List pngBytes, {required int variant});
+  Future<String?> recognizeLine(
+    Uint8List pngBytes, {
+    required int variant,
+    List<List<List<double>>>? strokes,
+    double? lineHeight,
+  });
 }
 
-/// Calls iOS `VNRecognizeTextRequest` via [MethodChannel] (`VisionOcrPlugin.swift`).
+/// Calls iOS `VisionOcrPlugin.swift` via [MethodChannel] (CoreML stroke recognizer
+/// when `MathLineOCR.mlmodelc` is installed + Apple Vision `VNRecognizeTextRequest`).
 class AppleVisionLineRecognizer implements OnDeviceLineRecognizer {
   AppleVisionLineRecognizer({MethodChannel? channel})
       : _channel = channel ?? const MethodChannel('com.siewhean.ainotebook/vision_ocr');
@@ -18,12 +24,31 @@ class AppleVisionLineRecognizer implements OnDeviceLineRecognizer {
   final MethodChannel _channel;
 
   @override
-  Future<String?> recognizeLine(Uint8List pngBytes, {required int variant}) async {
+  Future<String?> recognizeLine(
+    Uint8List pngBytes, {
+    required int variant,
+    List<List<List<double>>>? strokes,
+    double? lineHeight,
+  }) async {
     try {
       final res = await _channel.invokeMethod<String>('recognizeLine', {
         'png': pngBytes,
         'variant': variant,
+        if (strokes != null) 'strokes': strokes,
+        if (lineHeight != null) 'lineHeight': lineHeight,
       });
+      return res;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// Reports whether `MathLineOCR.mlmodelc` is loaded on-device for pass 0.
+  Future<Map<String, Object?>?> modelStatus() async {
+    try {
+      final res = await _channel.invokeMapMethod<String, Object?>('modelStatus');
       return res;
     } on MissingPluginException {
       return null;
@@ -145,13 +170,32 @@ class OnDeviceCropReader {
         return const OnDeviceUnavailable();
       }
 
+      final b = obj.bounds;
+      final normalizedStrokes = <List<List<double>>>[
+        for (final sid in obj.strokeIds)
+          if (notebook.page.strokes[sid]?.layer == InkLayer.studentInk)
+            [
+              for (final p in notebook.page.strokes[sid]!.points) [p.x - b.x0, p.y - b.y0],
+            ],
+      ];
+
       final singlePlan = CropPlan({'L1': objectId}, obj.bounds, 2.0);
       final singlePlanHi = CropPlan({'L1': objectId}, obj.bounds, 3.0);
       final png0 = await CropRenderer(notebook, paddingPx: 12).renderPng(singlePlan, marginLabels: false);
       final png1 = await CropRenderer(notebook, paddingPx: 28).renderPng(singlePlanHi, marginLabels: false);
 
-      final raw0 = await recognizer.recognizeLine(png0, variant: 0);
-      final raw1 = await recognizer.recognizeLine(png1, variant: 1);
+      final raw0 = await recognizer.recognizeLine(
+        png0,
+        variant: 0,
+        strokes: normalizedStrokes,
+        lineHeight: b.height,
+      );
+      final raw1 = await recognizer.recognizeLine(
+        png1,
+        variant: 1,
+        strokes: normalizedStrokes,
+        lineHeight: b.height,
+      );
       if (raw0 == null || raw1 == null) return const OnDeviceUnavailable();
 
       final n0 = normalizeMathOcr(raw0);

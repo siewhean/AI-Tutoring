@@ -17,11 +17,18 @@ class _FakeRecognizer implements OnDeviceLineRecognizer {
 
   final String? Function(int callIndex, Uint8List pngBytes, int variant) responder;
   final List<(int variant, int bytesLen)> calls = [];
+  final List<(List<List<List<double>>>? strokes, double? lineHeight)> strokeCalls = [];
 
   @override
-  Future<String?> recognizeLine(Uint8List pngBytes, {required int variant}) async {
+  Future<String?> recognizeLine(
+    Uint8List pngBytes, {
+    required int variant,
+    List<List<List<double>>>? strokes,
+    double? lineHeight,
+  }) async {
     final idx = calls.length;
     calls.add((variant, pngBytes.length));
+    strokeCalls.add((strokes, lineHeight));
     return responder(idx, pngBytes, variant);
   }
 }
@@ -103,6 +110,21 @@ void main() {
 
       final res = await reader.readLines(c.notebook, plan);
       expect(res, isA<OnDeviceUnavailable>());
+    });
+
+    test('forwards normalized student strokes and lineHeight for CoreML pass 0', () async {
+      final rec = _FakeRecognizer((_, __, ___) => '3x + 7 = 22');
+      final reader = OnDeviceCropReader(rec);
+      final plan = c.notebook.planCrop(questionRegionId: c.notebook.questionRegion!.objectId);
+
+      await reader.readLines(c.notebook, plan);
+      expect(rec.strokeCalls, isNotEmpty);
+      final (strokes, lineHeight) = rec.strokeCalls.first;
+      expect(strokes, isNotNull);
+      expect(strokes!, isNotEmpty);
+      expect(lineHeight, greaterThan(0));
+      // Normalized relative to line bounds origin (x0, y0)
+      expect(strokes.first.first.every((v) => v >= 0), isTrue);
     });
   });
 
