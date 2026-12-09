@@ -12,6 +12,7 @@ import '../design/tokens.dart';
 import '../g0/bakeoff_probe.dart';
 import 'notebook_controller.dart';
 import 'eraser.dart';
+import 'page_nav.dart';
 import 'page_painters.dart';
 import 'pencil_input.dart';
 import 'page_zoom.dart';
@@ -20,10 +21,13 @@ import '../tutor_session/tutor_session.dart';
 
 /// The notebook page. Layout and controls follow docs/design/notebook-screen.md.
 class NotebookScreen extends StatefulWidget {
-  const NotebookScreen({super.key, required this.controller, required this.title, this.tutor});
+  const NotebookScreen({super.key, required this.controller, required this.title, this.tutor, this.pages});
 
   final NotebookController controller;
   final String title;
+
+  /// Page number and moves between pages, or null for a single page.
+  final PageNav? pages;
 
   /// The tutor for this page, or null when it is not set up on this device
   /// (no server, invite or signed content pack): Mark then says it is offline.
@@ -199,6 +203,13 @@ class _NotebookScreenState extends State<NotebookScreen> {
             Expanded(
               child: Stack(children: [
                 Positioned.fill(child: _PageCanvas(controller: c)),
+                if (widget.pages != null)
+                  Positioned(
+                    bottom: Tokens.gap,
+                    left: 0,
+                    right: 0,
+                    child: Center(child: PageNavBar(nav: widget.pages!)),
+                  ),
                 if (c.optionsFor != null)
                   Positioned(top: Tokens.gap, left: 0, right: 0, child: Center(child: ToolOptions(controller: c))),
               ]),
