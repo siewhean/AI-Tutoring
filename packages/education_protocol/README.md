@@ -17,8 +17,7 @@ Edit the schemas, then rerun the generator; a Python test fails if it is out of 
 Tests run the shared fixtures in `contracts/fixtures` (`envelope`, `stroke`, `evidence`, `verdict`,
 `pack_render`), so Python and Dart give the same result for each.
 
-Known differences, both stricter in Dart:
-
-* `format: date-time` is checked. Python's `jsonschema` skips it unless `rfc3339-validator` is installed.
-* A `pattern` ending in `$` does not match a trailing newline. Python's `re` does, so `"y\n"` passes as a
-  `var` param and `"abc\n"` as an id on the server.
+Python (`contracts/validate.py`) applies the same string rules as Dart: `format: date-time` is checked
+with the same RFC 3339 rule, and a `pattern`'s `$` matches only at the true end of the string, so
+`"y\n"` and `"abc\n"` are rejected on both sides. Fixtures named `*_trailing_newline` and
+`observed_at_*` cover this.

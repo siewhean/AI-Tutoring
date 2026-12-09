@@ -3,7 +3,17 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../design/tokens.dart';
 
 /// What the tutor is doing. The strip is hidden in [idle].
-enum TutorPhase { idle, reading, checking, speaking, yourTurn, unavailable }
+enum TutorPhase {
+  idle,
+  reading,
+  checking,
+  speaking,
+  yourTurn,
+
+  /// The tutor finished; its last words (or a notice) stay in the strip.
+  said,
+  unavailable,
+}
 
 /// The caption strip under the toolbar. It always says "AI tutor" first
 /// (HIG generative-ai.md: communicate where your app uses AI), names what is
@@ -30,6 +40,7 @@ class TutorCaption extends StatelessWidget {
         TutorPhase.checking => 'Checking each step',
         TutorPhase.speaking => '',
         TutorPhase.yourTurn => 'Your turn',
+        TutorPhase.said => '',
         TutorPhase.unavailable => 'The tutor is offline. Your notebook still works.',
       };
 

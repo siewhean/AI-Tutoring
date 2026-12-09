@@ -181,6 +181,10 @@ ENVELOPE_CASES = [
     ("card_missing_param", mutate(EXAMPLE, lambda d: d["actions"][0]["card"]["params"].pop("c")), "card_params"),
     ("card_extra_param", mutate(DIAGNOSE, lambda d: d["actions"][2]["card"]["params"].update(answer=5)), "card_params"),
     ("card_param_type", mutate(EXAMPLE, lambda d: d["actions"][0]["card"]["params"].update(v=7)), "card_params"),
+    # Patterns match the whole string: Python `$` alone would accept a trailing newline.
+    ("param_var_trailing_newline", mutate(EXAMPLE, lambda d: d["actions"][0]["card"]["params"].update(v="y\n")), "schema"),
+    ("target_id_trailing_newline", mutate(DIAGNOSE, lambda d: [a.update(target_id="line-b\n") for a in d["actions"][:2]]), "schema"),
+    ("pack_sha_trailing_newline", mutate(DIAGNOSE, lambda d: d.update(pack_sha256=PACK_SHA + "\n")), "schema"),
 ]
 
 STROKE = {
@@ -196,6 +200,8 @@ STROKE_CASES = [
     ("probe_student_on_ai_mark", mutate(STROKE, lambda s: s.update(layer="ai_mark")), "schema"),
     ("probe_ai_on_student_ink", mutate(STROKE, lambda s: s.update(author="ai", tool="generated")), "schema"),
     ("probe_point_outside_page", mutate(STROKE, lambda s: s["points"][1].update(x=5000)), "out_of_page"),
+    ("stroke_id_trailing_newline", mutate(STROKE, lambda s: s.update(stroke_id="s-1\n")), "schema"),
+    ("color_trailing_newline", mutate(STROKE, lambda s: s.update(color="#1C1C1E\n")), "schema"),
     ("probe_time_backwards", mutate(STROKE, lambda s: (s["points"][0].update(t_ms=50), s["points"][1].update(t_ms=0))), "time_order"),
 ]
 
@@ -215,6 +221,15 @@ EVIDENCE_CASES = [
     ("unknown_correction", mutate(EVIDENCE, lambda e: e.update(correction_of="e-0")), "unknown_correction"),
     ("independent_but_assisted", mutate(EVIDENCE, lambda e: e.update(assistance_count=2)), "schema"),
     ("ui_claimed_assistance", mutate(EVIDENCE, lambda e: e.update(assistance_source="ui")), "schema"),
+    # format date-time (RFC 3339), checked the same way in Python and Dart.
+    ("ok_observed_at_offset", mutate(EVIDENCE, lambda e: e.update(observed_at="2024-02-29T23:59:60.250+08:00")), "ok"),
+    ("observed_at_not_a_date", mutate(EVIDENCE, lambda e: e.update(observed_at="yesterday")), "schema"),
+    ("observed_at_no_zone", mutate(EVIDENCE, lambda e: e.update(observed_at="2026-12-07T04:00:00")), "schema"),
+    ("observed_at_feb_30", mutate(EVIDENCE, lambda e: e.update(observed_at="2026-02-30T04:00:00Z")), "schema"),
+    ("observed_at_feb_29_common_year", mutate(EVIDENCE, lambda e: e.update(observed_at="2026-02-29T04:00:00Z")), "schema"),
+    ("observed_at_hour_24", mutate(EVIDENCE, lambda e: e.update(observed_at="2026-12-07T24:00:00Z")), "schema"),
+    ("observed_at_trailing_newline", mutate(EVIDENCE, lambda e: e.update(observed_at="2026-12-07T04:00:00Z\n")), "schema"),
+    ("event_id_trailing_newline", mutate(EVIDENCE, lambda e: e.update(event_id="e-2\n")), "schema"),
 ]
 
 
@@ -231,6 +246,7 @@ VERDICT_CASES = [
     ("independent_but_assisted", mutate(TURN_RESPONSE, lambda r: r["verdict"].update(assistance_count=1)), "schema"),
     ("answer_field_added", mutate(TURN_RESPONSE, lambda r: r["verdict"].update(answer="5")), "schema"),
     ("ui_assistance_source", mutate(TURN_RESPONSE, lambda r: r["verdict"].update(assistance_source="ui")), "schema"),
+    ("verdict_id_trailing_newline", mutate(TURN_RESPONSE, lambda r: r["verdict"].update(verdict_id="v-9\n")), "schema"),
 ]
 
 

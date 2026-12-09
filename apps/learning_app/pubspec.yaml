@@ -17,11 +17,14 @@ dependencies:
     path: ../../packages/education_protocol
   universal_ink:
     path: ../../packages/universal_ink
+  handwriting_renderer:
+    path: ../../packages/handwriting_renderer
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
+  cryptography: ^2.7.0
 
 flutter:
   uses-material-design: true
