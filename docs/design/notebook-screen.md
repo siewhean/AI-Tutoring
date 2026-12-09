@@ -67,7 +67,7 @@ sizes`): the strip grows downward and wraps; it never truncates the tutor's ques
 ```
 Regular width (iPad portrait or landscape, full screen)
 +--------------------------------------------------------------------------+
-| < Notebooks   Linear equations, page 3 |  Pen  Eraser  Select | Undo Redo |  Hint  Ask  [ Mark ] |
+| < Notebooks   Linear equations, page 3 |  Pen  Eraser  Lasso | Undo Redo |  Hint  Ask  [ Mark ] |
 +--------------------------------------------------------------------------+
 |  (o) AI tutor   What made you choose addition here?        [Type reply] [Stop] |   <- caption strip, only while the tutor is active
 +--------------------------------------------------------------------------+
@@ -84,7 +84,7 @@ Regular width (iPad portrait or landscape, full screen)
 Compact width (Split View or Slide Over)
 +------------------------------------+
 | <  Page 3        Undo Redo  [Mark] |
-| Pen Eraser Select   Hint Ask  ...  |   <- second toolbar row; nothing is removed
+| Pen Eraser Lasso    Hint Ask  ...  |   <- second toolbar row; nothing is removed
 +------------------------------------+
 | (o) AI tutor  What made you ...    |
 | [Type reply] [Stop]                |
@@ -97,7 +97,7 @@ Decisions and their sources:
 | Decision | Source |
 | --- | --- |
 | Toolbar at the top edge, caption strip directly under it. Both hands write below and beside the line, so the top is the one edge neither hand covers. | `apple-pencil-and-scribble.md`: "Avoid placing controls in locations that may be obscured by either hand." |
-| Leading: back and title. Centre: pen, eraser, select question, undo, redo. Trailing: Hint, Ask, then Mark. | `toolbars.md`, the leading, centre and trailing placement rules. |
+| Leading: back and title. Centre: pen, eraser, lasso (whose menu sets the question), undo, redo. Trailing: Hint, Ask, then Mark. | `toolbars.md`, the leading, centre and trailing placement rules. |
 | Mark is the only prominent, tinted button and sits at the trailing end. Hint and Ask are plain. | `toolbars.md`: "Use the .prominent style for key actions ... Only specify one primary action, and put it on the trailing side of the toolbar." |
 | Toolbar symbols stay monochrome; indigo appears in the toolbar only on Mark. | `toolbars.md`: "Avoid applying a similar color to toolbar item labels and content layer backgrounds." |
 | Pencil marks the page the moment it touches; there is no "draw mode". A finger scrolls and zooms; a setting lets a finger draw. | `apple-pencil-and-scribble.md`: "Let people make a mark the moment Apple Pencil touches the screen", and "Let people choose when to switch between Apple Pencil and finger input." |

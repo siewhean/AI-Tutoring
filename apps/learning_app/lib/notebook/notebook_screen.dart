@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/physics.dart' show FrictionSimulation;
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:universal_ink/universal_ink.dart';
 
 import '../ai_writing/ai_stage_layer.dart';
@@ -14,7 +16,12 @@ import '../learning_progress/review_bank.dart';
 import '../learning_progress/review_queue.dart';
 import '../learning_progress/review_screen.dart';
 import 'notebook_controller.dart';
+import 'eraser.dart';
+import 'lasso.dart';
+import 'page_nav.dart';
 import 'page_painters.dart';
+import 'pencil_input.dart';
+import 'page_zoom.dart';
 import 'tutor_caption.dart';
 import '../tutor_session/tutor_session.dart';
 
@@ -27,10 +34,14 @@ class NotebookScreen extends StatefulWidget {
     this.tutor,
     this.reviewQueue,
     this.reviewBank,
+    this.pages,
   });
 
   final NotebookController controller;
   final String title;
+
+  /// Page number and moves between pages, or null for a single page.
+  final PageNav? pages;
 
   /// The tutor for this page, or null when it is not set up on this device
   /// (no server, invite or signed content pack): Mark then says it is offline.
@@ -314,7 +325,20 @@ class _NotebookScreenState extends State<NotebookScreen> {
             if (c.quarantinedOps > 0)
               const _Notice('Some recent changes on this page could not be restored. '
                   'They have been set aside, and the rest of your page is here.'),
-            Expanded(child: _PageCanvas(controller: c)),
+            Expanded(
+              child: Stack(children: [
+                Positioned.fill(child: _PageCanvas(controller: c)),
+                if (widget.pages != null)
+                  Positioned(
+                    bottom: Tokens.gap,
+                    left: 0,
+                    right: 0,
+                    child: Center(child: PageNavBar(nav: widget.pages!)),
+                  ),
+                if (c.optionsFor != null)
+                  Positioned(top: Tokens.gap, left: 0, right: 0, child: Center(child: ToolOptions(controller: c))),
+              ]),
+            ),
             if (BakeoffProbe.enabled) _ProbeFooter(),
           ],
         ),
@@ -389,13 +413,21 @@ class _Toolbar extends StatelessWidget {
     ]);
 
     final tools = Row(mainAxisSize: MainAxisSize.min, children: [
-      _IconButton(icon: CupertinoIcons.pencil, label: 'Pen', selected: c.tool == Tool.pen, onPressed: () => c.setTool(Tool.pen)),
-      _IconButton(glyph: const _EraserGlyph(), label: 'Eraser', selected: c.tool == Tool.eraser, onPressed: () => c.setTool(Tool.eraser)),
       _IconButton(
-          icon: CupertinoIcons.crop,
-          label: 'Select Question',
-          selected: c.tool == Tool.selectQuestion,
-          onPressed: () => c.setTool(Tool.selectQuestion)),
+          glyph: _PenGlyph(color: strokeColor(Tokens.penColorHex[c.penColor])),
+          label: 'Pen, ${Tokens.penColorNames[c.penColor]}, ${Tokens.sizeNames[c.penSize]}',
+          selected: c.tool == Tool.pen,
+          onPressed: () => c.tapTool(Tool.pen)),
+      _IconButton(
+          glyph: const _EraserGlyph(),
+          label: 'Eraser',
+          selected: c.tool == Tool.eraser,
+          onPressed: () => c.tapTool(Tool.eraser)),
+      _IconButton(
+          glyph: const _LassoGlyph(),
+          label: 'Lasso',
+          selected: c.tool == Tool.lasso,
+          onPressed: () => c.tapTool(Tool.lasso)),
       const SizedBox(width: Tokens.gapL),
       _IconButton(icon: CupertinoIcons.arrow_uturn_left, label: 'Undo', onPressed: c.canUndo ? c.undo : null),
       _IconButton(icon: CupertinoIcons.arrow_uturn_right, label: 'Redo', onPressed: c.canRedo ? c.redo : null),
@@ -528,16 +560,208 @@ class _PageCanvas extends StatefulWidget {
   State<_PageCanvas> createState() => _PageCanvasState();
 }
 
-class _PageCanvasState extends State<_PageCanvas> {
+class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderStateMixin {
   final _live = LiveStroke();
-  final Set<String> _pendingErase = {};
+  final Set<String> _pendingErase = {}; // whole-stroke mode
+  Map<String, List<List<InkPoint>>> _partial = const {}; // partial mode preview
+  final List<Offset> _erasePath = [];
+  final ValueNotifier<Offset?> _eraserAt = ValueNotifier(null);
   int _eraseVersion = 0;
   Duration? _strokeStart;
   int? _pointer;
-  Offset? _selStart, _selEnd;
+  // Lasso: drawing a loop, or moving or resizing the selection.
+  final ValueNotifier<List<Offset>> _loop = ValueNotifier(const []);
+  _LassoDrag _drag = _LassoDrag.none;
+  Offset _dragFrom = Offset.zero; // page units
+  Offset _anchor = Offset.zero; // resize anchor, page units
+  List<double>? _dragMatrix;
+  int _selVersion = 0;
   String _toolKind = 'stylus';
 
+  // Full-rate Pencil samples from iOS (pencil_input.dart) for the stroke in progress.
+  StreamSubscription<PencilEvent>? _pencilSub;
+  final List<PencilSample> _native = [];
+  List<PencilSample> _nativePredicted = const [];
+  bool _nativeDone = true;
+  Completer<void>? _nativeEnded;
+  PageTransform? _t; // fitted page then the student's zoom and scroll: what input sees
+
+  // Zoom and scroll by fingers (the Pencil always writes).
+  PageZoom _view = PageZoom.fit;
+  final Map<int, Offset> _touches = {};
+  PageZoom _gestureStart = PageZoom.fit;
+  Offset _focalStart = Offset.zero;
+  double _spanStart = 0;
+  Offset _lastFocal = Offset.zero;
+  Size _viewSize = Size.zero;
+  Rect _fittedPage = Rect.zero;
+
+  /// A contact this wide (points) is a resting palm or the side of a hand, never a finger.
+  static const double palmRadius = 35;
+
+  bool get _pinching => _touches.length >= 2;
+
+  // Momentum: after the fingers lift, the page keeps gliding and slows down, as in any iPad
+  // scroll view. Any new touch or Pencil-down stops it.
+  VelocityTracker _velocity = VelocityTracker.withKind(PointerDeviceKind.touch);
+  late final Ticker _flingTicker = createTicker(_flingTick);
+  FrictionSimulation? _flingX, _flingY;
+
+  /// UIScrollView's normal deceleration rate, as a per-second drag coefficient.
+  static const double _flingDrag = 0.135;
+  static const double _minFlingSpeed = 50; // points per second
+
+  void _startFling(Velocity v) {
+    final px = v.pixelsPerSecond;
+    if (px.distance < _minFlingSpeed) return;
+    _flingX = FrictionSimulation(_flingDrag, _view.pan.dx, px.dx);
+    _flingY = FrictionSimulation(_flingDrag, _view.pan.dy, px.dy);
+    _flingTicker
+      ..stop()
+      ..start();
+  }
+
+  void _stopFling() {
+    if (_flingTicker.isActive) _flingTicker.stop();
+  }
+
+  void _flingTick(Duration elapsed) {
+    final t = elapsed.inMicroseconds / 1e6;
+    final fx = _flingX!, fy = _flingY!;
+    final next = PageZoom(_view.zoom, Offset(fx.x(t), fy.x(t))).clamped(_viewSize, _fittedPage);
+    final stuck = t > 0.05 && next == _view; // pinned at an edge, or stopped
+    setState(() => _view = next);
+    if ((fx.isDone(t) && fy.isDone(t)) || stuck) _stopFling();
+  }
+
+  /// A fresh velocity history: the focal point jumps when a finger is added or lifted.
+  void _resetVelocity() => _velocity = VelocityTracker.withKind(PointerDeviceKind.touch);
+
+  Offset get _focal {
+    var sum = Offset.zero;
+    for (final p in _touches.values) {
+      sum += p;
+    }
+    return sum / _touches.length.toDouble();
+  }
+
+  double get _span {
+    final f = _focal;
+    var sum = 0.0;
+    for (final p in _touches.values) {
+      sum += (p - f).distance;
+    }
+    return sum / _touches.length;
+  }
+
+  void _rebaseline() {
+    if (_touches.isEmpty) return;
+    _resetVelocity();
+    _gestureStart = _view;
+    _focalStart = _lastFocal = _focal;
+    _spanStart = _span;
+  }
+
+  /// Fingers that do not draw scroll (one finger) or zoom and scroll (two). Returns true when
+  /// the event was a navigation touch.
+  bool _navDown(PointerDownEvent e) {
+    if (e.kind != PointerDeviceKind.touch || _accepts(e)) return false;
+    if (_pointer != null) return true; // the Pencil is writing: a touch now is the hand
+    if (e.radiusMajor > palmRadius) return true;
+    _stopFling();
+    _touches[e.pointer] = e.localPosition;
+    _rebaseline();
+    _velocity.addPosition(e.timeStamp, _focal);
+    return true;
+  }
+
+  bool _navMove(PointerMoveEvent e) {
+    if (!_touches.containsKey(e.pointer)) return false;
+    _touches[e.pointer] = e.localPosition;
+    final focal = _focal;
+    final next = _pinching
+        ? PageZoom.pinch(_gestureStart, _focalStart, focal, _spanStart > 0 ? _span / _spanStart : 1)
+        : _view.panBy(focal - _lastFocal);
+    _lastFocal = focal;
+    _velocity.addPosition(e.timeStamp, focal);
+    final v = next.clamped(_viewSize, _fittedPage);
+    if (v != _view) setState(() => _view = v);
+    return true;
+  }
+
+  bool _navEnd(PointerEvent e) {
+    if (_touches.remove(e.pointer) == null) return false;
+    if (_touches.isEmpty) {
+      final v = _view.snapped(_viewSize, _fittedPage);
+      setState(() => _view = v);
+      if (e is PointerUpEvent) _startFling(_velocity.getVelocity());
+    } else {
+      setState(_rebaseline);
+    }
+    return true;
+  }
+
   NotebookController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    if (PencilInput.hiResEnabled) _pencilSub = PencilInput.instance.events.listen(_onPencil);
+  }
+
+  @override
+  void dispose() {
+    _pencilSub?.cancel();
+    _eraserAt.dispose();
+    _loop.dispose();
+    _flingTicker.dispose();
+    super.dispose();
+  }
+
+  void _onPencil(PencilEvent e) {
+    switch (e) {
+      case PencilDoubleTap(:final action):
+        c.pencilDoubleTap(action);
+      case PencilSamples(:final phase, :final coalesced, :final predicted):
+        if (phase == 'began') {
+          _native.clear();
+          _nativeDone = false;
+        }
+        _native.addAll(coalesced);
+        _nativePredicted = predicted;
+        if (phase == 'ended' || phase == 'cancelled') {
+          _nativeDone = true;
+          _nativePredicted = const [];
+          _nativeEnded?.complete();
+          _nativeEnded = null;
+        }
+        if (_pointer != null && c.tool == Tool.pen && _toolKind == 'stylus') _showNative();
+    }
+  }
+
+  /// Native samples for the current stroke in page units, or null when there are too few to
+  /// be better than Flutter's own events (another platform, or the plugin is off).
+  List<InkPoint>? _nativePoints(List<PencilSample> samples) {
+    final t = _t, start = _strokeStart;
+    final box = context.findRenderObject() as RenderBox?;
+    if (t == null || start == null || box == null || !box.hasSize) return null;
+    final startUs = start.inMicroseconds.toDouble();
+    return [
+      for (final s in samples)
+        if (s.timeUs >= startUs - 4000)
+          () {
+            final p = t.toPage(box.globalToLocal(Offset(s.x, s.y)));
+            return InkPoint(p.dx, p.dy, math.max(0, ((s.timeUs - startUs) / 1000).round()),
+                pressure: s.force, tiltRad: s.tilt, azimuthRad: s.azimuth);
+          }(),
+    ];
+  }
+
+  void _showNative() {
+    final pts = _nativePoints(_native);
+    if (pts == null || pts.length < 2) return;
+    _live.replace(pts, _nativePoints(_nativePredicted) ?? const []);
+  }
 
   bool _accepts(PointerEvent e) =>
       e.kind == PointerDeviceKind.stylus ||
@@ -548,17 +772,22 @@ class _PageCanvasState extends State<_PageCanvas> {
   InkPoint _point(PointerEvent e, PageTransform t) {
     final p = t.toPage(e.localPosition);
     final hasPressure = e.pressureMax > e.pressureMin;
-    final double? pressure =
-        hasPressure ? ((e.pressure - e.pressureMin) / (e.pressureMax - e.pressureMin)).clamp(0.0, 1.0).toDouble() : null;
+    final double? pressure = hasPressure
+        ? ((e.pressure - e.pressureMin) / (e.pressureMax - e.pressureMin)).clamp(0.0, 1.0).toDouble()
+        : null;
     final double? tilt = e.kind == PointerDeviceKind.stylus ? e.tilt.clamp(0.0, 1.571).toDouble() : null;
-    final double? azimuth =
-        e.kind == PointerDeviceKind.stylus ? ((e.orientation + 2 * math.pi) % (2 * math.pi)).clamp(0.0, 6.284).toDouble() : null;
+    final double? azimuth = e.kind == PointerDeviceKind.stylus
+        ? ((e.orientation + 2 * math.pi) % (2 * math.pi)).clamp(0.0, 6.284).toDouble()
+        : null;
     return InkPoint(p.dx, p.dy, (e.timeStamp - _strokeStart!).inMilliseconds,
         pressure: pressure, tiltRad: tilt, azimuthRad: azimuth);
   }
 
   void _down(PointerDownEvent e, PageTransform t) {
+    if (_navDown(e)) return;
     if (_pointer != null || !_accepts(e)) return;
+    if (_touches.isNotEmpty) setState(_touches.clear); // a palm that landed first stops scrolling
+    c.closeOptions();
     _pointer = e.pointer;
     _strokeStart = e.timeStamp;
     _toolKind = switch (e.kind) {
@@ -573,77 +802,206 @@ class _PageCanvasState extends State<_PageCanvas> {
         _live.add(_point(e, t));
       case Tool.eraser:
         _erase(e, t);
-      case Tool.selectQuestion:
-        setState(() => _selStart = _selEnd = t.toPage(e.localPosition));
+      case Tool.lasso:
+        _lassoDown(e, t);
     }
   }
 
   void _move(PointerMoveEvent e, PageTransform t) {
+    if (_navMove(e)) return;
     if (e.pointer != _pointer) return;
     BakeoffProbe.instance.move(e);
     switch (c.tool) {
       case Tool.pen:
-        _live.add(_point(e, t));
+        if (_toolKind == 'stylus' && !_nativeDone && _native.length >= 2) {
+          _showNative(); // 240 Hz samples already cover this frame
+        } else {
+          _live.add(_point(e, t));
+        }
       case Tool.eraser:
         _erase(e, t);
-      case Tool.selectQuestion:
-        setState(() => _selEnd = t.toPage(e.localPosition));
+      case Tool.lasso:
+        _lassoMove(e, t);
     }
   }
 
   Future<void> _up(PointerEvent e) async {
+    if (_navEnd(e)) return;
     if (e.pointer != _pointer) return;
     _pointer = null;
     BakeoffProbe.instance.up();
     switch (c.tool) {
       case Tool.pen:
-        await c.commitStroke(_live.take(), tool: _toolKind);
+        var points = _live.take();
+        if (_toolKind == 'stylus' && _native.isNotEmpty) {
+          // The native "ended" batch can land just after Flutter's pointer up.
+          if (!_nativeDone) {
+            final done = _nativeEnded ??= Completer<void>();
+            await done.future.timeout(const Duration(milliseconds: 60), onTimeout: () {});
+          }
+          final hi = _nativePoints(_native);
+          if (hi != null && hi.length >= points.length) points = hi;
+          _native.clear();
+        }
+        await c.commitStroke(points, tool: _toolKind);
       case Tool.eraser:
         final ids = Set.of(_pendingErase);
-        _pendingErase.clear();
-        _eraseVersion++;
-        await c.eraseStrokes(ids);
-      case Tool.selectQuestion:
-        final a = _selStart, b = _selEnd;
-        setState(() => _selStart = _selEnd = null);
-        if (a != null && b != null && (a - b).distance > 12) {
-          double clampX(double v) => v.clamp(0.0, Tokens.pageWidth).toDouble();
-          double clampY(double v) => v.clamp(0.0, Tokens.pageHeight).toDouble();
-          await c.setQuestionRegion(Region(clampX(math.min(a.dx, b.dx)), clampY(math.min(a.dy, b.dy)),
-              clampX(math.max(a.dx, b.dx)), clampY(math.max(a.dy, b.dy))));
+        final partial = _partial;
+        setState(() {
+          _pendingErase.clear();
+          _partial = const {};
+          _erasePath.clear();
+          _eraseVersion++;
+        });
+        _eraserAt.value = null;
+        if (c.eraserMode == EraserMode.whole) {
+          await c.eraseStrokes(ids);
+        } else {
+          await c.commitPartialErase(partial);
         }
+      case Tool.lasso:
+        await _lassoUp();
     }
   }
 
   void _cancel(PointerCancelEvent e) {
+    if (_navEnd(e)) return;
     if (e.pointer != _pointer) return;
     _pointer = null;
     _live.take(); // a cancelled touch leaves no ink
+    _native.clear();
     _pendingErase.clear();
+    _partial = const {};
+    _erasePath.clear();
+    _eraserAt.value = null;
     _eraseVersion++;
-    setState(() => _selStart = _selEnd = null);
+    _loop.value = const [];
+    setState(() {
+      _drag = _LassoDrag.none;
+      _dragMatrix = null;
+      _selVersion++;
+    });
+  }
+
+  // ---- Lasso ------------------------------------------------------------------------------
+
+  void _lassoDown(PointerEvent e, PageTransform t) {
+    final p = t.toPage(e.localPosition);
+    final box = selectionBox(c.page, c.selection, null);
+    if (box != null) {
+      final handle = t.toScreen(box.right, box.bottom);
+      if ((handle - e.localPosition).distance <= 22) {
+        final pts = Lasso.pointBounds(c.selectedStrokes)!;
+        setState(() {
+          _drag = _LassoDrag.resize;
+          _anchor = pts.topLeft;
+          _dragFrom = p;
+        });
+        return;
+      }
+      if (box.contains(p)) {
+        setState(() {
+          _drag = _LassoDrag.move;
+          _dragFrom = p;
+        });
+        return;
+      }
+    }
+    c.clearSelection();
+    _drag = _LassoDrag.loop;
+    _loop.value = [p];
+  }
+
+  void _lassoMove(PointerEvent e, PageTransform t) {
+    final p = t.toPage(e.localPosition);
+    switch (_drag) {
+      case _LassoDrag.loop:
+        _loop.value = [..._loop.value, p];
+      case _LassoDrag.move:
+        final pts = Lasso.pointBounds(c.selectedStrokes);
+        if (pts == null) return;
+        final d = Lasso.clampMove(pts, p - _dragFrom, Tokens.pageWidth, Tokens.pageHeight);
+        setState(() {
+          _dragMatrix = Lasso.translate(d);
+          _selVersion++;
+        });
+      case _LassoDrag.resize:
+        final pts = Lasso.pointBounds(c.selectedStrokes);
+        if (pts == null) return;
+        final from = _dragFrom - _anchor, now = p - _anchor;
+        final len2 = from.dx * from.dx + from.dy * from.dy;
+        if (len2 < 1) return;
+        final scale = (now.dx * from.dx + now.dy * from.dy) / len2;
+        final sc = Lasso.clampScale(pts, _anchor, scale, Tokens.pageWidth, Tokens.pageHeight);
+        setState(() {
+          _dragMatrix = Lasso.scaleAbout(_anchor, sc);
+          _selVersion++;
+        });
+      case _LassoDrag.none:
+        break;
+    }
+  }
+
+  Future<void> _lassoUp() async {
+    final drag = _drag, m = _dragMatrix;
+    _drag = _LassoDrag.none;
+    switch (drag) {
+      case _LassoDrag.loop:
+        final loop = _loop.value;
+        _loop.value = const [];
+        c.select(Lasso.pick(c.page.strokes.values, loop));
+      case _LassoDrag.move:
+        if (m != null) await c.moveSelection(Offset(m[4], m[5]));
+      case _LassoDrag.resize:
+        if (m != null) await c.scaleSelection(_anchor, m[0]);
+      case _LassoDrag.none:
+        break;
+    }
+    if (!mounted) return;
+    setState(() {
+      _dragMatrix = null;
+      _selVersion++;
+    });
   }
 
   void _erase(PointerEvent e, PageTransform t) {
     final p = t.toPage(e.localPosition);
-    final hits = c.hitTest(p.dx, p.dy, radius: 10);
-    if (hits.any((h) => !_pendingErase.contains(h))) {
-      setState(() {
-        _pendingErase.addAll(hits);
-        _eraseVersion++;
-      });
+    _erasePath.add(p);
+    _eraserAt.value = p;
+    final r = c.eraserRadius;
+    final seg = _erasePath.length < 2 ? [p] : _erasePath.sublist(_erasePath.length - 2);
+    // Strokes the newest segment touches; only these can change this move.
+    final touched = <String>[
+      for (final s in c.page.strokes.values)
+        if (s.layer == InkLayer.studentInk && PartialErase.touches(s.points, s.width, seg, r)) s.strokeId,
+    ];
+    if (c.eraserMode == EraserMode.whole) {
+      if (touched.any((h) => !_pendingErase.contains(h))) {
+        setState(() {
+          _pendingErase.addAll(touched);
+          _eraseVersion++;
+        });
+      }
+      return;
     }
+    if (touched.isEmpty) return;
+    final again = c.partialEraseResult(_erasePath, r, only: {..._partial.keys, ...touched});
+    setState(() {
+      _partial = again;
+      _eraseVersion++;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, box) {
-      final size = Size(box.maxWidth, box.maxHeight);
-      final t = PageTransform.fit(size);
-      final selection = (_selStart != null && _selEnd != null)
-          ? Region(math.min(_selStart!.dx, _selEnd!.dx), math.min(_selStart!.dy, _selEnd!.dy),
-              math.max(_selStart!.dx, _selEnd!.dx), math.max(_selStart!.dy, _selEnd!.dy))
-          : c.questionRegion;
+    return LayoutBuilder(builder: (context, constraints) {
+      final size = Size(constraints.maxWidth, constraints.maxHeight);
+      final fitted = PageTransform.fit(size);
+      _viewSize = size;
+      _fittedPage = fitted.pageRect();
+      final t = _t = _view.compose(fitted);
+      final selected = c.selection;
+      final box = selectionBox(c.page, selected, _dragMatrix);
       return Semantics(
         label: 'Notebook page. ${c.page.strokes.length} strokes. ${c.lines.liveLines().length} lines.',
         child: Listener(
@@ -652,31 +1010,101 @@ class _PageCanvasState extends State<_PageCanvas> {
           onPointerMove: (e) => _move(e, t),
           onPointerUp: _up,
           onPointerCancel: _cancel,
-          child: Stack(fit: StackFit.expand, children: [
-            RepaintBoundary(
-              child: CustomPaint(
-                painter: CommittedInkPainter(
-                  page: c.page,
-                  revision: c.revision,
-                  paper: Tokens.paper(context),
-                  rule: Tokens.rule(context),
-                  pendingErase: _pendingErase,
-                  eraseVersion: _eraseVersion,
-                  lines: c.showLines ? c.markLines() : null,
-                  region: selection,
-                  showTutorInk: c.showTutorInk,
-                ),
+          child: ClipRect(
+            child: Stack(fit: StackFit.expand, children: [
+              Transform(
+                transform: _view.matrix,
+                child: Stack(fit: StackFit.expand, children: [
+                  RepaintBoundary(
+                    child: CustomPaint(
+                      painter: CommittedInkPainter(
+                        page: c.page,
+                        revision: c.revision,
+                        paper: Tokens.paper(context),
+                        rule: Tokens.rule(context),
+                        pendingErase: _pendingErase,
+                        partialPreview: _partial,
+                        eraseVersion: _eraseVersion,
+                        lines: c.showLines ? c.markLines() : null,
+                        region: c.questionRegion,
+                        showTutorInk: c.showTutorInk,
+                        selection: selected,
+                        selectionMatrix: _dragMatrix,
+                        selectionVersion: _selVersion + c.revision,
+                      ),
+                    ),
+                  ),
+                  if (c.showTutorInk) AiStageLayer(stage: c.stage),
+                  RepaintBoundary(
+                      child: CustomPaint(
+                          painter: LiveStrokePainter(_live, strokeColor(Tokens.penColorHex[c.penColor]),
+                              width: Tokens.penWidths[c.penSize]))),
+                  if (c.tool == Tool.lasso) IgnorePointer(child: CustomPaint(painter: LassoLoopPainter(_loop))),
+                  if (c.tool == Tool.eraser)
+                    IgnorePointer(
+                        child: CustomPaint(
+                            painter: EraserCursorPainter(
+                                _eraserAt, c.eraserRadius, CupertinoColors.secondaryLabel.resolveFrom(context)))),
+                ]),
               ),
-            ),
-            if (c.showTutorInk) AiStageLayer(stage: c.stage),
-            RepaintBoundary(child: CustomPaint(painter: LiveStrokePainter(_live, Tokens.studentInk))),
-          ]),
+              if (box != null && _drag == _LassoDrag.none && c.tool == Tool.lasso)
+                _SelectionActions.positioned(controller: c, box: box, t: t, view: size),
+              // Shown while pinching and whenever the page is not at 100%; tap it to go back.
+              if (_pinching || _view.zoom != 1)
+                Positioned(
+                  top: Tokens.gap,
+                  right: Tokens.gap,
+                  child: _ZoomBadge(
+                    zoom: _view.zoom,
+                    onReset: _pinching
+                        ? null
+                        : () {
+                            _stopFling();
+                            setState(() => _view = PageZoom.fit);
+                          },
+                  ),
+                ),
+            ]),
+          ),
         ),
       );
     });
   }
 }
 
+/// The zoom level while pinching, so the student knows when the page is back at 100%.
+class _ZoomBadge extends StatelessWidget {
+  const _ZoomBadge({required this.zoom, this.onReset});
+  final double zoom;
+  final VoidCallback? onReset;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: onReset != null,
+        label: 'Zoom ${(zoom * 100).round()} percent${onReset != null ? '. Double tap to fit the page' : ''}',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onReset,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: Tokens.minTarget, minHeight: Tokens.minTarget),
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+                  borderRadius: BorderRadius.circular(10),
+                  boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 8, offset: Offset(0, 2))],
+                ),
+                child: ExcludeSemantics(
+                  child: Text('${(zoom * 100).round()}%',
+                      style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+}
 
 /// A simple eraser symbol drawn in the current icon colour (CupertinoIcons has none).
 class _EraserGlyph extends StatelessWidget {
@@ -685,7 +1113,8 @@ class _EraserGlyph extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = IconTheme.of(context);
-    return CustomPaint(size: Size.square(theme.size ?? 24), painter: _EraserPainter(theme.color ?? const Color(0xFF000000)));
+    return CustomPaint(
+        size: Size.square(theme.size ?? 24), painter: _EraserPainter(theme.color ?? const Color(0xFF000000)));
   }
 }
 
@@ -704,7 +1133,8 @@ class _EraserPainter extends CustomPainter {
     canvas.save();
     canvas.translate(12 * s, 11 * s);
     canvas.rotate(-math.pi / 4);
-    final body = RRect.fromRectAndRadius(Rect.fromCenter(center: Offset.zero, width: 16 * s, height: 8 * s), Radius.circular(2 * s));
+    final body = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset.zero, width: 16 * s, height: 8 * s), Radius.circular(2 * s));
     canvas.drawRRect(body, paint);
     canvas.drawLine(Offset(-2 * s, -4 * s), Offset(-2 * s, 4 * s), paint);
     canvas.restore();
@@ -713,4 +1143,256 @@ class _EraserPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_EraserPainter old) => old.color != color;
+}
+
+/// The pen symbol with a dot in the current ink colour, so the colour shows without opening
+/// the options.
+class _PenGlyph extends StatelessWidget {
+  const _PenGlyph({required this.color});
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.square(
+      dimension: 24,
+      child: Stack(clipBehavior: Clip.none, children: [
+        const Icon(CupertinoIcons.pencil),
+        Positioned(
+          right: -3,
+          bottom: -3,
+          child: Container(
+            width: 9,
+            height: 9,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: Border.all(color: CupertinoColors.systemBackground.resolveFrom(context), width: 1.5),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Options for the active pen or eraser, opened by tapping it again. Three colours and three
+/// sizes for the pen; mode and three sizes for the eraser. Every choice is a 44 point target
+/// and is named for VoiceOver.
+class ToolOptions extends StatelessWidget {
+  const ToolOptions({super.key, required this.controller});
+  final NotebookController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final label = CupertinoColors.label.resolveFrom(context);
+    final selectedRing = CupertinoColors.systemBlue.resolveFrom(context);
+
+    Widget choice({required String name, required bool selected, required VoidCallback onTap, required Widget child}) =>
+        Semantics(
+          button: true,
+          selected: selected,
+          label: name,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: SizedBox.square(
+              dimension: Tokens.minTarget,
+              child: Center(
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: selected ? selectedRing : const Color(0x00000000), width: 2),
+                  ),
+                  child: Center(child: ExcludeSemantics(child: child)),
+                ),
+              ),
+            ),
+          ),
+        );
+
+    Widget sizeDots(int selected, void Function(int) set, {required List<double> diameters, Color? fill}) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < 3; i++)
+              choice(
+                name: Tokens.sizeNames[i],
+                selected: selected == i,
+                onTap: () => set(i),
+                child: Container(
+                  width: diameters[i],
+                  height: diameters[i],
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: fill,
+                    border: fill == null ? Border.all(color: label, width: 1.5) : null,
+                  ),
+                ),
+              ),
+          ],
+        );
+
+    final List<Widget> rows;
+    if (c.optionsFor == Tool.pen) {
+      rows = [
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          for (var i = 0; i < Tokens.penColorHex.length; i++)
+            choice(
+              name: Tokens.penColorNames[i],
+              selected: c.penColor == i,
+              onTap: () => c.setPenColor(i),
+              child: Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(Tokens.penColorHex[i])),
+              ),
+            ),
+          const SizedBox(width: Tokens.gap),
+          sizeDots(c.penSize, c.setPenSize,
+              diameters: [for (final w in Tokens.penWidths) w * 2.4],
+              fill: strokeColor(Tokens.penColorHex[c.penColor])),
+        ]),
+      ];
+    } else {
+      rows = [
+        CupertinoSlidingSegmentedControl<EraserMode>(
+          groupValue: c.eraserMode,
+          onValueChanged: (m) {
+            if (m != null) c.setEraserMode(m);
+          },
+          children: const {
+            EraserMode.partial: Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('Part of stroke')),
+            EraserMode.whole: Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('Whole stroke')),
+          },
+        ),
+        const SizedBox(height: Tokens.gap),
+        sizeDots(c.eraserSize, c.setEraserSize, diameters: const [8, 14, 22]),
+      ];
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(Tokens.gap),
+      decoration: BoxDecoration(
+        color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 4))],
+      ),
+      child: Column(mainAxisSize: MainAxisSize.min, children: rows),
+    );
+  }
+}
+
+enum _LassoDrag { none, loop, move, resize }
+
+/// Actions for the lasso selection, floating just above it (or below when there is no room).
+class _SelectionActions extends StatelessWidget {
+  const _SelectionActions({required this.controller});
+  final NotebookController controller;
+
+  static const double width = 360, height = 52;
+
+  static Widget positioned(
+      {required NotebookController controller, required Rect box, required PageTransform t, required Size view}) {
+    final top = t.toScreen(box.left, box.top), bottom = t.toScreen(box.right, box.bottom);
+    final left = ((top.dx + bottom.dx) / 2 - width / 2).clamp(8.0, math.max(8.0, view.width - width - 8)).toDouble();
+    var y = top.dy - height - 10;
+    if (y < 8) y = math.min(bottom.dy + 10, view.height - height - 8);
+    return Positioned(left: left, top: y, child: _SelectionActions(controller: controller));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final label = CupertinoColors.label.resolveFrom(context);
+    Widget action(String name, IconData icon, Future<void> Function() run) => Semantics(
+          button: true,
+          label: name,
+          child: CupertinoButton(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+            onPressed: run,
+            child: ExcludeSemantics(child: Icon(icon, color: label, size: 22)),
+          ),
+        );
+    return Container(
+      height: height,
+      decoration: BoxDecoration(
+        color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 4))],
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        CupertinoButton(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+          onPressed: c.setQuestionFromSelection,
+          child: Text('Set as Question', style: TextStyle(color: Tokens.tutorAccent.resolveFrom(context))),
+        ),
+        action('Duplicate', CupertinoIcons.plus_square_on_square, c.duplicateSelection),
+        action('Delete', CupertinoIcons.trash, c.deleteSelection),
+        for (var i = 0; i < Tokens.penColorHex.length; i++)
+          Semantics(
+            button: true,
+            label: 'Make ${Tokens.penColorNames[i]}',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => c.recolorSelection(Tokens.penColorHex[i]),
+              child: SizedBox(
+                width: 36,
+                height: Tokens.minTarget,
+                child: Center(
+                  child: Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(Tokens.penColorHex[i])),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+/// A dashed loop with a small tail: the lasso symbol (CupertinoIcons has none that fits).
+class _LassoGlyph extends StatelessWidget {
+  const _LassoGlyph();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = IconTheme.of(context);
+    return CustomPaint(size: Size.square(theme.size ?? 24), painter: _LassoPainter(theme.color ?? const Color(0xFF000000)));
+  }
+}
+
+class _LassoPainter extends CustomPainter {
+  _LassoPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 24;
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8 * s
+      ..strokeCap = StrokeCap.round;
+    final oval = Rect.fromLTWH(3 * s, 4 * s, 18 * s, 12 * s);
+    const dashes = 10;
+    for (var i = 0; i < dashes; i++) {
+      final a = i * 2 * math.pi / dashes;
+      canvas.drawArc(oval, a, math.pi / dashes, false, paint);
+    }
+    final tail = Path()
+      ..moveTo(9 * s, 15.5 * s)
+      ..quadraticBezierTo(7 * s, 19 * s, 10 * s, 21 * s);
+    canvas.drawPath(tail, paint);
+  }
+
+  @override
+  bool shouldRepaint(_LassoPainter old) => old.color != color;
 }

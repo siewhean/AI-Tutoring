@@ -7,6 +7,7 @@ import 'learning_progress/review_bank.dart';
 import 'learning_progress/review_queue.dart';
 import 'notebook/notebook_controller.dart';
 import 'notebook/notebook_screen.dart';
+import 'notebook/page_nav.dart';
 import 'tutor_session/tutor_session.dart';
 import 'tutor_session/tutor_setup.dart';
 
@@ -34,20 +35,54 @@ class _Home extends StatefulWidget {
 }
 
 class _HomeState extends State<_Home> {
-  late final Future<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)> _controller = _open();
+  // Pages are files p1.jsonl, p2.jsonl, ... in the notebooks folder; each has its own
+  // operation log, progress store, and tutor session.
+  int _page = 1;
+  int _count = 1;
+  late Future<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)> _current = _start();
 
-  Future<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)> _open() async {
-    final dir = await getApplicationDocumentsDirectory();
-    final c = await NotebookController.open(File('${dir.path}/notebooks/p1.jsonl'));
-    final (store, queue, bank) = await TutorSetup.openProgress(dir);
-    final tutor = await TutorSetup.open(c, dir, evidenceStore: store, reviewQueue: queue);
+  Future<Directory> _docs() => getApplicationDocumentsDirectory();
+
+  Future<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)> _start() async {
+    final dir = Directory('${(await _docs()).path}/notebooks');
+    if (await dir.exists()) {
+      final numbers = [
+        for (final f in dir.listSync().whereType<File>())
+          int.tryParse(RegExp(r'p(\d+)\.jsonl$').firstMatch(f.path)?.group(1) ?? ''),
+      ].whereType<int>();
+      if (numbers.isNotEmpty) _count = numbers.reduce((a, b) => a > b ? a : b);
+    }
+    return _open(_page);
+  }
+
+  Future<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)> _open(int n) async {
+    final docs = await _docs();
+    final c = await NotebookController.open(File('${docs.path}/notebooks/p$n.jsonl'), pageId: 'p$n');
+    final (store, queue, bank) = await TutorSetup.openProgress(docs);
+    final tutor = await TutorSetup.open(c, docs, evidenceStore: store, reviewQueue: queue);
     return (c, tutor, queue, bank);
+  }
+
+  /// Opens page [n] and closes the one being left once its screen is gone.
+  Future<void> _go(int n) async {
+    final old = _current;
+    setState(() {
+      _page = n;
+      if (n > _count) _count = n;
+      _current = _open(n);
+    });
+    final (c, tutor, _, _) = await old;
+    tutor?.stop();
+    await WidgetsBinding.instance.endOfFrame;
+    tutor?.dispose();
+    await c.close();
+    c.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)>(
-      future: _controller,
+      future: _current,
       builder: (context, snap) {
         if (snap.hasError) {
           return CupertinoPageScaffold(
@@ -60,14 +95,24 @@ class _HomeState extends State<_Home> {
             ),
           );
         }
-        if (!snap.hasData) return const CupertinoPageScaffold(child: Center(child: CupertinoActivityIndicator()));
+        if (!snap.hasData || snap.connectionState != ConnectionState.done) {
+          return const CupertinoPageScaffold(child: Center(child: CupertinoActivityIndicator()));
+        }
         final (controller, tutor, reviewQueue, reviewBank) = snap.data!;
         return NotebookScreen(
+          key: ValueKey(_page),
           controller: controller,
           tutor: tutor,
           reviewQueue: reviewQueue,
           reviewBank: reviewBank,
-          title: 'Linear equations, page 1',
+          title: 'Linear equations, page $_page',
+          pages: PageNav(
+            number: _page,
+            count: _count,
+            onPrevious: () => _go(_page - 1),
+            onNext: () => _go(_page + 1),
+            onAdd: () => _go(_count + 1),
+          ),
         );
       },
     );

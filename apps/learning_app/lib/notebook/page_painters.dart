@@ -1,7 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:universal_ink/universal_ink.dart';
 
 import '../design/tokens.dart';
+import 'stroke_outline.dart';
 
 /// Maps page units to widget pixels: the page is scaled to fit and centred.
 class PageTransform {
@@ -23,24 +26,36 @@ class PageTransform {
   Rect pageRect() => Rect.fromLTWH(offset.dx, offset.dy, Tokens.pageWidth * scale, Tokens.pageHeight * scale);
 }
 
-void _paintStroke(Canvas canvas, PageTransform t, List<InkPoint> pts, Color color, double width, {double opacity = 1}) {
-  final paint = Paint()
-    ..color = color.withAlpha((opacity * 255).round())
-    ..strokeCap = StrokeCap.round
-    ..strokeJoin = StrokeJoin.round
-    ..style = PaintingStyle.stroke;
-  if (pts.length == 1) {
-    paint.style = PaintingStyle.fill;
-    canvas.drawCircle(t.toScreen(pts.first.x, pts.first.y), width * t.scale / 2, paint);
-    return;
+/// Smoothed outlines of committed strokes, built once per stroke object. Strokes are
+/// immutable, so the cache never goes stale; an Expando lets erased strokes be collected.
+final Expando<Path> _outlineCache = Expando<Path>('strokeOutline');
+
+Path _outlineOf(Stroke s) => _outlineCache[s] ??= StrokeOutline.path(s.points, s.width);
+
+final Map<String, Color> _colorCache = {};
+
+/// A stroke's stored "#RRGGBB" colour; anything unreadable draws in the default ink.
+Color strokeColor(String hex) => _colorCache[hex] ??= () {
+      final v = hex.length == 7 && hex.startsWith('#') ? int.tryParse(hex.substring(1), radix: 16) : null;
+      return v == null ? Tokens.studentInk : Color(0xFF000000 | v);
+    }();
+
+/// Draws a page-unit path through the page transform.
+void _fillInPage(Canvas canvas, PageTransform t, Path path, Color color, {double opacity = 1, List<double>? m}) {
+  canvas.save();
+  canvas.translate(t.offset.dx, t.offset.dy);
+  canvas.scale(t.scale);
+  if (m != null) {
+    // Affine [a, b, c, d, tx, ty] in page units, as in a transform operation.
+    canvas.transform(Float64List.fromList([m[0], m[1], 0, 0, m[2], m[3], 0, 0, 0, 0, 1, 0, m[4], m[5], 0, 1]));
   }
-  for (var i = 1; i < pts.length; i++) {
-    final a = pts[i - 1], b = pts[i];
-    // Pressure changes width a little; with no pressure data the nominal width is used.
-    final p = ((a.pressure ?? 0.5) + (b.pressure ?? 0.5)) / 2;
-    paint.strokeWidth = width * t.scale * (0.7 + 0.6 * p);
-    canvas.drawLine(t.toScreen(a.x, a.y), t.toScreen(b.x, b.y), paint);
-  }
+  canvas.drawPath(
+      path,
+      Paint()
+        ..color = color.withAlpha((opacity * 255).round())
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true);
+  canvas.restore();
 }
 
 /// Paper, rules, margin line and every committed stroke. Repaints only when the
@@ -52,9 +67,13 @@ class CommittedInkPainter extends CustomPainter {
     required this.paper,
     required this.rule,
     required this.pendingErase,
+    this.partialPreview = const {},
     required this.eraseVersion,
     required this.lines,
     required this.region,
+    this.selection = const {},
+    this.selectionMatrix,
+    this.selectionVersion = 0,
     this.showTutorInk = true,
   });
 
@@ -63,10 +82,19 @@ class CommittedInkPainter extends CustomPainter {
   final Color paper;
   final Color rule;
   final Set<String> pendingErase;
-  final int eraseVersion; // bumps whenever pendingErase changes
+
+  /// During a partial erase: what is left of each touched stroke, drawn instead of it.
+  final Map<String, List<List<InkPoint>>> partialPreview;
+  final int eraseVersion; // bumps whenever pendingErase or partialPreview changes
   final List<LineObject>? lines; // null when the overlay is off
   final Region? region;
   final bool showTutorInk;
+
+  /// Lasso-selected strokes, drawn inside a dashed box; [selectionMatrix] is a move or resize
+  /// in progress, shown before it is committed.
+  final Set<String> selection;
+  final List<double>? selectionMatrix;
+  final int selectionVersion; // bumps whenever selection or selectionMatrix changes
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -86,9 +114,21 @@ class CommittedInkPainter extends CustomPainter {
     canvas.clipRect(pageRect);
     for (final s in page.strokes.values) {
       if (!showTutorInk && s.layer != InkLayer.studentInk) continue;
-      final color = s.layer == InkLayer.studentInk ? Tokens.studentInk : Tokens.tutorInk;
-      _paintStroke(canvas, t, s.points, color, s.width, opacity: pendingErase.contains(s.strokeId) ? 0.25 : 1);
+      final color = s.layer == InkLayer.studentInk ? strokeColor(s.color) : Tokens.tutorInk;
+      final pieces = partialPreview[s.strokeId];
+      if (pieces != null) {
+        for (final piece in pieces) {
+          _fillInPage(canvas, t, StrokeOutline.path(piece, s.width), color);
+        }
+        continue;
+      }
+      _fillInPage(canvas, t, _outlineOf(s), color,
+          opacity: pendingErase.contains(s.strokeId) ? 0.25 : 1,
+          m: selection.contains(s.strokeId) ? selectionMatrix : null);
     }
+
+    final box = selectionBox(page, selection, selectionMatrix);
+    if (box != null) _paintSelection(canvas, t, box);
 
     if (region != null) {
       final r = Rect.fromPoints(t.toScreen(region!.x0, region!.y0), t.toScreen(region!.x1, region!.y1));
@@ -128,6 +168,7 @@ class CommittedInkPainter extends CustomPainter {
       old.eraseVersion != eraseVersion ||
       old.lines != lines ||
       old.region != region ||
+      old.selectionVersion != selectionVersion ||
       old.showTutorInk != showTutorInk;
 }
 
@@ -135,36 +176,151 @@ class CommittedInkPainter extends CustomPainter {
 class LiveStroke extends ChangeNotifier {
   final List<InkPoint> points = [];
 
+  /// Where iOS predicts the Pencil will be in the next few milliseconds. Drawn after the real
+  /// points to hide latency, never committed.
+  List<InkPoint> predicted = const [];
+
   void add(InkPoint p) {
     points.add(p);
+    notifyListeners();
+  }
+
+  /// Replaces the stroke with full-rate Pencil samples.
+  void replace(List<InkPoint> pts, List<InkPoint> ahead) {
+    points
+      ..clear()
+      ..addAll(pts);
+    predicted = ahead;
     notifyListeners();
   }
 
   List<InkPoint> take() {
     final out = List.of(points);
     points.clear();
+    predicted = const [];
     notifyListeners();
     return out;
   }
 }
 
-class LiveStrokePainter extends CustomPainter {
-  LiveStrokePainter(this.live, this.color) : super(repaint: live);
+/// The eraser's circle under the Pencil, so the student sees exactly what will go.
+class EraserCursorPainter extends CustomPainter {
+  EraserCursorPainter(this.at, this.radius, this.color) : super(repaint: at);
 
-  final LiveStroke live;
+  final ValueNotifier<Offset?> at; // page units
+  final double radius; // page units
   final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final pts = live.points;
+    final p = at.value;
+    if (p == null) return;
+    final t = PageTransform.fit(size);
+    canvas.drawCircle(
+        t.toScreen(p.dx, p.dy),
+        radius * t.scale,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5);
+  }
+
+  @override
+  bool shouldRepaint(EraserCursorPainter old) => old.at != at || old.radius != radius || old.color != color;
+}
+
+class LiveStrokePainter extends CustomPainter {
+  LiveStrokePainter(this.live, this.color, {this.width = Tokens.penWidth}) : super(repaint: live);
+
+  final LiveStroke live;
+  final Color color;
+  final double width;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pts = live.predicted.isEmpty ? live.points : [...live.points, ...live.predicted];
     if (pts.isEmpty) return;
     final t = PageTransform.fit(size);
     canvas.save();
     canvas.clipRect(t.pageRect());
-    _paintStroke(canvas, t, pts, color, 2.5);
+    _fillInPage(canvas, t, StrokeOutline.path(pts, width), color);
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(LiveStrokePainter old) => old.color != color || old.live != live;
+  bool shouldRepaint(LiveStrokePainter old) => old.color != color || old.live != live || old.width != width;
+}
+
+/// The selection box in page units (ink bounds plus a margin), after [m] if given.
+Rect? selectionBox(PageLog page, Set<String> ids, List<double>? m) {
+  Rect? r;
+  for (final id in ids) {
+    final s = page.strokes[id];
+    if (s == null) continue;
+    final b = s.bounds, h = s.width / 2;
+    final sr = Rect.fromLTRB(b.x0 - h, b.y0 - h, b.x1 + h, b.y1 + h);
+    r = r == null ? sr : r.expandToInclude(sr);
+  }
+  if (r == null) return null;
+  if (m != null) {
+    Offset map(Offset p) => Offset(m[0] * p.dx + m[2] * p.dy + m[4], m[1] * p.dx + m[3] * p.dy + m[5]);
+    r = Rect.fromPoints(map(r.topLeft), map(r.bottomRight));
+  }
+  return r.inflate(SelectionStyle.margin);
+}
+
+/// Sizes for the lasso selection's box and resize handle.
+class SelectionStyle {
+  static const double margin = 6; // page units around the ink
+  static const double handleRadius = 7; // screen points
+  static const Color color = Color(0xFF0A84FF);
+}
+
+void _paintSelection(Canvas canvas, PageTransform t, Rect box) {
+  final r = Rect.fromPoints(t.toScreen(box.left, box.top), t.toScreen(box.right, box.bottom));
+  final dash = Paint()
+    ..color = SelectionStyle.color
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.5;
+  void dashed(Offset a, Offset b) {
+    final len = (b - a).distance;
+    final dir = (b - a) / len;
+    for (var d = 0.0; d < len; d += 10) {
+      canvas.drawLine(a + dir * d, a + dir * (d + 5 < len ? d + 5 : len), dash);
+    }
+  }
+
+  dashed(r.topLeft, r.topRight);
+  dashed(r.topRight, r.bottomRight);
+  dashed(r.bottomRight, r.bottomLeft);
+  dashed(r.bottomLeft, r.topLeft);
+  canvas.drawCircle(r.bottomRight, SelectionStyle.handleRadius, Paint()..color = const Color(0xFFFFFFFF));
+  canvas.drawCircle(r.bottomRight, SelectionStyle.handleRadius, dash);
+}
+
+/// The lasso loop while it is being drawn.
+class LassoLoopPainter extends CustomPainter {
+  LassoLoopPainter(this.loop) : super(repaint: loop);
+  final ValueNotifier<List<Offset>> loop; // page units
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pts = loop.value;
+    if (pts.length < 2) return;
+    final t = PageTransform.fit(size);
+    final path = Path()..moveTo(t.toScreen(pts.first.dx, pts.first.dy).dx, t.toScreen(pts.first.dx, pts.first.dy).dy);
+    for (final p in pts.skip(1)) {
+      final o = t.toScreen(p.dx, p.dy);
+      path.lineTo(o.dx, o.dy);
+    }
+    canvas.drawPath(
+        path,
+        Paint()
+          ..color = SelectionStyle.color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5);
+  }
+
+  @override
+  bool shouldRepaint(LassoLoopPainter old) => old.loop != loop;
 }

@@ -1,13 +1,19 @@
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show Offset;
 
 import 'package:flutter/foundation.dart';
 import 'package:universal_ink/universal_ink.dart';
 
 import '../ai_writing/ink_stage.dart';
 import '../design/tokens.dart';
+import 'eraser.dart';
+import 'lasso.dart';
+import 'pencil_input.dart';
 
-enum Tool { pen, eraser, selectQuestion }
+/// Pen, eraser and lasso. The lasso picks ink to move, resize, delete, duplicate, recolour,
+/// or set as the question for Mark (it replaced the rectangle "Select Question" tool).
+enum Tool { pen, eraser, lasso }
 
 /// Owns one page through its [SemanticNotebook]: the operation log on disk, the
 /// live strokes, the line objects and the question region. Every change goes
@@ -81,7 +87,18 @@ class NotebookController extends ChangeNotifier {
     return '$prefix-${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-$_counter-$r';
   }
 
-  Future<void> _append(OpPayload payload) async {
+  /// Ops made by one gesture (a partial erase can split several strokes) share a group, so
+  /// one Undo or Redo takes or restores the whole gesture. Undo and Redo ops join the group of
+  /// the op they target.
+  final Map<String, int> _opGroup = {};
+  int _groups = 0;
+
+  final Set<Future<void>> _inflight = {};
+
+  /// True when no operation is being written to disk.
+  bool get isIdle => _inflight.isEmpty;
+
+  Future<String> _append(OpPayload payload, {int? group}) async {
     final op = NotebookOp(
       opId: newId('op'),
       pageId: page.pageId,
@@ -89,9 +106,17 @@ class NotebookController extends ChangeNotifier {
       author: InkAuthor.student,
       payload: payload,
     );
-    await notebook.apply(op);
+    final write = notebook.apply(op);
+    _inflight.add(write);
+    try {
+      await write;
+    } finally {
+      _inflight.remove(write);
+    }
+    if (group != null) _opGroup[op.opId] = group;
     onStudentEdit?.call(page.revision, false);
     notifyListeners();
+    return op.opId;
   }
 
   /// Called after every student operation and question region change (not
@@ -111,9 +136,9 @@ class NotebookController extends ChangeNotifier {
       strokeId: newId('s'),
       layer: InkLayer.studentInk,
       tool: tool,
-      brushVersion: 'pen-1',
-      width: 2.5,
-      color: '#1C1C1E',
+      brushVersion: 'pen-2', // smoothed variable-width outline (stroke_outline.dart)
+      width: Tokens.penWidths[penSize],
+      color: Tokens.penColorHex[penColor],
       points: clamped,
     )));
   }
@@ -144,22 +169,254 @@ class NotebookController extends ChangeNotifier {
     await _append(EraseStrokes(live));
   }
 
+  /// What a partial erase along [path] would leave of each student stroke it touches:
+  /// stroke ID to surviving pieces (empty when the whole stroke goes). Used for the live
+  /// preview and for the commit, so they always agree.
+  Map<String, List<List<InkPoint>>> partialEraseResult(List<Offset> path, double radius, {Iterable<String>? only}) {
+    final out = <String, List<List<InkPoint>>>{};
+    for (final id in only ?? page.strokes.keys) {
+      final s = page.strokes[id];
+      if (s == null || s.layer != InkLayer.studentInk) continue;
+      final cut = PartialErase.cut(s.points, s.width, path, radius);
+      if (cut != null) out[id] = cut;
+    }
+    return out;
+  }
+
+  /// Commits a partial erase gesture: strokes erased whole go in one erase op, strokes cut
+  /// in two or more go in one split op each, and all of them form one undo group.
+  Future<void> commitPartialErase(Map<String, List<List<InkPoint>>> result) async {
+    if (result.isEmpty) return;
+    final group = ++_groups;
+    final gone = [for (final e in result.entries) if (e.value.isEmpty && page.strokes.containsKey(e.key)) e.key];
+    if (gone.isNotEmpty) await _append(EraseStrokes(gone), group: group);
+    for (final e in result.entries) {
+      final orig = page.strokes[e.key];
+      if (e.value.isEmpty || orig == null) continue;
+      await _append(
+          SplitStroke(orig.strokeId, [
+            for (final piece in e.value)
+              Stroke(
+                strokeId: newId('s'),
+                layer: orig.layer,
+                tool: orig.tool,
+                brushVersion: orig.brushVersion,
+                width: orig.width,
+                color: orig.color,
+                points: piece,
+                parentStrokeIds: [orig.strokeId],
+              ),
+          ]),
+          group: group);
+    }
+  }
+
   bool get canUndo => page.undoCandidate(InkAuthor.student) != null;
   bool get canRedo => page.redoCandidate(InkAuthor.student) != null;
 
   Future<void> undo() async {
-    final t = page.undoCandidate(InkAuthor.student);
-    if (t != null) await _append(Undo(t));
+    var t = page.undoCandidate(InkAuthor.student);
+    final g = t == null ? null : _opGroup[t];
+    while (t != null) {
+      await _append(Undo(t), group: g);
+      t = page.undoCandidate(InkAuthor.student);
+      if (g == null || t == null || _opGroup[t] != g) break;
+    }
   }
 
   Future<void> redo() async {
-    final t = page.redoCandidate(InkAuthor.student);
-    if (t != null) await _append(Redo(t));
+    var t = page.redoCandidate(InkAuthor.student);
+    final g = t == null ? null : _opGroup[t];
+    while (t != null) {
+      await _append(Redo(t), group: g);
+      t = page.redoCandidate(InkAuthor.student);
+      if (g == null || t == null || _opGroup[t] != g) break;
+    }
   }
 
+  /// Pen choices, as indexes into Tokens.penColorHex and Tokens.penWidths.
+  int penColor = 0;
+  int penSize = 1;
+
+  EraserMode eraserMode = EraserMode.partial;
+  int eraserSize = 1;
+  double get eraserRadius => Tokens.eraserRadii[eraserSize];
+
+  /// The tool whose options popover is open, if any. Tapping the active pen or eraser again
+  /// opens it; any other tap or a pen-down on the page closes it.
+  Tool? optionsFor;
+
+  void tapTool(Tool t) {
+    if (t == tool && (t == Tool.pen || t == Tool.eraser)) {
+      optionsFor = optionsFor == t ? null : t;
+      notifyListeners();
+      return;
+    }
+    optionsFor = null;
+    setTool(t);
+    notifyListeners();
+  }
+
+  void closeOptions() {
+    if (optionsFor == null) return;
+    optionsFor = null;
+    notifyListeners();
+  }
+
+  void setPenColor(int i) {
+    penColor = i;
+    notifyListeners();
+  }
+
+  void setPenSize(int i) {
+    penSize = i;
+    notifyListeners();
+  }
+
+  void setEraserMode(EraserMode m) {
+    eraserMode = m;
+    notifyListeners();
+  }
+
+  void setEraserSize(int i) {
+    eraserSize = i;
+    notifyListeners();
+  }
+
+  /// Student strokes picked by the lasso. Strokes removed since (by undo, erase) drop out.
+  Set<String> get selection => {
+        for (final id in _selection)
+          if (page.strokes[id]?.layer == InkLayer.studentInk) id,
+      };
+  Set<String> _selection = {};
+
+  Iterable<Stroke> get selectedStrokes => [for (final id in selection) page.strokes[id]!];
+
+  void select(Set<String> ids) {
+    _selection = Set.of(ids);
+    notifyListeners();
+  }
+
+  void clearSelection() {
+    if (_selection.isEmpty) return;
+    _selection = {};
+    notifyListeners();
+  }
+
+  /// Moves the selection by [delta] page units, kept inside the page. One undo step.
+  Future<void> moveSelection(Offset delta) async {
+    final ids = selection.toList();
+    final pts = Lasso.pointBounds(selectedStrokes);
+    if (ids.isEmpty || pts == null) return;
+    final d = Lasso.clampMove(pts, delta, Tokens.pageWidth, Tokens.pageHeight);
+    if (d.distance < 0.01) return;
+    await _append(TransformStrokes(ids, Lasso.translate(d)));
+  }
+
+  /// Scales the selection about [anchor], kept inside the page. One undo step.
+  Future<void> scaleSelection(Offset anchor, double scale) async {
+    final ids = selection.toList();
+    final pts = Lasso.pointBounds(selectedStrokes);
+    if (ids.isEmpty || pts == null) return;
+    final s = Lasso.clampScale(pts, anchor, scale, Tokens.pageWidth, Tokens.pageHeight);
+    if ((s - 1).abs() < 0.005) return;
+    await _append(TransformStrokes(ids, Lasso.scaleAbout(anchor, s)));
+  }
+
+  Future<void> deleteSelection() async {
+    final ids = selection.toList();
+    if (ids.isEmpty) return;
+    _selection = {};
+    await _append(EraseStrokes(ids));
+  }
+
+  /// Copies the selection a little down and right; the copies become the selection.
+  Future<void> duplicateSelection() async {
+    final strokes = selectedStrokes.toList();
+    final pts = Lasso.pointBounds(strokes);
+    if (strokes.isEmpty || pts == null) return;
+    final d = Lasso.clampMove(pts, const Offset(24, 24), Tokens.pageWidth, Tokens.pageHeight);
+    final group = ++_groups;
+    final copies = <String>{};
+    for (final s in strokes) {
+      final id = newId('s');
+      copies.add(id);
+      await _append(
+          AddStroke(Stroke(
+            strokeId: id,
+            layer: s.layer,
+            tool: s.tool,
+            brushVersion: s.brushVersion,
+            width: s.width,
+            color: s.color,
+            points: [for (final p in s.points) p.moved(p.x + d.dx, p.y + d.dy)],
+          )),
+          group: group);
+    }
+    select(copies);
+  }
+
+  /// Recolours the selection (one split per stroke, keeping lineage). One undo step.
+  Future<void> recolorSelection(String hex) async {
+    final strokes = [for (final s in selectedStrokes) if (s.color != hex) s];
+    if (strokes.isEmpty) return;
+    final group = ++_groups;
+    final next = Set.of(selection);
+    for (final s in strokes) {
+      final id = newId('s');
+      await _append(
+          SplitStroke(s.strokeId, [
+            Stroke(
+              strokeId: id,
+              layer: s.layer,
+              tool: s.tool,
+              brushVersion: s.brushVersion,
+              width: s.width,
+              color: hex,
+              points: s.points,
+              parentStrokeIds: [s.strokeId],
+            ),
+          ]),
+          group: group);
+      next
+        ..remove(s.strokeId)
+        ..add(id);
+    }
+    select(next);
+  }
+
+  /// Makes the selected ink the question region that Mark reads.
+  Future<void> setQuestionFromSelection() async {
+    final b = Lasso.inkBounds(selectedStrokes);
+    if (b == null) return;
+    double cx(double v) => v.clamp(0.0, Tokens.pageWidth).toDouble();
+    double cy(double v) => v.clamp(0.0, Tokens.pageHeight).toDouble();
+    await setQuestionRegion(Region(cx(b.left - 6), cy(b.top - 6), cx(b.right + 6), cy(b.bottom + 6)));
+    clearSelection();
+  }
+
+  /// The tool before the current one, for the Pencil's "switch to previous" double tap.
+  Tool previousTool = Tool.pen;
+
   void setTool(Tool t) {
+    if (t == tool) return;
+    if (t != Tool.lasso) _selection = {};
+    previousTool = tool;
     tool = t;
     notifyListeners();
+  }
+
+  /// Apple Pencil double tap, following the user's iPad setting.
+  void pencilDoubleTap(PencilTapAction action) {
+    switch (action) {
+      case PencilTapAction.switchEraser:
+        setTool(tool == Tool.eraser ? (previousTool == Tool.eraser ? Tool.pen : previousTool) : Tool.eraser);
+      case PencilTapAction.switchPrevious:
+        setTool(previousTool);
+      case PencilTapAction.showColorPalette:
+      case PencilTapAction.ignore:
+        break; // the colour popover arrives with pen colours and sizes
+    }
   }
 
   /// A new region gets a new object ID; line objects do not change (D10).
@@ -183,7 +440,14 @@ class NotebookController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> close() => notebook.close();
+  /// Closes the page once every pending write has finished, so leaving a page right after a
+  /// stroke never cuts its write short.
+  Future<void> close() async {
+    while (_inflight.isNotEmpty) {
+      await Future.wait(List.of(_inflight)).catchError((Object _) => const <void>[]);
+    }
+    await notebook.close();
+  }
 
   @override
   void dispose() {
