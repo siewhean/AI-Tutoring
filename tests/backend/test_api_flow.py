@@ -274,3 +274,41 @@ def test_pack_mismatch_is_refused(env):
     client, _, h, app = env
     r = client.post("/v1/sessions", json={"page_id": "p1", "pack_sha256": "0" * 64}, headers=h)
     assert r.status_code == 409 and r.json()["error"] == "pack"
+
+
+def test_repeated_mark_same_error_does_not_repeat_diagnose(env):
+    client, vision, h, app = env
+    t = Turns(client, h, start(client, h, app))
+    labels = {"L1": "line-q", "L2": "line-w1"}
+
+    # First Mark of wrong Line 2 -> diagnose -> example 1 -> return.
+    vision.set(L1="3x + 7 = 22", L2="3x = 22 + 7")
+    r, _ = t.send("mark", labels)
+    assert r.status_code == 200 and r.json()["envelope"]["purpose"] == "diagnose"
+    e = t.send("reply", reply={"checkpoint_id": checkpoint(r.json()["envelope"]), "input": "text",
+                               "text": "moved it"})[0].json()["envelope"]
+    e = t.send("reply", reply={"checkpoint_id": checkpoint(e), "input": "text",
+                               "text": "subtract"})[0].json()["envelope"]
+    t.send("reply", reply={"checkpoint_id": checkpoint(e), "input": "text", "text": "divide"})
+
+    # Second Mark of wrong Line 2 -> diagnose -> example 2 -> return (consumes 2nd example budget).
+    r, _ = t.send("mark", labels)
+    assert r.status_code == 200 and r.json()["envelope"]["purpose"] == "diagnose"
+    e = t.send("reply", reply={"checkpoint_id": checkpoint(r.json()["envelope"]), "input": "text",
+                               "text": "moved it"})[0].json()["envelope"]
+    e = t.send("reply", reply={"checkpoint_id": checkpoint(e), "input": "text",
+                               "text": "subtract"})[0].json()["envelope"]
+    t.send("reply", reply={"checkpoint_id": checkpoint(e), "input": "text", "text": "divide"})
+
+    # Third Mark of the same wrong Line 2 (examples exhausted): gives a hint instead of repeating Line 2's probe.
+    r, _ = t.send("mark", labels)
+    assert r.status_code == 200
+    assert r.json()["envelope"]["purpose"] == "hint"
+
+    # Fixing Line 2 and making a new error on Line 3 still diagnoses Line 3.
+    vision.set(L1="3x + 7 = 22", L2="3x = 15", L3="x = 12")
+    r, _ = t.send("mark", {"L1": "line-q", "L2": "line-w2", "L3": "line-w3"})
+    assert r.status_code == 200
+    e3 = r.json()["envelope"]
+    assert e3["purpose"] == "diagnose"
+    assert e3["actions"][1]["target_id"] == "line-w3"

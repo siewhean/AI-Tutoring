@@ -182,7 +182,7 @@ void main() {
     expect(ai, isNotEmpty);
     expect(nb.page.strokes.values.every((s) => s.layer == InkLayer.aiTeaching), isTrue);
     expectInside(ai, region.bounds);
-    expect(player.caption.value, 'What can we do to both sides to remove plus 4?');
+    expect(player.caption.value, pack.render(pack.ref('example.step_subtract', {'b': 4})));
     expect(stage.lastAccessibilityText, contains('Left pan: 2y + 4'));
   });
 

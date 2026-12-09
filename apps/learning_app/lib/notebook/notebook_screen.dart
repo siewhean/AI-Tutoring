@@ -276,6 +276,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
             else
               TutorCaption(
                 phase: tutor!.phase,
+                detail: tutor!.detail,
                 message: tutor!.message,
                 onStop: tutor!.stop,
                 onTypeReply: tutor!.canTypeReply ? _typeReply : null,

@@ -1,7 +1,7 @@
 {
-  "expect_text": "Talk me through line 2. What did you do there?",
+  "expect_text": "Compare line 2 with the line above it. What operation did you do to each side?",
   "name": "probe.open",
-  "pack_sha256": "a0870935c065945ceac3451b27566715387d0dcab2258339b6396f718c605d0d",
+  "pack_sha256": "b2bd43f053b1f8da5f8da57b643ae1ab9f335b793cb41e1d6b0c26e0c7bb5912",
   "ref": {
     "id": "math.algebra.linear.inverse_ops",
     "params": {

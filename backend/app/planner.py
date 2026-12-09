@@ -150,11 +150,13 @@ class Planner:
             ex = f.item
             p = dict(a=ex.a, b=ex.b, c=ex.c, v=ex.var)
             return EnvelopeDraft("example", (
-                {"type": "EQUATION", "region_id": f.region, "placement": "reserved_example",
+                {"type": "EQUATION", "region_id": f.region, "placement": "reserved_example", "duration_ms": 1200,
                  "card": self._ref("example.equation", **p)},
                 {"type": "DRAW", "region_id": f.region, "placement": "reserved_example", "template": "balance_scale",
-                 "card": self._ref("example.balance", **p)},
-                {"type": "ASK", "card": self._ref("example.step_subtract", b=ex.b)}), ("voice", "text"))
+                 "duration_ms": 1400, "card": self._ref("example.balance", **p)},
+                {"type": "SPEAK", "duration_ms": 2200, "card": self._ref("example.balance_intro", **p)},
+                {"type": "ASK", "duration_ms": 1500, "card": self._ref("example.step_subtract", b=ex.b)}),
+                ("voice", "text"))
         if act is Act.EXAMPLE_STEP:
             ex = f.item
             acts = []

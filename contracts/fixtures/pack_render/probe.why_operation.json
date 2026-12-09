@@ -1,7 +1,7 @@
 {
-  "expect_text": "What made you choose that operation on line 2?",
+  "expect_text": "On line 2, look at the sign when you moved that term across =. Why did you choose that operation?",
   "name": "probe.why_operation",
-  "pack_sha256": "a0870935c065945ceac3451b27566715387d0dcab2258339b6396f718c605d0d",
+  "pack_sha256": "b2bd43f053b1f8da5f8da57b643ae1ab9f335b793cb41e1d6b0c26e0c7bb5912",
   "ref": {
     "id": "math.algebra.linear.inverse_ops",
     "params": {

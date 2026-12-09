@@ -49,6 +49,7 @@ class TutorSession extends ChangeNotifier {
     );
     player.phase.addListener(notifyListeners);
     player.caption.addListener(notifyListeners);
+    player.detail.addListener(notifyListeners);
     controller.stage.unplaced.addListener(notifyListeners);
     controller.onStudentEdit = _studentEdit;
   }
@@ -115,6 +116,9 @@ class TutorSession extends ChangeNotifier {
   /// What the caption strip says: the notice, the text of a card that did not
   /// fit on the page, or the player's caption. All but the notice are pack text.
   String? get message => _notice ?? controller.stage.unplaced.value ?? player.caption.value;
+
+  /// Supporting diagram explanation from the same turn, shown above [message].
+  String? get detail => (_notice == null && controller.stage.unplaced.value == null) ? player.detail.value : null;
 
   /// The pack's prompt for confirming line [position].
   String clarifyPrompt(int position) => pack.render(pack.ref('clarify.confirm_line', {'line': position}));
@@ -426,6 +430,7 @@ class TutorSession extends ChangeNotifier {
     controller.onStudentEdit = null;
     player.phase.removeListener(notifyListeners);
     player.caption.removeListener(notifyListeners);
+    player.detail.removeListener(notifyListeners);
     controller.stage.unplaced.removeListener(notifyListeners);
     player.dispose();
     super.dispose();

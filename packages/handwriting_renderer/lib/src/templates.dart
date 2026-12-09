@@ -65,14 +65,17 @@ class Templates {
     }
 
     final String left, right, op;
+    final bool isFinal;
     if (a is int && b is int && d is int && v is String && c == null && s == null) {
       left = '$a$v';
       right = '$d';
       op = '- $b';
+      isFinal = false;
     } else if (a is int && s is int && v is String && c == null && d == null) {
       left = v;
       right = '$s';
       op = '÷ $a';
+      isFinal = true;
     } else {
       throw LayoutError('template_params', 'balance_scale needs {a,b,c,v}, {a,b,d,v}, or {a,s,v}');
     }
@@ -85,6 +88,7 @@ class Templates {
       f.poly([[40, 110], [260, 110]]), // beam, level
       f.poly([[150, 110], [125, 172], [175, 172], [150, 110]]), // fulcrum
       f.poly([[100, 172], [200, 172]]), // ground
+      if (isFinal) f.poly([[100, 177], [200, 177]]), // subtle double underline for final solved state
       f.poly([[60, 110], [60, 96]]), // left post
       f.arc(60, 88, 40, 8, 180, 0), // left pan, open upward
       f.poly([[240, 110], [240, 96]]),
@@ -95,9 +99,10 @@ class Templates {
       strokes.add(f.poly([[cx, 40], [cx, 54]]));
       strokes.add(f.poly([[cx - 4, 49], [cx, 54], [cx + 4, 49]]));
     }
-    strokes.addAll(_label(f, left, cx: 60, baseline: 84, maxWidth: 76, maxCap: 20));
+    final panCap = isFinal ? 22.0 : 20.0;
+    strokes.addAll(_label(f, left, cx: 60, baseline: 84, maxWidth: 76, maxCap: panCap));
     strokes.addAll(_label(f, '=', cx: 150, baseline: 84, maxWidth: 24, maxCap: 18));
-    strokes.addAll(_label(f, right, cx: 240, baseline: 84, maxWidth: 76, maxCap: 20));
+    strokes.addAll(_label(f, right, cx: 240, baseline: 84, maxWidth: 76, maxCap: panCap));
     return LaidOutCard(
       strokes: strokes,
       bounds: f.bounds(vw, vh),

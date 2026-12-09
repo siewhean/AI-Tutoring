@@ -122,7 +122,7 @@ void main() {
       expect(s.bounds.x0 >= region.bounds.x0 && s.bounds.y1 <= region.bounds.y1, isTrue);
     }
     expect(tutor.phase, TutorPhase.yourTurn);
-    expect(tutor.message, 'What can we do to both sides to remove plus 4?');
+    expect(tutor.message, pack.render(pack.ref('example.step_subtract', {'b': 4})));
     expect(tutor.canTypeReply, isTrue); // this WAIT accepts ink and text
   });
 
@@ -492,6 +492,7 @@ void main() {
     expect(tutor.phase, TutorPhase.yourTurn);
     expect(tutor.canTypeReply, isFalse);
     expect(tutor.canMark, isTrue);
-    expect(tutor.message, 'Now look back at your own working, fix your step, and tap Mark.');
+    expect(tutor.detail, pack.render(pack.ref('example.final', {'v': 'y', 's': 4})));
+    expect(tutor.message, pack.render(pack.ref('return.try_original', {})));
   });
 }

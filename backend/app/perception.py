@@ -124,9 +124,12 @@ _KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
     ("slip", ("typo", "oops", "careless", "misread", "wrote it wrong", "slip", "silly mistake", "made a mistake",
               "just a mistake", "by mistake", "miscopied")),
     ("keeps_sign_when_moving", ("other side", "move", "moved", "bring", "brought", "carry", "same sign", "plus",
-                                "added", "add it")),
-    ("one_side_only", ("one side", "only the left", "only the right", "just the left", "just the right")),
-    ("inverse_confusion", ("times", "multiply", "minus the", "subtract the 3", "take away")),
+                                "added", "add it", "shifted", "shift", "bring over", "brought over", "adding",
+                                "added it")),
+    ("one_side_only", ("one side", "only the left", "only the right", "just the left", "just the right",
+                       "left side only", "right side only", "forgot the other", "didn't change the other")),
+    ("inverse_confusion", ("times", "multiply", "minus the", "subtract the 3", "take away", "divided", "divide it",
+                           "multiplied", "subtracted")),
 ]
 
 

@@ -190,6 +190,7 @@ class LessonPlayer {
 
   final ValueNotifier<PlayerPhase> _phase = ValueNotifier(PlayerPhase.idle);
   final ValueNotifier<String?> _caption = ValueNotifier(null);
+  final ValueNotifier<String?> _detail = ValueNotifier(null);
   final Queue<(Map<String, Object?>, Completer<PlayResult>)> _queue = Queue();
   OpenWait? _wait;
   int _run = 0; // bumped by every stop; a group checks it after each pause
@@ -199,6 +200,10 @@ class LessonPlayer {
 
   /// The latest SPEAK or ASK text, for the caption strip.
   ValueListenable<String?> get caption => _caption;
+
+  /// The preceding SPEAK explanation in the same group when an ASK or follow-up
+  /// SPEAK updates [caption], so the diagram explanation stays visible alongside it.
+  ValueListenable<String?> get detail => _detail;
 
   int get cancelEpoch => client.cancelEpoch;
 
@@ -261,9 +266,11 @@ class LessonPlayer {
     final epoch = client.cancelEpoch;
     bool cancelled() => run != _run || epoch != client.cancelEpoch;
     _phase.value = PlayerPhase.playing;
+    _detail.value = null;
 
     var clock = 0;
     var lastEnd = 0;
+    String? groupLead;
     for (final raw in (env['actions']! as List).cast<Map<Object?, Object?>>()) {
       if (raw['type'] == 'WAIT') {
         final wait = OpenWait(
@@ -283,7 +290,13 @@ class LessonPlayer {
       if (cancelled()) return const Dropped('stopped');
       if (!_targetsLive(a)) continue; // the student erased it meanwhile: never drawn
       stage.perform(a, animate: !reducedMotion);
-      if (a.isCaption) _caption.value = a.text;
+      if (a.isCaption) {
+        if (groupLead != null && groupLead != a.text) {
+          _detail.value = groupLead;
+        }
+        _caption.value = a.text;
+        if (a.type == 'SPEAK') groupLead = a.text;
+      }
       lastEnd = start + a.durationMs > lastEnd ? start + a.durationMs : lastEnd;
     }
     if (!reducedMotion && lastEnd > clock) await _sleep(Duration(milliseconds: lastEnd - clock));
@@ -377,6 +390,7 @@ class LessonPlayer {
     _run++;
     _wait = null;
     _caption.value = null;
+    _detail.value = null;
     _dropQueued('stopped');
     stage.halt();
   }
@@ -469,5 +483,6 @@ class LessonPlayer {
     _halt();
     _phase.dispose();
     _caption.dispose();
+    _detail.dispose();
   }
 }

@@ -93,6 +93,7 @@ class PolicyInput:
     assessment_open: bool = False
     assessment_result: Literal["correct", "incorrect"] | None = None
     reask_available: bool = False         # an ASK is open that a refusal can repeat
+    already_diagnosed: bool = False       # same (line, error_class) was already diagnosed on this question
 
 
 @dataclass(frozen=True)
@@ -154,6 +155,8 @@ def _mark(p: PolicyInput) -> Decision:
         if p.budgets.hints_left > 0:
             return Decision(Act.RECHECK, Phase.WAIT_MARK, Charge("recheck"), INK)
         return Decision(Act.HINT_LIMIT, Phase.OBSERVE)
+    if p.already_diagnosed:
+        return _hint(p)
     return Decision(Act.DIAGNOSE, Phase.WAIT_DIAGNOSE, Charge("feedback"), VOICE_TEXT)
 
 

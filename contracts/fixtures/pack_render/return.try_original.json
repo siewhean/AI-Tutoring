@@ -1,7 +1,7 @@
 {
-  "expect_text": "Now look back at your own working, fix your step, and tap Mark.",
+  "expect_text": "Now apply the same balance steps to your own working, fix your line, and tap Mark.",
   "name": "return.try_original",
-  "pack_sha256": "a0870935c065945ceac3451b27566715387d0dcab2258339b6396f718c605d0d",
+  "pack_sha256": "b2bd43f053b1f8da5f8da57b643ae1ab9f335b793cb41e1d6b0c26e0c7bb5912",
   "ref": {
     "id": "math.algebra.linear.inverse_ops",
     "params": {},

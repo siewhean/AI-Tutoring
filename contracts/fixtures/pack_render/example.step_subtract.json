@@ -1,7 +1,7 @@
 {
-  "expect_text": "What can we do to both sides to remove plus 4?",
+  "expect_text": "First step: look at the left pan: what should we do to BOTH pans to cancel +4 and keep the scale level?",
   "name": "example.step_subtract",
-  "pack_sha256": "a0870935c065945ceac3451b27566715387d0dcab2258339b6396f718c605d0d",
+  "pack_sha256": "b2bd43f053b1f8da5f8da57b643ae1ab9f335b793cb41e1d6b0c26e0c7bb5912",
   "ref": {
     "id": "math.algebra.linear.inverse_ops",
     "params": {
