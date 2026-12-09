@@ -389,7 +389,7 @@ class _ProbeFooterState extends State<_ProbeFooter> {
   }
 }
 
-/// Toolbar: leading back and title; centre tools, undo and redo; trailing Hint, Ask and the
+/// Toolbar: leading back, title, undo and redo; centre tools; trailing Hint, Ask and the
 /// single prominent Mark. Below 700 points wide the tools move to a second row; nothing is removed.
 class _Toolbar extends StatelessWidget {
   const _Toolbar({
@@ -417,9 +417,15 @@ class _Toolbar extends StatelessWidget {
     final c = controller;
     final textStyle = CupertinoTheme.of(context).textTheme.navTitleTextStyle;
 
+    // Undo and Redo sit on the left, after the title, never in the middle. iPadOS keeps the top
+    // centre of the screen for its own multitasking control and cancels every second quick
+    // tap there (measured on iPad Air 5, 9 Dec: 10 fast taps undid 5 strokes).
     final leading = Row(mainAxisSize: MainAxisSize.min, children: [
       _IconButton(icon: CupertinoIcons.back, label: 'Notebooks', onPressed: () => Navigator.maybePop(context)),
       Flexible(child: Text(title, style: textStyle, overflow: TextOverflow.ellipsis)),
+      const SizedBox(width: Tokens.gap),
+      _IconButton(icon: CupertinoIcons.arrow_uturn_left, label: 'Undo', onPressed: c.canUndo ? c.undo : null),
+      _IconButton(icon: CupertinoIcons.arrow_uturn_right, label: 'Redo', onPressed: c.canRedo ? c.redo : null),
     ]);
 
     final tools = Row(mainAxisSize: MainAxisSize.min, children: [
@@ -438,9 +444,6 @@ class _Toolbar extends StatelessWidget {
           label: 'Lasso',
           selected: c.tool == Tool.lasso,
           onPressed: () => c.tapTool(Tool.lasso)),
-      const SizedBox(width: Tokens.gapL),
-      _IconButton(icon: CupertinoIcons.arrow_uturn_left, label: 'Undo', onPressed: c.canUndo ? c.undo : null),
-      _IconButton(icon: CupertinoIcons.arrow_uturn_right, label: 'Redo', onPressed: c.canRedo ? c.redo : null),
     ]);
 
     final actions = Row(mainAxisSize: MainAxisSize.min, children: [
