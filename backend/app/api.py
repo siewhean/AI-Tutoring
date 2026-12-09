@@ -27,7 +27,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from .content import Pack
-from .perception import NotConfigured, ReplyClassifier, VisionProvider
+from .perception import NotConfigured, OpenAICompatVisionProvider, ReplyClassifier, VisionProvider
 from .policy import Phase
 from .tutor import Limits, Session, SpendBudget, TurnError, TurnRunner
 from .store import Store
@@ -51,6 +51,12 @@ class Config:
     session_idle_seconds: int = 45 * 60
     sessions_per_token: int = 3
     ledger_retention_days: int = 90           # chapter 31: the disclosure ledger is short lived
+    vision_url: str | None = None
+    vision_model: str | None = None
+    vision_model_b: str | None = None
+    vision_api_key: str | None = None
+    vision_cost_cents: float = 0.0
+    provider_timeout_s: float = 8.0
     limits: Limits = field(default_factory=Limits)
 
     @classmethod
@@ -67,6 +73,12 @@ class Config:
             monthly_spend_cap_cents=float(os.environ.get("TUTOR_MONTHLY_SPEND_CAP_CENTS", "9000")),
             session_idle_seconds=int(os.environ.get("TUTOR_SESSION_IDLE_SECONDS", str(45 * 60))),
             ledger_retention_days=int(os.environ.get("TUTOR_LEDGER_RETENTION_DAYS", "90")),
+            vision_url=os.environ.get("TUTOR_VISION_URL", "").strip() or None,
+            vision_model=os.environ.get("TUTOR_VISION_MODEL", "").strip() or None,
+            vision_model_b=os.environ.get("TUTOR_VISION_MODEL_B", "").strip() or None,
+            vision_api_key=os.environ.get("TUTOR_VISION_API_KEY", "").strip() or None,
+            vision_cost_cents=float(os.environ.get("TUTOR_VISION_COST_CENTS", "0")),
+            provider_timeout_s=float(os.environ.get("TUTOR_PROVIDER_TIMEOUT_S", "8.0")),
         )
 
 
@@ -98,7 +110,16 @@ def create_app(config: Config, vision: VisionProvider | None = None, replies: Re
     config.data_dir.mkdir(parents=True, exist_ok=True)
     store = Store(config.data_dir / "tutor.sqlite3")
     pack = Pack.load(config.pack_dir / "pack.json")
+    if vision is None and config.vision_url and config.vision_model:
+        vision = OpenAICompatVisionProvider(
+            config.vision_url,
+            config.vision_model,
+            second_model=config.vision_model_b,
+            api_key=config.vision_api_key,
+            cost_cents_per_call=config.vision_cost_cents,
+        )
     tutor = TurnRunner(pack, store, vision or NotConfigured(), replies, config.fp_key, config.limits)
+    tutor.provider_timeout_s = config.provider_timeout_s
     sessions: dict[str, Session] = {}
     app = FastAPI(title="AI Learning Notebook tutor", version="0.1.0", docs_url=None, redoc_url=None)
     app.state.store, app.state.sessions, app.state.config, app.state.pack = store, sessions, config, pack
