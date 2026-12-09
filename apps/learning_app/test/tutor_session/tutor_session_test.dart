@@ -102,6 +102,12 @@ void main() {
     expect(authorized, 1);
     final req = server.to('/turn').single.request;
     expect(req['intent'], 'mark');
+    final labelIds = ((req['crop']! as Map)['labels'] as Map).values.cast<String>();
+    final qId = (req['question']! as Map)['object_id'] as String;
+    final offeredIds = ((req['offered_regions']! as List).cast<Map>()).map((r) => r['id'] as String);
+    expect(qId, c.notebook.questionRegion!.objectId);
+    final allIds = [...labelIds, qId, ...offeredIds];
+    expect(allIds.toSet(), hasLength(allIds.length));
     expect(((req['crop']! as Map)['labels'] as Map).keys, ['L1', 'L2']);
     expect(server.to('/turn').single.body['image_base64'], isA<String>());
     final offered = (req['offered_regions']! as List).single as Map;
@@ -116,7 +122,7 @@ void main() {
       expect(s.bounds.x0 >= region.bounds.x0 && s.bounds.y1 <= region.bounds.y1, isTrue);
     }
     expect(tutor.phase, TutorPhase.yourTurn);
-    expect(tutor.message, 'What can we do to both sides to remove plus 4?');
+    expect(tutor.message, pack.render(pack.ref('example.step_subtract', {'b': 4})));
     expect(tutor.canTypeReply, isTrue); // this WAIT accepts ink and text
   });
 
@@ -401,5 +407,92 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pump();
     await tester.binding.setSurfaceSize(null);
+  });
+
+  test('EXAMPLE_RETURN shows return.try_original caption and enters ink-only yourTurn', () async {
+    await writeQuestion();
+    final qId = c.notebook.questionRegion!.objectId;
+    final exRegion = (await c.notebook.allocateExampleRegion(minW: exampleRegionWidth, minH: exampleRegionHeight))!;
+    final returnEnv = {
+      'protocol_version': '2.1',
+      'event_id': 'evt-ret',
+      'session_id': 's-1',
+      'turn_id': 't-ret',
+      'page_id': 'p1',
+      'page_revision': c.revision,
+      'cancel_epoch': client.cancelEpoch,
+      'pack_sha256': pack.sha256,
+      'policy_version': 'policy-0.1',
+      'gate_decision_id': 'gd-1',
+      'gate_version': 'gate-0.1',
+      'model_version': 'none',
+      'confidence': 'high',
+      'verification_status': 'verified',
+      'purpose': 'return',
+      'interrupt_policy': 'cancel_on_edit_or_stop',
+      'actions': [
+        {
+          'seq': 1,
+          'type': 'DRAW',
+          'start_ms': 0,
+          'duration_ms': 100,
+          'region_id': exRegion.objectId,
+          'placement': 'reserved_example',
+          'template': 'balance_scale',
+          'card': {
+            'id': pack.cardId,
+            'version': 1,
+            'slot': 'example.final_balance',
+            'params': {'a': 2, 's': 4, 'v': 'y'},
+          },
+        },
+        {
+          'seq': 2,
+          'type': 'SPEAK',
+          'start_ms': 100,
+          'duration_ms': 100,
+          'card': {
+            'id': pack.cardId,
+            'version': 1,
+            'slot': 'example.final',
+            'params': {'v': 'y', 's': 4},
+          },
+        },
+        {
+          'seq': 3,
+          'type': 'RETURN_TO_ORIGINAL',
+          'start_ms': 200,
+          'duration_ms': 100,
+          'target_id': qId,
+        },
+        {
+          'seq': 4,
+          'type': 'SPEAK',
+          'start_ms': 300,
+          'duration_ms': 100,
+          'card': {
+            'id': pack.cardId,
+            'version': 1,
+            'slot': 'return.try_original',
+            'params': {},
+          },
+        },
+        {
+          'seq': 5,
+          'type': 'WAIT',
+          'start_ms': 400,
+          'checkpoint_id': 'cp-ret',
+          'accepted_inputs': ['ink'],
+        },
+      ],
+    };
+    server.script('/turn', [TransportResponse(200, {'envelope': returnEnv})]);
+    await tutor.mark();
+    await c.stage.settled;
+    expect(tutor.phase, TutorPhase.yourTurn);
+    expect(tutor.canTypeReply, isFalse);
+    expect(tutor.canMark, isTrue);
+    expect(tutor.detail, pack.render(pack.ref('example.final', {'v': 'y', 's': 4})));
+    expect(tutor.message, pack.render(pack.ref('return.try_original', {})));
   });
 }

@@ -1,7 +1,7 @@
 {
-  "expect_text": "What do we divide both sides by to get y on its own?",
+  "expect_text": "Next step: the left pan has equal groups of y balancing the right pan. What should we divide BOTH pans by to leave just one y?",
   "name": "example.solve_divide",
-  "pack_sha256": "141a2bf17de4d806bcf7919e07e11a76f2c15fd8bd38b9a6bb4921d1a6c42cd3",
+  "pack_sha256": "b2bd43f053b1f8da5f8da57b643ae1ab9f335b793cb41e1d6b0c26e0c7bb5912",
   "ref": {
     "id": "math.algebra.linear.inverse_ops",
     "params": {

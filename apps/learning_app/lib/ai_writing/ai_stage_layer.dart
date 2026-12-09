@@ -139,7 +139,15 @@ class AiStagePainter extends CustomPainter {
         canvas.drawLine(tip.translate(-24 * t.scale, 0), tip, stroke);
         canvas.drawLine(tip.translate(-8 * t.scale, -6 * t.scale), tip, stroke);
         canvas.drawLine(tip.translate(-8 * t.scale, 6 * t.scale), tip, stroke);
-      default: // HIGHLIGHT, RETURN_TO_ORIGINAL
+      case 'RETURN_TO_ORIGINAL':
+        final rr = RRect.fromRectAndRadius(r, Radius.circular(6 * t.scale));
+        canvas.drawRRect(rr, Paint()..color = Tokens.tutorInk.withAlpha(28));
+        canvas.drawRRect(rr, stroke);
+        final tip = Offset(r.left - 4 * t.scale, r.center.dy);
+        canvas.drawLine(tip.translate(-22 * t.scale, 0), tip, stroke);
+        canvas.drawLine(tip.translate(-8 * t.scale, -6 * t.scale), tip, stroke);
+        canvas.drawLine(tip.translate(-8 * t.scale, 6 * t.scale), tip, stroke);
+      default: // HIGHLIGHT
         canvas.drawRRect(RRect.fromRectAndRadius(r, Radius.circular(6 * t.scale)),
             Paint()..color = Tokens.tutorInk.withAlpha(36));
     }

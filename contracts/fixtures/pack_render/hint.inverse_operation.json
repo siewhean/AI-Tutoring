@@ -1,7 +1,7 @@
 {
-  "expect_text": "To move a term, do the opposite operation to both sides.",
+  "expect_text": "Use the balance idea: undo + or − first by doing the opposite to BOTH sides, then divide BOTH sides by the number with the letter.",
   "name": "hint.inverse_operation",
-  "pack_sha256": "141a2bf17de4d806bcf7919e07e11a76f2c15fd8bd38b9a6bb4921d1a6c42cd3",
+  "pack_sha256": "b2bd43f053b1f8da5f8da57b643ae1ab9f335b793cb41e1d6b0c26e0c7bb5912",
   "ref": {
     "id": "math.algebra.linear.inverse_ops",
     "params": {},

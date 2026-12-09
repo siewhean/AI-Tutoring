@@ -82,6 +82,7 @@ class Session:
     error_label: str | None = None        # crop label of the error line, e.g. "L3"
     error_class: str | None = None
     hypothesis: Hypothesis | None = None  # labels only, never reply text
+    diagnosed_errors: set[tuple[str, str | None]] = field(default_factory=set)
     example: examples.Item | None = None
     pending: AssessmentItemRef | None = None   # the open transfer item, until answered, stopped or replaced
     assess_item: examples.Item | None = None   # its params
@@ -415,6 +416,7 @@ class TurnRunner:
                 s.pending, s.assess_item = None, None
             s.vault, s.phase, s.example, s.example_region = vault, Phase.OBSERVE, None, None
             s.error_label = s.error_class = s.hypothesis = None
+            s.diagnosed_errors.clear()
             s.student_numbers = set(vault.printed)
         s.question_object = object_id
         return s.vault
@@ -503,21 +505,37 @@ class TurnRunner:
                 and q_entry.transfer_state != "answered" and s.pending is None and region is not None \
                 and ref.assessment_type == "procedural":
             transfer = self._new_item(s, q_entry, "assess")
-        d = decide(PolicyInput("mark", s.phase, self._budgets(q_entry), mark=mark, region_available=region is not None,
+        err_label = work_labels[verdict.first_error] if verdict.first_error is not None else None
+        budgets = self._budgets(q_entry)
+        already_diagnosed = (
+            err_label is not None
+            and (err_label, verdict.error_class) in s.diagnosed_errors
+            and budgets.examples_left == 0
+        )
+        d = decide(PolicyInput("mark", s.phase, budgets, mark=mark, region_available=region is not None,
                                transfer_available=transfer is not None, transfer_state=q_entry.transfer_state,
                                transfers_left=transfers_left if ref.assessment_type == "procedural" else 0,
-                               assessment_open=s.pending is not None, assessment_result=item_result))
+                               assessment_open=s.pending is not None, assessment_result=item_result,
+                               already_diagnosed=already_diagnosed))
 
         facts = SafeFacts(variable=vault.variable, question_object=s.question_object,
                           last_target=req["crop"]["labels"][steps[-1]] if steps else None, region=region)
         if d.act in (Act.DIAGNOSE, Act.RECHECK):
-            s.error_label, s.error_class = work_labels[verdict.first_error], verdict.error_class
+            s.error_label, s.error_class = err_label, verdict.error_class
             target = req["crop"]["labels"][s.error_label]
             s.hypothesis = self.diagnosis.observe(verdict.error_class, s.error_label, target,
                                                   verdict.lines[verdict.first_error].code)
+            if d.act is Act.DIAGNOSE:
+                s.diagnosed_errors.add((err_label, verdict.error_class))
             probe = self.diagnosis.first_step(s.hypothesis).probe_slot if d.act is Act.DIAGNOSE else None
             facts = SafeFacts(variable=vault.variable, question_object=s.question_object, error_target=target,
                               error_line_no=_label_no(s.error_label), probe_slot=probe)
+        elif d.act is Act.CONCEPT_HINT and err_label is not None:
+            s.error_label, s.error_class = err_label, verdict.error_class
+            target = req["crop"]["labels"][err_label]
+            facts = SafeFacts(variable=vault.variable, question_object=s.question_object, error_target=target,
+                              error_line_no=_label_no(err_label), hint_slot=self._hint_slot(s),
+                              hint_rung=d.hint_rung or 1, region=region)
         if d.act is Act.OFFER_TRANSFER:
             facts = SafeFacts(variable=vault.variable, region=region, item=transfer)
             s.assess_item = transfer
@@ -578,7 +596,8 @@ class TurnRunner:
 
         d = decide(PolicyInput("reply", s.phase, budgets))
         return self._emit(s, ctx, d, SafeFacts(item=s.example, region=s.example_region,
-                                               question_object=req["question"]["object_id"]))
+                                               question_object=req["question"]["object_id"],
+                                               error_target=self._error_target(s, req)))
 
     def _assess_typed(self, s: Session, ctx: TurnContext, text: str) -> dict:
         """A one line typed answer to the open transfer item: the letter and the final form count."""

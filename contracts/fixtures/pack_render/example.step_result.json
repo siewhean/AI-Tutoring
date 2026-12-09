@@ -1,7 +1,7 @@
 {
-  "expect_text": "Taking 4 from both sides gives 2y = 8.",
+  "expect_text": "Look at the updated balance: taking 4 off BOTH pans leaves 2y on the left pan balancing 8 on the right pan (2y = 8).",
   "name": "example.step_result",
-  "pack_sha256": "141a2bf17de4d806bcf7919e07e11a76f2c15fd8bd38b9a6bb4921d1a6c42cd3",
+  "pack_sha256": "b2bd43f053b1f8da5f8da57b643ae1ab9f335b793cb41e1d6b0c26e0c7bb5912",
   "ref": {
     "id": "math.algebra.linear.inverse_ops",
     "params": {

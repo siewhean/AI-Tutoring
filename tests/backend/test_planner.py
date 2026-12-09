@@ -44,11 +44,12 @@ TABLE = {
     Act.RECHECK: ({}, "hint", ["POINT", "SPEAK", "WAIT"], ["hint.recheck_arithmetic"]),
     Act.CONCEPT_HINT: ({}, "hint", ["POINT", "SPEAK", "WAIT"], ["hint.balance"]),
     Act.REFUSE_ANSWER: ({}, "hint", ["SPEAK", "WAIT"], ["ask.no_answer"]),
-    Act.EXAMPLE_START: ({}, "example", ["EQUATION", "DRAW", "ASK", "WAIT"],
-                        ["example.equation", "example.balance", "example.step_subtract"]),
-    Act.EXAMPLE_STEP: ({}, "example", ["EQUATION", "ASK", "WAIT"], ["example.step_result", "example.solve_divide"]),
-    Act.EXAMPLE_RETURN: ({}, "return", ["SPEAK", "RETURN_TO_ORIGINAL", "SPEAK", "WAIT"],
-                         ["example.final", "return.try_original"]),
+    Act.EXAMPLE_START: ({}, "example", ["EQUATION", "DRAW", "SPEAK", "ASK", "WAIT"],
+                        ["example.equation", "example.balance", "example.balance_intro", "example.step_subtract"]),
+    Act.EXAMPLE_STEP: ({}, "example", ["DRAW", "SPEAK", "ASK", "WAIT"],
+                       ["example.balance_step", "example.step_result", "example.solve_divide"]),
+    Act.EXAMPLE_RETURN: ({}, "return", ["DRAW", "SPEAK", "RETURN_TO_ORIGINAL", "POINT", "SPEAK", "WAIT"],
+                         ["example.final_balance", "example.final", "return.try_original"]),
 }
 
 

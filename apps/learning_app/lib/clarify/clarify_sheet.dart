@@ -56,11 +56,13 @@ class _ClarifySheetState extends State<ClarifySheet> {
     final body = CupertinoTheme.of(context).textTheme.textStyle;
     final form = widget.form;
     return CupertinoPopupSurface(
-      child: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(Tokens.gapL),
-          child: Column(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(Tokens.gapL),
+            child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -117,6 +119,7 @@ class _ClarifySheetState extends State<ClarifySheet> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

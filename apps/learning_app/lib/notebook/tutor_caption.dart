@@ -22,6 +22,7 @@ class TutorCaption extends StatelessWidget {
   const TutorCaption({
     super.key,
     required this.phase,
+    this.detail,
     this.message,
     this.onStop,
     this.onTypeReply,
@@ -32,6 +33,7 @@ class TutorCaption extends StatelessWidget {
   });
 
   final TutorPhase phase;
+  final String? detail; // preceding SPEAK diagram explanation, rendered from the content pack
   final String? message; // rendered from the content pack, never model text
   final VoidCallback? onStop;
   final VoidCallback? onTypeReply;
@@ -45,7 +47,8 @@ class TutorCaption extends StatelessWidget {
         TutorPhase.reading => 'Reading your line',
         TutorPhase.checking => 'Checking each step',
         TutorPhase.speaking => '',
-        TutorPhase.yourTurn => 'Your turn',
+        TutorPhase.yourTurn =>
+          onTypeReply == null ? 'Your turn — fix your line, then tap Mark' : 'Your turn',
         TutorPhase.said => '',
         TutorPhase.unavailable => 'The tutor is offline. Your notebook still works.',
       };
@@ -77,7 +80,12 @@ class TutorCaption extends StatelessWidget {
               Text('AI tutor', style: body.copyWith(fontWeight: FontWeight.w600)),
             ]),
             if (_status.isNotEmpty) Text(_status, style: secondary),
-            if (message != null) Text(message!, style: body),
+            if (detail != null && detail != message) Text(detail!, style: secondary),
+            if (message != null)
+              Text(
+                message!,
+                style: detail != null && detail != message ? body.copyWith(fontWeight: FontWeight.w500) : body,
+              ),
             if (phase == TutorPhase.yourTurn && onTypeReply != null)
               CupertinoButton(
                 minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
