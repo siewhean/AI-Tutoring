@@ -4,6 +4,11 @@ A single FastAPI process (backlog A01 to A05, C01, L01, Q01). Pure Python; no mo
 yet because the provider and its data terms are still an open decision. Without a provider the
 server still marks lines the student has typed or confirmed, and answers `offline` for crops.
 
+On iPadOS, on-device Apple Vision OCR (`ON_DEVICE_OCR=true` by default on iOS) reads handwritten
+lines locally using `VNRecognizeTextRequest` and sends `question.confirmed_text` and
+`confirmed_lines`, so the laptop only needs to run lightweight `uvicorn backend.app.api:app` with
+**0 MB of local ML models**.
+
 ## Run it locally
 
 ```
@@ -20,6 +25,20 @@ S$90 model budget), `TUTOR_SESSION_IDLE_SECONDS` (2700), `TUTOR_LEDGER_RETENTION
 token (the least recently used is dropped when a fourth starts, and expired sessions are swept on
 every start), 3 hints and 2 examples per question, 2 bare answer checks and 4 distinct final values
 per answer.
+
+### Local vision provider (free, Ollama / MLX-VLM)
+
+To enable handwriting recognition at \$0 using a local open-weights VLM (e.g. `qwen2.5vl:7b` via Ollama or MLX-VLM):
+
+```
+brew install ollama
+ollama pull qwen2.5vl:7b
+export TUTOR_VISION_URL=http://127.0.0.1:11434/v1
+export TUTOR_VISION_MODEL=qwen2.5vl:7b
+export TUTOR_PROVIDER_TIMEOUT_S=20
+```
+
+Optional environment variables: `TUTOR_VISION_MODEL_B` (distinct second model for `variant=1`), `TUTOR_VISION_API_KEY`, `TUTOR_VISION_COST_CENTS` (default `0`). Benchmark a local VLM on labelled crop PNGs with `python3 -I backend/tools/bench_vision.py --manifest <cases.json>`.
 
 ## Connect the iPad app
 

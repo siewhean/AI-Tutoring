@@ -145,7 +145,7 @@ void main() {
     test('captions are the pack text with params filled in, never the card reference', () async {
       await player.play(fixture('ok_diagnose', packSha: pack.sha256));
       final ask = stage.performed.last.$1;
-      expect(ask.text, 'What made you choose that operation on line 2?');
+      expect(ask.text, pack.render(pack.ref('probe.why_operation', {'line': 2})));
       expect(player.caption.value, ask.text);
     });
 
@@ -166,7 +166,7 @@ void main() {
       expect(stage.performed.every((p) => p.$2 == false), isTrue);
       expect(stage.types, ['EQUATION', 'DRAW', 'ASK']);
       expect(stage.performed.first.$1.text, '2y + 4 = 12');
-      expect(player.caption.value, 'What can we do to both sides to remove plus 4?');
+      expect(player.caption.value, pack.render(pack.ref('example.step_subtract', {'b': 4})));
     });
 
     test('a group that breaks the contract plays nothing', () async {
@@ -442,5 +442,24 @@ void main() {
     expect((ctx[line.objectId]! as Map)['kind'], 'line');
     expect(p.isLive(line.objectId), isTrue);
     expect(p.isLive('nope'), isFalse);
+  });
+
+  group('hintRequest and askRequest', () {
+    test('hintRequest builds a valid hint turn request', () {
+      final req = player.hintRequest(base: base(page))!;
+      expect(req['intent'], 'hint');
+      expect(req['checkpoint_reply'], isNull);
+      expect(req['cancel_epoch'], player.cancelEpoch);
+    });
+
+    test('askRequest builds a valid ask turn request and rejects empty or overlong text', () {
+      expect(player.askRequest('', base: base(page)), isNull);
+      expect(player.askRequest('a' * 501, base: base(page)), isNull);
+      final req = player.askRequest('how do I isolate x?', base: base(page))!;
+      expect(req['intent'], 'ask');
+      expect(req['ask_text'], 'how do I isolate x?');
+      expect(req['checkpoint_reply'], isNull);
+      expect(req['cancel_epoch'], player.cancelEpoch);
+    });
   });
 }

@@ -74,6 +74,7 @@ class CommittedInkPainter extends CustomPainter {
     this.selection = const {},
     this.selectionMatrix,
     this.selectionVersion = 0,
+    this.showTutorInk = true,
   });
 
   final PageLog page;
@@ -87,6 +88,7 @@ class CommittedInkPainter extends CustomPainter {
   final int eraseVersion; // bumps whenever pendingErase or partialPreview changes
   final List<LineObject>? lines; // null when the overlay is off
   final Region? region;
+  final bool showTutorInk;
 
   /// Lasso-selected strokes, drawn inside a dashed box; [selectionMatrix] is a move or resize
   /// in progress, shown before it is committed.
@@ -111,6 +113,7 @@ class CommittedInkPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(pageRect);
     for (final s in page.strokes.values) {
+      if (!showTutorInk && s.layer != InkLayer.studentInk) continue;
       final color = s.layer == InkLayer.studentInk ? strokeColor(s.color) : Tokens.tutorInk;
       final pieces = partialPreview[s.strokeId];
       if (pieces != null) {
@@ -165,7 +168,8 @@ class CommittedInkPainter extends CustomPainter {
       old.eraseVersion != eraseVersion ||
       old.lines != lines ||
       old.region != region ||
-      old.selectionVersion != selectionVersion;
+      old.selectionVersion != selectionVersion ||
+      old.showTutorInk != showTutorInk;
 }
 
 /// Only the stroke being drawn right now. Repaints on every pointer move, alone.

@@ -12,6 +12,9 @@ import '../clarify/clarify.dart';
 import '../clarify/clarify_sheet.dart';
 import '../design/tokens.dart';
 import '../g0/bakeoff_probe.dart';
+import '../learning_progress/review_bank.dart';
+import '../learning_progress/review_queue.dart';
+import '../learning_progress/review_screen.dart';
 import 'notebook_controller.dart';
 import 'eraser.dart';
 import 'lasso.dart';
@@ -24,7 +27,15 @@ import '../tutor_session/tutor_session.dart';
 
 /// The notebook page. Layout and controls follow docs/design/notebook-screen.md.
 class NotebookScreen extends StatefulWidget {
-  const NotebookScreen({super.key, required this.controller, required this.title, this.tutor, this.pages});
+  const NotebookScreen({
+    super.key,
+    required this.controller,
+    required this.title,
+    this.tutor,
+    this.reviewQueue,
+    this.reviewBank,
+    this.pages,
+  });
 
   final NotebookController controller;
   final String title;
@@ -35,6 +46,8 @@ class NotebookScreen extends StatefulWidget {
   /// The tutor for this page, or null when it is not set up on this device
   /// (no server, invite or signed content pack): Mark then says it is offline.
   final TutorSession? tutor;
+  final ReviewQueueController? reviewQueue;
+  final ReviewBank? reviewBank;
 
   @override
   State<NotebookScreen> createState() => _NotebookScreenState();
@@ -130,11 +143,74 @@ class _NotebookScreenState extends State<NotebookScreen> {
     setState(() => _phase = TutorPhase.unavailable);
   }
 
+  void _hint() {
+    final t = tutor;
+    if (t != null) {
+      unawaited(t.hint());
+      return;
+    }
+    setState(() => _phase = TutorPhase.unavailable);
+  }
+
+  Future<void> _ask() async {
+    final t = tutor;
+    if (t == null) {
+      setState(() => _phase = TutorPhase.unavailable);
+      return;
+    }
+    final field = TextEditingController();
+    final text = await showCupertinoDialog<String>(
+      context: context,
+      builder: (d) => CupertinoAlertDialog(
+        title: const Text('Ask the Tutor'),
+        content: Padding(
+          padding: const EdgeInsets.only(top: Tokens.gap),
+          child: CupertinoTextField(controller: field, maxLength: 500, autofocus: true),
+        ),
+        actions: [
+          CupertinoDialogAction(onPressed: () => Navigator.pop(d), child: const Text('Cancel')),
+          CupertinoDialogAction(
+            isDefaultAction: true,
+            onPressed: () => Navigator.pop(d, field.text),
+            child: const Text('Send'),
+          ),
+        ],
+      ),
+    );
+    field.dispose();
+    if (text != null && text.trim().isNotEmpty) await t.ask(text);
+  }
+
+  Future<void> _openReview() async {
+    final queue = widget.reviewQueue;
+    final bank = widget.reviewBank;
+    if (queue == null || bank == null) return;
+    await Navigator.of(context).push(CupertinoPageRoute<void>(
+      builder: (_) => ReviewScreen(
+        controller: queue,
+        bank: bank,
+        onStartReview: (eq, prompt) {
+          tutor?.startReviewItem(equation: eq, prompt: prompt);
+        },
+      ),
+    ));
+  }
+
   Future<void> _more() async {
     await showCupertinoModalPopup<void>(
       context: context,
       builder: (ctx) => CupertinoActionSheet(
         actions: [
+          if (widget.reviewQueue != null && widget.reviewBank != null)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.pop(ctx);
+                unawaited(_openReview());
+              },
+              child: Text(widget.reviewQueue!.due.isEmpty
+                  ? 'Review'
+                  : 'Review (${widget.reviewQueue!.due.length} due)'),
+            ),
           CupertinoActionSheetAction(
             onPressed: () {
               c.fingerDraws = !c.fingerDraws;
@@ -150,6 +226,37 @@ class _NotebookScreenState extends State<NotebookScreen> {
             },
             child: Text(c.showLines ? 'Hide Line Labels' : 'Show Line Labels'),
           ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              c.toggleTutorInk();
+              Navigator.pop(ctx);
+            },
+            child: Text(c.showTutorInk ? 'Hide Tutor Ink' : 'Show Tutor Ink'),
+          ),
+          if (tutor?.datasetRecorder != null)
+            CupertinoActionSheetAction(
+              onPressed: () async {
+                final rec = tutor!.datasetRecorder!;
+                await rec.setEnabled(!rec.enabled);
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) setState(() {});
+              },
+              child: Text(
+                tutor!.datasetRecorder!.enabled
+                    ? 'Stop Recording OCR Samples (${tutor!.datasetRecorder!.sampleCount})'
+                    : 'Record OCR Samples (${tutor!.datasetRecorder!.sampleCount})',
+              ),
+            ),
+          if (tutor?.datasetRecorder != null && tutor!.datasetRecorder!.sampleCount > 0)
+            CupertinoActionSheetAction(
+              isDestructiveAction: true,
+              onPressed: () async {
+                await tutor!.datasetRecorder!.clearAll();
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) setState(() {});
+              },
+              child: const Text('Clear Recorded OCR Samples'),
+            ),
           if (BakeoffProbe.enabled)
             CupertinoActionSheetAction(
               onPressed: () async {
@@ -178,13 +285,24 @@ class _NotebookScreenState extends State<NotebookScreen> {
   Widget build(BuildContext context) {
     // Reduce Motion: groups appear at once, with their captions.
     tutor?.player.reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final active = tutor != null &&
+        (tutor!.phase == TutorPhase.reading || tutor!.phase == TutorPhase.checking || tutor!.phase == TutorPhase.speaking);
     return CupertinoPageScaffold(
       backgroundColor: CupertinoColors.systemGroupedBackground,
       child: SafeArea(
         bottom: false,
         child: Column(
           children: [
-            _Toolbar(title: widget.title, controller: c, onMark: _mark, onMore: _more),
+            _Toolbar(
+              title: widget.title,
+              controller: c,
+              onMark: _mark,
+              onHint: _hint,
+              onAsk: () => unawaited(_ask()),
+              tutorActive: active,
+              onStop: tutor?.stop ?? () => setState(() => _phase = TutorPhase.idle),
+              onMore: _more,
+            ),
             if (tutor == null)
               TutorCaption(
                 phase: _phase,
@@ -193,10 +311,14 @@ class _NotebookScreenState extends State<NotebookScreen> {
             else
               TutorCaption(
                 phase: tutor!.phase,
+                detail: tutor!.detail,
                 message: tutor!.message,
                 onStop: tutor!.stop,
                 onTypeReply: tutor!.canTypeReply ? _typeReply : null,
                 onNotWhatIWrote: tutor!.correctableLabel != null ? tutor!.notWhatIWrote : null,
+                onSolveTransfer: tutor!.pendingTransfer != null ? () => unawaited(tutor!.focusTransferItem()) : null,
+                onToggleTutorInk: c.hasTutorInk ? c.toggleTutorInk : null,
+                tutorInkHidden: !c.showTutorInk,
               ),
             if (c.recoveredTornBytes > 0)
               const _Notice('The last change before the app closed was incomplete and was not kept.'),
@@ -260,11 +382,24 @@ class _ProbeFooterState extends State<_ProbeFooter> {
 /// Toolbar: leading back and title; centre tools, undo and redo; trailing Hint, Ask and the
 /// single prominent Mark. Below 700 points wide the tools move to a second row; nothing is removed.
 class _Toolbar extends StatelessWidget {
-  const _Toolbar({required this.title, required this.controller, required this.onMark, required this.onMore});
+  const _Toolbar({
+    required this.title,
+    required this.controller,
+    required this.onMark,
+    required this.onHint,
+    required this.onAsk,
+    required this.tutorActive,
+    required this.onStop,
+    required this.onMore,
+  });
 
   final String title;
   final NotebookController controller;
   final VoidCallback onMark;
+  final VoidCallback onHint;
+  final VoidCallback onAsk;
+  final bool tutorActive;
+  final VoidCallback onStop;
   final VoidCallback onMore;
 
   @override
@@ -299,10 +434,10 @@ class _Toolbar extends StatelessWidget {
     ]);
 
     final actions = Row(mainAxisSize: MainAxisSize.min, children: [
-      _TextButton(label: 'Hint', onPressed: onMark),
-      _TextButton(label: 'Ask', onPressed: onMark),
+      _TextButton(label: 'Hint', onPressed: onHint),
+      _TextButton(label: 'Ask', onPressed: onAsk),
       const SizedBox(width: Tokens.gap),
-      _MarkButton(onPressed: onMark),
+      _MarkButton(active: tutorActive, onPressed: tutorActive ? onStop : onMark),
       _IconButton(icon: CupertinoIcons.ellipsis_circle, label: 'More', onPressed: onMore),
     ]);
 
@@ -318,14 +453,17 @@ class _Toolbar extends StatelessWidget {
           ]);
         }
         return Column(children: [
-          Row(children: [Expanded(child: leading), _MarkButton(onPressed: onMark)]),
+          Row(children: [
+            Expanded(child: leading),
+            _MarkButton(active: tutorActive, onPressed: tutorActive ? onStop : onMark),
+          ]),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(children: [
               tools,
               const SizedBox(width: Tokens.gapL),
-              _TextButton(label: 'Hint', onPressed: onMark),
-              _TextButton(label: 'Ask', onPressed: onMark),
+              _TextButton(label: 'Hint', onPressed: onHint),
+              _TextButton(label: 'Ask', onPressed: onAsk),
               _IconButton(icon: CupertinoIcons.ellipsis_circle, label: 'More', onPressed: onMore),
             ]),
           ),
@@ -391,8 +529,10 @@ class _TextButton extends StatelessWidget {
 }
 
 /// The one prominent action, tinted with the tutor colour, at the trailing end.
+/// Switches to Stop while the tutor is active.
 class _MarkButton extends StatelessWidget {
-  const _MarkButton({required this.onPressed});
+  const _MarkButton({required this.active, required this.onPressed});
+  final bool active;
   final VoidCallback onPressed;
 
   @override
@@ -404,7 +544,7 @@ class _MarkButton extends StatelessWidget {
           color: Tokens.tutorAccent.resolveFrom(context),
           borderRadius: BorderRadius.circular(22),
           onPressed: onPressed,
-          child: Text('Mark',
+          child: Text(active ? 'Stop' : 'Mark',
               style: TextStyle(fontWeight: FontWeight.w600, color: Tokens.onTutorAccent.resolveFrom(context))),
         ),
       );
@@ -887,13 +1027,14 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                         eraseVersion: _eraseVersion,
                         lines: c.showLines ? c.markLines() : null,
                         region: c.questionRegion,
+                        showTutorInk: c.showTutorInk,
                         selection: selected,
                         selectionMatrix: _dragMatrix,
                         selectionVersion: _selVersion + c.revision,
                       ),
                     ),
                   ),
-                  AiStageLayer(stage: c.stage),
+                  if (c.showTutorInk) AiStageLayer(stage: c.stage),
                   RepaintBoundary(
                       child: CustomPaint(
                           painter: LiveStrokePainter(_live, strokeColor(Tokens.penColorHex[c.penColor]),

@@ -26,7 +26,7 @@ const allowedActions = <String, Set<String>>{
   'diagnose': {'POINT', 'CIRCLE', 'HIGHLIGHT', 'SPEAK', 'ASK', 'WAIT'},
   'hint': {'POINT', 'HIGHLIGHT', 'WRITE', 'EQUATION', 'SPEAK', 'ASK', 'WAIT'},
   'example': {'WRITE', 'EQUATION', 'DRAW', 'SPEAK', 'ASK', 'WAIT'},
-  'return': {'RETURN_TO_ORIGINAL', 'POINT', 'SPEAK', 'WAIT'},
+  'return': {'DRAW', 'RETURN_TO_ORIGINAL', 'POINT', 'SPEAK', 'WAIT'},
   'assessment': {'WRITE', 'EQUATION', 'SPEAK', 'WAIT'},
   'fallback': {'SPEAK', 'WRITE'},
 };
@@ -36,6 +36,7 @@ const allowedPlacement = <String, String>{
   'hint': 'concept_note',
   'fallback': 'concept_note',
   'example': 'reserved_example',
+  'return': 'reserved_example',
   'assessment': 'reserved_example',
 };
 

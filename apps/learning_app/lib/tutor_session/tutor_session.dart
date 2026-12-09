@@ -5,15 +5,19 @@ import 'package:flutter/foundation.dart';
 import 'package:universal_ink/universal_ink.dart';
 
 import '../clarify/clarify.dart';
+import '../learning_progress/evidence_store.dart';
+import '../learning_progress/review_queue.dart';
 import '../lesson_player/lesson_player.dart';
 import '../lesson_player/notebook_page.dart';
 import '../notebook/notebook_controller.dart';
 import '../notebook/tutor_caption.dart';
+import '../ocr/dataset_recorder.dart';
+import '../ocr/on_device_ocr.dart';
 import '../tutor/tutor_client.dart';
 
 /// Size of the example region offered to the server, in page units.
-const double exampleRegionWidth = 320;
-const double exampleRegionHeight = 220;
+const double exampleRegionWidth = 360;
+const double exampleRegionHeight = 260;
 
 /// Connects one notebook page to the tutor: the tutor client (C03), the lesson
 /// player (C04), the writing stage (C05) and the clarify sheet (C06).
@@ -31,8 +35,13 @@ class TutorSession extends ChangeNotifier {
     required this.client,
     required this.pack,
     required this.authorize,
+    this.evidenceStore,
+    this.reviewQueue,
+    this.onDeviceReader,
+    this.datasetRecorder,
+    DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
-  }) {
+  }) : _clock = clock ?? DateTime.now {
     player = LessonPlayer(
       client: client,
       page: NotebookPage(controller.notebook),
@@ -42,6 +51,7 @@ class TutorSession extends ChangeNotifier {
     );
     player.phase.addListener(notifyListeners);
     player.caption.addListener(notifyListeners);
+    player.detail.addListener(notifyListeners);
     controller.stage.unplaced.addListener(notifyListeners);
     controller.onStudentEdit = _studentEdit;
   }
@@ -49,6 +59,11 @@ class TutorSession extends ChangeNotifier {
   final NotebookController controller;
   final TutorClient client;
   final ContentPack pack;
+  final EvidenceStore? evidenceStore;
+  final ReviewQueueController? reviewQueue;
+  final OnDeviceCropReader? onDeviceReader;
+  final HandwritingDatasetRecorder? datasetRecorder;
+  final DateTime Function() _clock;
 
   /// Gets the client a token and a session (redeem, then start) when it has
   /// none, and does nothing when it has both. Throws [TutorException].
@@ -63,11 +78,22 @@ class TutorSession extends ChangeNotifier {
   ClarifyForm? _clarify;
   Map<String, String> _clarifyLabels = const {};
   Map<String, String> _lastLabels = const {};
+  Map<String, OcrLineDiagnostic> _lastOcrDiagnostics = const {};
+  bool _clarifyWasCorrection = false;
   String? _correctable;
+  String? _activeConfirmedQuestion;
+  ({String equation, String prompt, String? regionId})? _pendingTransfer;
+  bool _switchingToTransfer = false;
   bool _busy = false;
 
   /// Fixed notebook text for an error or a missing step, or null.
   String? get notice => _notice;
+
+  /// The confirmed L1 equation text when solving a review or transfer item.
+  String? get activeQuestionText => _activeConfirmedQuestion;
+
+  /// An open transfer item offered by the server, if any.
+  ({String equation, String prompt, String? regionId})? get pendingTransfer => _pendingTransfer;
 
   /// The open clarify sheet's state, or null.
   ClarifyForm? get clarify => _clarify;
@@ -77,6 +103,8 @@ class TutorSession extends ChangeNotifier {
   String? get correctableLabel => _correctable;
 
   bool get canMark => !_busy && player.canMark && _clarify == null;
+  bool get canHint => canMark;
+  bool get canAsk => canMark;
   bool get canTypeReply => !_busy && player.canTypeReply;
 
   /// The caption strip's phase.
@@ -94,6 +122,9 @@ class TutorSession extends ChangeNotifier {
   /// fit on the page, or the player's caption. All but the notice are pack text.
   String? get message => _notice ?? controller.stage.unplaced.value ?? player.caption.value;
 
+  /// Supporting diagram explanation from the same turn, shown above [message].
+  String? get detail => (_notice == null && controller.stage.unplaced.value == null) ? player.detail.value : null;
+
   /// The pack's prompt for confirming line [position].
   String clarifyPrompt(int position) => pack.render(pack.ref('clarify.confirm_line', {'line': position}));
 
@@ -103,17 +134,20 @@ class TutorSession extends ChangeNotifier {
   }
 
   void _studentEdit(int revision, bool questionChanged) {
+    if (questionChanged && _switchingToTransfer) return;
     player.onPageChanged(revision, questionChanged: questionChanged);
     confirmations.forgetDead((id) => notebook.byId(id)?.isLive ?? false);
     if (questionChanged) {
       _correctable = null;
+      _activeConfirmedQuestion = null;
+      _pendingTransfer = null;
       confirmations.clear();
     }
   }
 
-  /// The page fields of a turn request, the crop image and the live IDs, or
-  /// null with a notice when there is nothing to mark.
-  Future<({Map<String, Object?> base, Uint8List png, Set<String> live})?> _page() async {
+  /// The page fields of a turn request, the crop image (when [withImage] is
+  /// true) and the live IDs, or null with a notice when there is nothing to mark.
+  Future<({Map<String, Object?> base, Uint8List? png, Set<String> live})?> _page({bool withImage = true}) async {
     final q = notebook.questionRegion;
     if (q == null) {
       _say('Select the question first, then press Mark.');
@@ -124,9 +158,10 @@ class TutorSession extends ChangeNotifier {
       _say('Write the question inside the box first.');
       return null;
     }
-    final png = await CropRenderer(notebook).renderPng(plan, marginLabels: true);
+    final png = withImage ? await CropRenderer(notebook).renderPng(plan, marginLabels: true) : null;
     var region = notebook.live(kind: SemanticKind.exampleRegion).firstOrNull;
-    region ??= await notebook.allocateExampleRegion(minW: exampleRegionWidth, minH: exampleRegionHeight);
+    region ??= await notebook.allocateExampleRegion(minW: exampleRegionWidth, minH: exampleRegionHeight) ??
+        await notebook.allocateExampleRegion(minW: 260, minH: 180);
     _lastLabels = plan.labels;
     return (
       base: <String, Object?>{
@@ -134,7 +169,7 @@ class TutorSession extends ChangeNotifier {
         'page_id': notebook.pageId,
         'page_revision': notebook.revision,
         'crop': {'image_ref': 'inline', 'scale': plan.scale, 'labels': plan.labels},
-        'question': {'object_id': plan.labels['L1'], 'confirmed_text': null},
+        'question': {'object_id': q.objectId, 'confirmed_text': _activeConfirmedQuestion},
         'offered_regions': [
           if (region != null) {'id': region.objectId, 'w': region.bounds.width, 'h': region.bounds.height},
         ],
@@ -162,13 +197,76 @@ class TutorSession extends ChangeNotifier {
     controller.stage.clearMarks();
     try {
       if (!await _ensureSession()) return;
-      final page = await _page();
+      final page = await _page(withImage: onDeviceReader == null);
       if (page == null) return;
-      final req = player.markRequest(base: confirmations.applyTo(page.base));
+      var base = confirmations.applyTo(page.base);
+      var cropPng = page.png;
+
+      Map<String, String> ocrAgreedReadings = const {};
+      Map<String, String> ocrAgreedLabels = const {};
+      if (onDeviceReader != null) {
+        final q = notebook.questionRegion!;
+        final plan = notebook.planCrop(questionRegionId: q.objectId);
+        final alreadyConfirmed = <String>{
+          if ((base['question']! as Map)['confirmed_text'] != null) 'L1',
+          if (base['confirmed_lines'] is Map) ...(base['confirmed_lines']! as Map).keys.cast<String>(),
+        };
+        final read = await onDeviceReader!.readLines(notebook, plan, alreadyConfirmed: alreadyConfirmed);
+        switch (read) {
+          case OnDeviceNeedsClarify(:final lines, :final diagnostics):
+            _clarify = ClarifyForm(ClarifyOutcome(lines));
+            _clarifyLabels = plan.labels;
+            _lastOcrDiagnostics = diagnostics;
+            _clarifyWasCorrection = false;
+            return;
+          case OnDeviceAgreed(:final readings, :final diagnostics):
+            _lastOcrDiagnostics = diagnostics;
+            ocrAgreedReadings = readings;
+            ocrAgreedLabels = plan.labels;
+            if (readings['L1'] != null) {
+              base = {
+                ...base,
+                'question': {...(base['question']! as Map).cast<String, Object?>(), 'confirmed_text': readings['L1']},
+              };
+            }
+            final extra = {
+              if (base['confirmed_lines'] is Map) ...(base['confirmed_lines']! as Map).cast<String, String>(),
+              for (final e in readings.entries)
+                if (e.key != 'L1') e.key: e.value,
+            };
+            if (extra.isNotEmpty) {
+              base = {...base, 'confirmed_lines': extra};
+            }
+            cropPng = null;
+          case OnDeviceUnavailable():
+            cropPng = await CropRenderer(notebook).renderPng(plan, marginLabels: true);
+        }
+      }
+
+      final req = player.markRequest(base: base);
       if (req == null) return;
       _busy = false;
       notifyListeners();
-      await _handle(await player.send(req, cropPng: page.png, liveObjectIds: page.live), page.base);
+      final outcome = await player.send(req, cropPng: cropPng, liveObjectIds: page.live);
+      if (outcome is EnvelopeOutcome &&
+          ocrAgreedReadings.isNotEmpty &&
+          (datasetRecorder?.enabled ?? false)) {
+        for (final entry in ocrAgreedReadings.entries) {
+          final objectId = ocrAgreedLabels[entry.key];
+          if (objectId == null) continue;
+          final diag = _lastOcrDiagnostics[entry.key];
+          await datasetRecorder!.recordLine(
+            notebook: notebook,
+            objectId: objectId,
+            lineRole: entry.key == 'L1' ? 'question' : 'work',
+            groundTruth: entry.value,
+            source: CaptureSource.ocrAgreed,
+            ocrPass0: diag?.pass0,
+            ocrPass1: diag?.pass1,
+          );
+        }
+      }
+      await _handle(outcome, base);
     } finally {
       _busy = false;
       notifyListeners();
@@ -178,7 +276,8 @@ class TutorSession extends ChangeNotifier {
   /// A typed reply to the open question.
   Future<void> reply(String text) async {
     if (!canTypeReply) return;
-    final page = await _page();
+    controller.stage.clearMarks();
+    final page = await _page(withImage: false);
     if (page == null) return;
     final req = player.replyRequest(text.trim(), 'text', base: page.base);
     if (req == null) return;
@@ -186,16 +285,115 @@ class TutorSession extends ChangeNotifier {
     await _handle(await player.send(req, liveObjectIds: page.live), page.base);
   }
 
+  /// Hint: asks the tutor for the next hint on the current question.
+  Future<void> hint() async {
+    if (!canHint) return;
+    await _sendSimple((base) => player.hintRequest(base: base));
+  }
+
+  /// Ask: sends a typed question [text] (1 to 500 characters) to the tutor.
+  Future<void> ask(String text) async {
+    final trimmed = text.trim();
+    if (!canAsk || trimmed.isEmpty) return;
+    await _sendSimple((base) => player.askRequest(trimmed, base: base));
+  }
+
+  Future<void> _sendSimple(Map<String, Object?>? Function(Map<String, Object?> base) build) async {
+    _busy = true;
+    _say(null);
+    controller.stage.clearMarks();
+    try {
+      if (!await _ensureSession()) return;
+      final page = await _page(withImage: false);
+      if (page == null) return;
+      final req = build(confirmations.applyTo(page.base));
+      if (req == null) return;
+      _busy = false;
+      notifyListeners();
+      await _handle(await player.send(req, liveObjectIds: page.live), page.base);
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> _handle(TurnOutcome out, Map<String, Object?> base) async {
     switch (out) {
-      case EnvelopeOutcome(:final envelope):
+      case EnvelopeOutcome(:final envelope, :final verdict):
         _correctable = _pointedLabel(envelope);
+        if (player.lastPlay is! Dropped) {
+          if (verdict != null && evidenceStore != null) {
+            await evidenceStore!.appendFromVerdict(verdict, observedAt: _clock());
+            if (reviewQueue != null) await reviewQueue!.load();
+          }
+          final transfer = _transferFromEnvelope(envelope);
+          if (transfer != null) {
+            _pendingTransfer = transfer;
+          } else if (verdict != null &&
+              (verdict['assessment_type'] == 'transfer' || verdict['assessment_type'] == 'retrieval')) {
+            if (verdict['assessment_type'] == 'transfer') _pendingTransfer = null;
+            _activeConfirmedQuestion = null;
+          }
+        }
       case ClarifyOutcome():
         _clarify = ClarifyForm(out);
         _clarifyLabels = ((base['crop']! as Map)['labels'] as Map).cast<String, String>();
       case ErrorOutcome():
         _notice = noticeFor(out.uiState);
     }
+    notifyListeners();
+  }
+
+  ({String equation, String prompt, String? regionId})? _transferFromEnvelope(Map<String, Object?> envelope) {
+    for (final a in (envelope['actions'] as List? ?? const []).cast<Map<Object?, Object?>>()) {
+      final card = a['card'] as Map<Object?, Object?>?;
+      if (card != null && card['slot'] == 'assess.transfer') {
+        final params = (card['params'] as Map?)?.cast<String, Object?>();
+        if (params != null) {
+          final aVal = params['a'], bVal = params['b'], cVal = params['c'], vVal = params['v'];
+          if (aVal != null && bVal != null && cVal != null && vVal != null) {
+            return (
+              equation: '$aVal$vVal + $bVal = $cVal',
+              prompt: pack.render(card),
+              regionId: a['region_id'] as String?,
+            );
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Prepares the session to solve a held-out review item in ink on the page.
+  void startReviewItem({required String equation, required String prompt}) {
+    player.stop();
+    confirmations.clear();
+    _correctable = null;
+    _pendingTransfer = null;
+    _activeConfirmedQuestion = equation;
+    _notice = prompt;
+    notifyListeners();
+  }
+
+  /// Focuses the pending transfer item so the next Mark sends its confirmed
+  /// equation text without cancelling the server's open transfer checkpoint.
+  Future<void> focusTransferItem() async {
+    final t = _pendingTransfer;
+    if (t == null) return;
+    _activeConfirmedQuestion = t.equation;
+    final rid = t.regionId;
+    if (rid != null) {
+      final region = notebook.byId(rid);
+      if (region != null && region.isLive) {
+        _switchingToTransfer = true;
+        try {
+          await controller.setQuestionRegion(Region(region.bounds.x0, region.bounds.y0, region.bounds.x1, region.bounds.y1));
+        } finally {
+          _switchingToTransfer = false;
+        }
+      }
+    }
+    _notice = t.prompt;
     notifyListeners();
   }
 
@@ -219,11 +417,30 @@ class TutorSession extends ChangeNotifier {
     player.stop();
     _clarify = ClarifyForm(ClarifyOutcome([(label: label, candidates: const [], problem: 'corrected')]));
     _clarifyLabels = _lastLabels;
+    _clarifyWasCorrection = true;
     notifyListeners();
   }
 
   /// The clarify sheet's answers: kept by line and sent with a new Mark.
   Future<void> sendClarify(Map<String, String> answers) async {
+    if (datasetRecorder?.enabled ?? false) {
+      final source = _clarifyWasCorrection ? CaptureSource.clarifyCorrected : CaptureSource.clarifyConfirmed;
+      for (final entry in answers.entries) {
+        final objectId = _clarifyLabels[entry.key];
+        if (objectId == null) continue;
+        final diag = _lastOcrDiagnostics[entry.key];
+        await datasetRecorder!.recordLine(
+          notebook: notebook,
+          objectId: objectId,
+          lineRole: entry.key == 'L1' ? 'question' : 'work',
+          groundTruth: entry.value,
+          source: source,
+          ocrPass0: diag?.pass0,
+          ocrPass1: diag?.pass1,
+        );
+      }
+    }
+    _clarifyWasCorrection = false;
     confirmations.confirmAll(answers, _clarifyLabels);
     _clarify = null;
     _correctable = null;
@@ -239,6 +456,8 @@ class TutorSession extends ChangeNotifier {
   /// Stop: audio and ink stop at once and the epoch rises first.
   void stop() {
     player.stop();
+    _activeConfirmedQuestion = null;
+    _pendingTransfer = null;
     _say(null);
   }
 
@@ -261,6 +480,7 @@ class TutorSession extends ChangeNotifier {
     controller.onStudentEdit = null;
     player.phase.removeListener(notifyListeners);
     player.caption.removeListener(notifyListeners);
+    player.detail.removeListener(notifyListeners);
     controller.stage.unplaced.removeListener(notifyListeners);
     player.dispose();
     super.dispose();

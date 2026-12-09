@@ -21,20 +21,29 @@ class StageMark {
 
 /// A card being written by the pen right now.
 class PenRun {
-  PenRun._(this.regionId, this.card, this.timeline, this.startedAtMs);
+  PenRun._(this.regionId, this.card, this.timeline, this.startedAtMs, {this.template});
   final String regionId;
   final LaidOutCard card;
   final PenTimeline timeline;
   final int startedAtMs;
+  final String? template;
 }
 
 /// A card shown as typeset text because a character has no glyph. Not on the
 /// page log, so it lasts while its region is live and this stage exists.
 @immutable
 class TypesetCard {
-  const TypesetCard(this.regionId, this.card);
+  const TypesetCard(this.regionId, this.card, {this.template});
   final String regionId;
   final LaidOutCard card;
+  final String? template;
+}
+
+class _TemplateSlot {
+  _TemplateSlot(this.top);
+  final double? top;
+  final List<String> strokeIds = [];
+  bool pendingCommit = false;
 }
 
 /// The lesson stage that writes (C05): WRITE, EQUATION and DRAW become
@@ -77,8 +86,11 @@ class InkLessonStage extends ChangeNotifier implements LessonStage {
 
   final List<PenRun> _running = [];
   final Map<PenRun, Timer> _timers = {};
+  final Map<PenRun, _TemplateSlot> _runSlots = {};
   final List<StageMark> _marks = [];
   final List<TypesetCard> _typeset = [];
+  final Map<(String, String), _TemplateSlot> _templateSlots = {};
+  final Set<String> _pendingErase = {};
   Future<void> _commits = Future.value();
   final ValueNotifier<String?> _unplaced = ValueNotifier(null);
   String? _lastAccessibilityText;
@@ -120,7 +132,9 @@ class InkLessonStage extends ChangeNotifier implements LessonStage {
         _marks.add(StageMark(action.type, target.objectId, target.bounds));
         notifyListeners();
       default:
-        return; // SPEAK and ASK are captions, shown by the player.
+        // SPEAK and ASK are captions, shown by the player; clear any stale no_fit banner.
+        _unplaced.value = null;
+        return;
     }
   }
 
@@ -128,31 +142,105 @@ class InkLessonStage extends ChangeNotifier implements LessonStage {
     final regionId = a.regionId;
     final region = regionId == null ? null : notebook.byId(regionId);
     if (region == null || !region.isLive) return; // never drawn at a dead region
-    final LaidOutCard card;
-    try {
-      final top = _usedBottom(region);
-      card = a.template != null
-          ? engine.layoutTemplate(a.template!, a.params, region.bounds, caption: a.text ?? '', top: top)
-          : engine.layoutCard(a.type, a.text ?? '', region.bounds, top: top);
-    } on LayoutError {
-      _unplaced.value = a.text;
-      notifyListeners();
-      return;
+
+    final template = a.template;
+    final key = template == null ? null : (regionId!, template);
+    final prev = key == null ? null : _templateSlots[key];
+    final activePrev = prev != null &&
+        (_running.any((r) => r.regionId == regionId && r.template == template) ||
+            _typeset.any((t) => t.regionId == regionId && t.template == template) ||
+            prev.pendingCommit ||
+            prev.strokeIds.any((id) => notebook.page.strokes[id]?.layer == InkLayer.aiTeaching));
+
+    double? top;
+    LaidOutCard card;
+    var clearRegionFirst = false;
+
+    LaidOutCard layoutAt(double? t) => template != null
+        ? engine.layoutTemplate(template, a.params, region.bounds, caption: a.text ?? '', top: t)
+        : engine.layoutCard(a.type, a.text ?? '', region.bounds, top: t);
+
+    if (activePrev) {
+      try {
+        top = prev.top;
+        card = layoutAt(top);
+      } on LayoutError {
+        _unplaced.value = a.text;
+        notifyListeners();
+        return;
+      }
+    } else if (a.type == 'EQUATION' && a.placement == 'reserved_example' && _hasAiInkInRegion(region)) {
+      try {
+        top = null;
+        card = layoutAt(null);
+        clearRegionFirst = true;
+      } on LayoutError {
+        _unplaced.value = a.text;
+        notifyListeners();
+        return;
+      }
+    } else {
+      try {
+        top = _usedBottom(region);
+        card = layoutAt(top);
+      } on LayoutError catch (e) {
+        if (e.code == 'no_fit' && _hasAiInkInRegion(region)) {
+          try {
+            top = null;
+            card = layoutAt(null);
+            clearRegionFirst = true;
+          } on LayoutError {
+            _unplaced.value = a.text;
+            notifyListeners();
+            return;
+          }
+        } else {
+          _unplaced.value = a.text;
+          notifyListeners();
+          return;
+        }
+      }
     }
+
+    if (clearRegionFirst) {
+      _clearRegionAiInk(region);
+    }
+
+    _TemplateSlot? slot;
+    if (key != null) {
+      if (activePrev && !clearRegionFirst) {
+        for (var i = _running.length - 1; i >= 0; i--) {
+          final run = _running[i];
+          if (run.regionId == regionId && run.template == template) {
+            _timers.remove(run)?.cancel();
+            _runSlots.remove(run);
+            _running.removeAt(i);
+          }
+        }
+        _typeset.removeWhere((t) => t.regionId == regionId && t.template == template);
+        if (prev.strokeIds.isNotEmpty) {
+          _eraseStrokes(List.of(prev.strokeIds));
+        }
+      }
+      slot = _TemplateSlot(top);
+      _templateSlots[key] = slot;
+    }
+
     _unplaced.value = null;
     _lastAccessibilityText = card.accessibilityText;
     if (!card.isInk) {
-      _typeset.add(TypesetCard(regionId!, card));
+      _typeset.add(TypesetCard(regionId!, card, template: template));
       notifyListeners();
       return;
     }
     final timeline = engine.play(card, durationMs: math.max(1, a.durationMs));
     if (!animate) {
-      _commit(card, timeline);
+      _commit(card, timeline, slot: slot);
       notifyListeners();
       return;
     }
-    final run = PenRun._(regionId!, card, timeline, _nowMs());
+    final run = PenRun._(regionId!, card, timeline, _nowMs(), template: template);
+    if (slot != null) _runSlots[run] = slot;
     _running.add(run);
     _timers[run] = Timer(Duration(milliseconds: timeline.durationMs), () => _finish(run));
     notifyListeners();
@@ -169,7 +257,7 @@ class InkLessonStage extends ChangeNotifier implements LessonStage {
     }
 
     for (final s in notebook.page.strokes.values) {
-      if (s.layer == InkLayer.aiTeaching) take(s.bounds);
+      if (s.layer == InkLayer.aiTeaching && !_pendingErase.contains(s.strokeId)) take(s.bounds);
     }
     for (final run in _running) {
       if (run.regionId == region.objectId) take(run.card.bounds);
@@ -182,37 +270,115 @@ class InkLessonStage extends ChangeNotifier implements LessonStage {
 
   void _finish(PenRun run) {
     _timers.remove(run);
+    final slot = _runSlots.remove(run);
     if (!_running.remove(run)) return;
-    _commit(run.card, run.timeline);
+    _commit(run.card, run.timeline, slot: slot);
     notifyListeners();
   }
 
-  void _commit(LaidOutCard card, PenTimeline timeline) {
+  void _commit(LaidOutCard card, PenTimeline timeline, {_TemplateSlot? slot}) {
     final ops = engine.commit(card, pageId: notebook.pageId, nextSeq: 1, newId: newId, timeline: timeline);
-    _commits = _commits.then((_) async {
+    if (slot != null) {
       for (final op in ops) {
-        // The seq is taken at the moment of applying, so a student stroke
-        // that landed meanwhile does not make the AI's operation a gap.
-        try {
-          await notebook.apply(NotebookOp(
-            opId: op.opId,
-            pageId: op.pageId,
-            seq: notebook.revision + 1,
-            author: op.author,
-            payload: op.payload,
-          ));
-        } on OpError {
-          break; // the page refused it; the rest of the card is not written
+        final payload = op.payload;
+        if (payload is AddStroke) {
+          slot.strokeIds.add(payload.stroke.strokeId);
         }
+      }
+      slot.pendingCommit = true;
+    }
+    _commits = _commits.then((_) async {
+      try {
+        for (final op in ops) {
+          // The seq is taken at the moment of applying, so a student stroke
+          // that landed meanwhile does not make the AI's operation a gap.
+          try {
+            await notebook.apply(NotebookOp(
+              opId: op.opId,
+              pageId: op.pageId,
+              seq: notebook.revision + 1,
+              author: op.author,
+              payload: op.payload,
+            ));
+          } on OpError {
+            break; // the page refused it; the rest of the card is not written
+          }
+        }
+      } finally {
+        if (slot != null) slot.pendingCommit = false;
       }
       if (!_disposed) notifyListeners();
     });
   }
 
-  /// Removes the transient marks (the screen calls this on the next Mark).
+  List<String> _regionAiStrokeIds(SemanticObject region) {
+    final r = region.bounds;
+    return [
+      for (final s in notebook.page.strokes.values)
+        if (s.layer == InkLayer.aiTeaching &&
+            !_pendingErase.contains(s.strokeId) &&
+            s.bounds.x0 <= r.x1 &&
+            s.bounds.x1 >= r.x0 &&
+            s.bounds.y0 <= r.y1 &&
+            s.bounds.y1 >= r.y0)
+          s.strokeId,
+    ];
+  }
+
+  bool _hasAiInkInRegion(SemanticObject region) =>
+      _regionAiStrokeIds(region).isNotEmpty ||
+      _running.any((r) => r.regionId == region.objectId) ||
+      _typeset.any((t) => t.regionId == region.objectId);
+
+  void _clearRegionAiInk(SemanticObject region) {
+    for (var i = _running.length - 1; i >= 0; i--) {
+      final run = _running[i];
+      if (run.regionId == region.objectId) {
+        _timers.remove(run)?.cancel();
+        _runSlots.remove(run);
+        _running.removeAt(i);
+      }
+    }
+    _typeset.removeWhere((t) => t.regionId == region.objectId);
+    _templateSlots.removeWhere((k, _) => k.$1 == region.objectId);
+    final ids = _regionAiStrokeIds(region);
+    if (ids.isNotEmpty) _eraseStrokes(ids);
+  }
+
+  void _eraseStrokes(List<String> ids) {
+    _pendingErase.addAll(ids);
+    _commits = _commits.then((_) async {
+      try {
+        final liveAi = [
+          for (final id in ids)
+            if (notebook.page.strokes[id]?.layer == InkLayer.aiTeaching) id,
+        ];
+        if (liveAi.isEmpty) return;
+        try {
+          await notebook.apply(NotebookOp(
+            opId: newId('op'),
+            pageId: notebook.pageId,
+            seq: notebook.revision + 1,
+            author: InkAuthor.ai,
+            payload: EraseStrokes(liveAi),
+          ));
+        } on OpError {
+          // Ignore if already erased.
+        }
+        if (!_disposed) notifyListeners();
+      } finally {
+        _pendingErase.removeAll(ids);
+      }
+    });
+  }
+
+  /// Removes the transient marks and any stale unplaced caption (the screen calls this on the next turn).
   void clearMarks() {
-    if (_marks.isEmpty) return;
+    final hadMarks = _marks.isNotEmpty;
+    final hadUnplaced = _unplaced.value != null;
+    if (!hadMarks && !hadUnplaced) return;
     _marks.clear();
+    _unplaced.value = null;
     notifyListeners();
   }
 
@@ -222,6 +388,7 @@ class InkLessonStage extends ChangeNotifier implements LessonStage {
       t.cancel();
     }
     _timers.clear();
+    _runSlots.clear();
     _running.clear();
     _marks.clear();
     _unplaced.value = null;

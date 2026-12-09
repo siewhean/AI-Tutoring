@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'learning_progress/review_bank.dart';
+import 'learning_progress/review_queue.dart';
 import 'notebook/notebook_controller.dart';
 import 'notebook/notebook_screen.dart';
 import 'notebook/page_nav.dart';
@@ -34,14 +36,14 @@ class _Home extends StatefulWidget {
 
 class _HomeState extends State<_Home> {
   // Pages are files p1.jsonl, p2.jsonl, ... in the notebooks folder; each has its own
-  // operation log and tutor session.
+  // operation log, progress store, and tutor session.
   int _page = 1;
   int _count = 1;
-  late Future<(NotebookController, TutorSession?)> _current = _start();
+  late Future<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)> _current = _start();
 
   Future<Directory> _docs() => getApplicationDocumentsDirectory();
 
-  Future<(NotebookController, TutorSession?)> _start() async {
+  Future<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)> _start() async {
     final dir = Directory('${(await _docs()).path}/notebooks');
     if (await dir.exists()) {
       final numbers = [
@@ -53,10 +55,12 @@ class _HomeState extends State<_Home> {
     return _open(_page);
   }
 
-  Future<(NotebookController, TutorSession?)> _open(int n) async {
+  Future<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)> _open(int n) async {
     final docs = await _docs();
     final c = await NotebookController.open(File('${docs.path}/notebooks/p$n.jsonl'), pageId: 'p$n');
-    return (c, await TutorSetup.open(c, docs));
+    final (store, queue, bank) = await TutorSetup.openProgress(docs);
+    final tutor = await TutorSetup.open(c, docs, evidenceStore: store, reviewQueue: queue);
+    return (c, tutor, queue, bank);
   }
 
   /// Opens page [n] and closes the one being left once its screen is gone.
@@ -67,7 +71,7 @@ class _HomeState extends State<_Home> {
       if (n > _count) _count = n;
       _current = _open(n);
     });
-    final (c, tutor) = await old;
+    final (c, tutor, _, _) = await old;
     tutor?.stop();
     await WidgetsBinding.instance.endOfFrame;
     tutor?.dispose();
@@ -77,7 +81,7 @@ class _HomeState extends State<_Home> {
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<(NotebookController, TutorSession?)>(
+    return FutureBuilder<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)>(
       future: _current,
       builder: (context, snap) {
         if (snap.hasError) {
@@ -94,11 +98,13 @@ class _HomeState extends State<_Home> {
         if (!snap.hasData || snap.connectionState != ConnectionState.done) {
           return const CupertinoPageScaffold(child: Center(child: CupertinoActivityIndicator()));
         }
-        final (controller, tutor) = snap.data!;
+        final (controller, tutor, reviewQueue, reviewBank) = snap.data!;
         return NotebookScreen(
           key: ValueKey(_page),
           controller: controller,
           tutor: tutor,
+          reviewQueue: reviewQueue,
+          reviewBank: reviewBank,
           title: 'Linear equations, page $_page',
           pages: PageNav(
             number: _page,

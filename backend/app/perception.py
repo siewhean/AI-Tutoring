@@ -8,7 +8,12 @@ decision; tests use the scripted fakes below.
 """
 from __future__ import annotations
 
+import base64
+import json
 import re
+import urllib.error
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -124,9 +129,12 @@ _KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
     ("slip", ("typo", "oops", "careless", "misread", "wrote it wrong", "slip", "silly mistake", "made a mistake",
               "just a mistake", "by mistake", "miscopied")),
     ("keeps_sign_when_moving", ("other side", "move", "moved", "bring", "brought", "carry", "same sign", "plus",
-                                "added", "add it")),
-    ("one_side_only", ("one side", "only the left", "only the right", "just the left", "just the right")),
-    ("inverse_confusion", ("times", "multiply", "minus the", "subtract the 3", "take away")),
+                                "added", "add it", "shifted", "shift", "bring over", "brought over", "adding",
+                                "added it")),
+    ("one_side_only", ("one side", "only the left", "only the right", "just the left", "just the right",
+                       "left side only", "right side only", "forgot the other", "didn't change the other")),
+    ("inverse_confusion", ("times", "multiply", "minus the", "subtract the 3", "take away", "divided", "divide it",
+                           "multiplied", "subtracted")),
 ]
 
 
@@ -154,3 +162,116 @@ def classify_reply(classifier: ReplyClassifier, text: str, labels: list[str]) ->
     if label not in labels and label != "unclear":
         raise ProviderUnavailable("classifier answered outside the label list")
     return label
+
+
+def _image_mime(image: bytes) -> str:
+    if image.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if image.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    raise ProviderUnavailable("unsupported image format")
+
+
+def _extract_json_object(raw: str) -> dict[str, str]:
+    text = raw.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 3 and lines[-1].strip() == "```":
+            text = "\n".join(lines[1:-1]).strip()
+    try:
+        parsed = json.loads(text)
+    except ValueError as e:
+        raise ProviderUnavailable("provider did not return a JSON object") from e
+    if not isinstance(parsed, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in parsed.items()):
+        raise ProviderUnavailable("provider JSON must map string labels to strings")
+    return {k: v.strip() for k, v in parsed.items()}
+
+
+def _prompt_for_variant(labels: list[str], variant: int) -> str:
+    keys = ", ".join(labels)
+    if variant == 0:
+        return (
+            "Read each labelled handwritten algebra line from top to bottom in the image. "
+            f"Return ONLY a JSON object with exact keys [{keys}] mapping each label to the "
+            "plain ASCII equation exactly as written (digits, letters, +, -, =, (, )). "
+            "Do not solve, simplify, or fix student mistakes."
+        )
+    return (
+        "Perform an independent character-by-character visual audit of each labelled line "
+        f"({keys}) in the image, checking every sign, coefficient, and digit from right to left. "
+        "Preserve any student error verbatim in plain ASCII. Return ONLY a JSON object with those exact keys."
+    )
+
+
+def _chat_completions_url(base_url: str) -> str:
+    parsed = urllib.parse.urlparse(base_url.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("vision base_url must be http or https")
+    clean = base_url.strip().rstrip("/")
+    if clean.endswith("/chat/completions"):
+        return clean
+    if clean.endswith("/v1"):
+        return f"{clean}/chat/completions"
+    return f"{clean}/v1/chat/completions"
+
+
+class OpenAICompatVisionProvider:
+    """OpenAI-compatible VisionProvider for local VLMs (Ollama, MLX-VLM, vLLM) or hosted endpoints."""
+
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        *,
+        second_model: str | None = None,
+        api_key: str | None = None,
+        cost_cents_per_call: float = 0.0,
+    ) -> None:
+        self.endpoint = _chat_completions_url(base_url)
+        self.model = model
+        self.second_model = second_model
+        self.api_key = api_key
+        self.model_version = f"{model}+{second_model}" if second_model and second_model != model else model
+        self.cost_cents_per_call = float(cost_cents_per_call)
+
+    def read_lines(self, image: bytes, labels: list[str], *, variant: int, timeout_s: float) -> dict[str, str]:
+        mime = _image_mime(image)
+        data_url = f"data:{mime};base64,{base64.b64encode(image).decode('ascii')}"
+        chosen_model = self.second_model if (variant != 0 and self.second_model) else self.model
+        payload = {
+            "model": chosen_model,
+            "temperature": 0,
+            "max_tokens": 256,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": _prompt_for_variant(labels, variant)},
+                        {"type": "image_url", "image_url": {"url": data_url}},
+                    ],
+                }
+            ],
+        }
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        req = urllib.request.Request(
+            self.endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                raw_body = resp.read().decode("utf-8")
+        except (urllib.error.URLError, TimeoutError, OSError, UnicodeDecodeError) as e:
+            raise ProviderUnavailable(f"vision request failed: {type(e).__name__}") from e
+        try:
+            body = json.loads(raw_body)
+            content = body["choices"][0]["message"]["content"]
+        except (ValueError, KeyError, IndexError, TypeError) as e:
+            raise ProviderUnavailable("malformed chat completion response") from e
+        if not isinstance(content, str):
+            raise ProviderUnavailable("chat completion content is not a string")
+        return _extract_json_object(content)

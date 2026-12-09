@@ -4,6 +4,10 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 
 import 'package:education_protocol/education_protocol.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:learning_app/learning_progress/evidence_store.dart';
+import 'package:learning_app/learning_progress/retention_engine.dart';
+import 'package:learning_app/learning_progress/review_bank.dart';
+import 'package:learning_app/learning_progress/review_queue.dart';
 import 'package:learning_app/lesson_player/lesson_player.dart';
 import 'package:learning_app/notebook/notebook_controller.dart';
 import 'package:learning_app/notebook/notebook_screen.dart';
@@ -13,6 +17,7 @@ import 'package:learning_app/tutor_session/tutor_session.dart';
 import 'package:universal_ink/universal_ink.dart';
 
 import '../lesson_player/lesson_player_test.dart' show fixture, loadRepoPack;
+import '../test_support.dart' show loadFixtures, singaporeLocal;
 import '../tutor/fake_server.dart';
 
 void main() {
@@ -63,7 +68,7 @@ void main() {
 
   /// A fixture envelope moved onto the request the server just received:
   /// line-a and line-b become L1 and L2, rgn-ex-1 the offered region.
-  void answerNextTurnWith(String name) {
+  void answerNextTurnWith(String name, {Map<String, Object?>? verdict}) {
     server.onCall = (call) {
       if (!call.path.endsWith('/turn')) return;
       final req = call.request;
@@ -77,7 +82,9 @@ void main() {
         }
         if (a.containsKey('region_id')) a['region_id'] = region;
       }
-      server.script('/turn', [TransportResponse(200, {'envelope': env})]);
+      server.script('/turn', [
+        TransportResponse(200, {'envelope': env, if (verdict != null) 'verdict': verdict}),
+      ]);
       server.onCall = null;
     };
   }
@@ -95,6 +102,12 @@ void main() {
     expect(authorized, 1);
     final req = server.to('/turn').single.request;
     expect(req['intent'], 'mark');
+    final labelIds = ((req['crop']! as Map)['labels'] as Map).values.cast<String>();
+    final qId = (req['question']! as Map)['object_id'] as String;
+    final offeredIds = ((req['offered_regions']! as List).cast<Map>()).map((r) => r['id'] as String);
+    expect(qId, c.notebook.questionRegion!.objectId);
+    final allIds = [...labelIds, qId, ...offeredIds];
+    expect(allIds.toSet(), hasLength(allIds.length));
     expect(((req['crop']! as Map)['labels'] as Map).keys, ['L1', 'L2']);
     expect(server.to('/turn').single.body['image_base64'], isA<String>());
     final offered = (req['offered_regions']! as List).single as Map;
@@ -109,7 +122,7 @@ void main() {
       expect(s.bounds.x0 >= region.bounds.x0 && s.bounds.y1 <= region.bounds.y1, isTrue);
     }
     expect(tutor.phase, TutorPhase.yourTurn);
-    expect(tutor.message, 'What can we do to both sides to remove plus 4?');
+    expect(tutor.message, pack.render(pack.ref('example.step_subtract', {'b': 4})));
     expect(tutor.canTypeReply, isTrue); // this WAIT accepts ink and text
   });
 
@@ -204,5 +217,282 @@ void main() {
     expect(find.text('I want to read line 2 correctly. Please check what I read.'), findsOneWidget);
     expect(find.text("That's Not What I Wrote"), findsOneWidget);
     await tester.binding.setSurfaceSize(null);
+  });
+
+  test('hint and ask send the right intents without requiring a crop image', () async {
+    await writeQuestion();
+    answerNextTurnWith('ok_hint');
+    await tutor.hint();
+    var req = server.to('/turn').last.request;
+    expect(req['intent'], 'hint');
+    expect(server.to('/turn').last.body['image_base64'], isNull);
+
+    answerNextTurnWith('ok_acknowledge');
+    await tutor.ask('how do I isolate x?');
+    req = server.to('/turn').last.request;
+    expect(req['intent'], 'ask');
+    expect(req['ask_text'], 'how do I isolate x?');
+    expect(server.to('/turn').last.body['image_base64'], isNull);
+    await c.stage.settled;
+  });
+
+  test('server verdict is persisted to EvidenceStore and refreshes ReviewQueueController', () async {
+    final evDir = Directory('${tmp.path}/progress')..createSync();
+    final store = FileEvidenceStore(evDir);
+    final bank = ReviewBank.fromPack(pack);
+    final queue = ReviewQueueController(
+      store: store,
+      directory: evDir,
+      itemBank: bank.idsByConcept,
+      clock: () => DateTime.utc(2027, 1, 20, 8),
+      engine: const ReferenceRetentionEngine(Rules(), singaporeLocal),
+    );
+    final s = TutorSession(
+      controller: c,
+      client: client,
+      pack: pack,
+      evidenceStore: store,
+      reviewQueue: queue,
+      clock: () => DateTime.utc(2027, 1, 10, 8),
+      sleep: (_) async {},
+      authorize: (_) async {
+        if (client.sessionId == null) await client.startSession(pageId: 'p1', packSha256: pack.sha256);
+      },
+    )..player.reducedMotion = true;
+
+    await writeQuestion();
+    final verdict =
+        ((loadFixtures('verdict').firstWhere((f) => f['name'] == 'ok_with_verdict')['doc'] as Map)['verdict'] as Map)
+            .cast<String, dynamic>();
+    answerNextTurnWith('ok_acknowledge', verdict: verdict);
+    await s.mark();
+    await c.stage.settled;
+    expect(s.notice, isNull);
+    expect(s.player.lastPlay, isA<Played>());
+
+    final events = await store.events().toList();
+    expect(events, hasLength(1));
+    expect(events.single['concept_id'], pack.cardId);
+    expect(queue.due, hasLength(1));
+    s.dispose();
+  });
+
+  test('startReviewItem and focusTransferItem set question.confirmed_text without cancelling', () async {
+    await writeQuestion();
+    tutor.startReviewItem(equation: '4m + 9 = 37', prompt: 'Review: solve 4m + 9 = 37');
+    expect(tutor.notice, 'Review: solve 4m + 9 = 37');
+
+    answerNextTurnWith('ok_acknowledge');
+    await tutor.mark();
+    expect((server.to('/turn').last.request['question'] as Map)['confirmed_text'], '4m + 9 = 37');
+
+    // Now test assess.transfer + focusTransferItem
+    final exRegion = await c.notebook.allocateExampleRegion(minW: 320, minH: 220);
+    final transferEnv = {
+      'protocol_version': '2.1',
+      'event_id': 'evt-transfer',
+      'session_id': 's-1',
+      'turn_id': 't-2',
+      'page_id': 'p1',
+      'page_revision': c.revision,
+      'cancel_epoch': client.cancelEpoch,
+      'pack_sha256': pack.sha256,
+      'policy_version': 'policy-0.1',
+      'gate_decision_id': 'gd-1',
+      'gate_version': 'gate-0.1',
+      'model_version': 'none',
+      'confidence': 'high',
+      'verification_status': 'verified',
+      'purpose': 'assessment',
+      'interrupt_policy': 'cancel_on_edit_or_stop',
+      'actions': [
+        {
+          'seq': 1,
+          'type': 'WRITE',
+          'start_ms': 0,
+          'duration_ms': 100,
+          'region_id': exRegion!.objectId,
+          'placement': 'reserved_example',
+          'card': {
+            'id': pack.cardId,
+            'version': 1,
+            'slot': 'assess.transfer',
+            'params': {'a': 2, 'b': 4, 'c': 12, 'v': 'y'},
+          },
+        },
+        {
+          'seq': 2,
+          'type': 'WAIT',
+          'start_ms': 100,
+          'checkpoint_id': 'cp-tr',
+          'accepted_inputs': ['ink', 'text'],
+        },
+      ],
+    };
+    server.script('/turn', [TransportResponse(200, {'envelope': transferEnv})]);
+    await tutor.mark();
+    await c.stage.settled;
+    expect(tutor.notice, isNull);
+    expect(tutor.player.lastPlay, isA<Waiting>());
+    expect(tutor.pendingTransfer?.equation, '2y + 4 = 12');
+
+    await tutor.focusTransferItem();
+    expect(server.to('/cancel'), isEmpty);
+    expect(tutor.activeQuestionText, '2y + 4 = 12');
+    await c.commitStroke([InkPoint(exRegion.bounds.x0 + 10, exRegion.bounds.y0 + 20, 0), InkPoint(exRegion.bounds.x0 + 80, exRegion.bounds.y0 + 24, 16)], tool: 'stylus');
+    answerNextTurnWith('ok_acknowledge');
+    await tutor.mark();
+    await c.stage.settled;
+    expect((server.to('/turn').last.request['question'] as Map)['confirmed_text'], '2y + 4 = 12');
+  });
+
+  testWidgets('NotebookScreen wires Hint, Ask, Hide Tutor Ink, and Review', (tester) async {
+    final evDir = Directory('${tmp.path}/progress_ui')..createSync();
+    final store = FileEvidenceStore(evDir);
+    final bank = ReviewBank.fromPack(pack);
+    final queue = ReviewQueueController(
+      store: store,
+      directory: evDir,
+      itemBank: bank.idsByConcept,
+      clock: () => DateTime.utc(2027, 1, 20, 8),
+      engine: const ReferenceRetentionEngine(Rules(), singaporeLocal),
+    );
+    await tester.binding.setSurfaceSize(const Size(1024, 1366));
+    await tester.pumpWidget(CupertinoApp(
+      home: NotebookScreen(
+        controller: c,
+        tutor: tutor,
+        reviewQueue: queue,
+        reviewBank: bank,
+        title: 'Page 1',
+      ),
+    ));
+
+    await tester.runAsync(() async {
+      await writeQuestion();
+      await c.notebook.allocateExampleRegion(minW: exampleRegionWidth, minH: exampleRegionHeight);
+    });
+    answerNextTurnWith('ok_acknowledge');
+    await tester.tap(find.text('Hint'));
+    await tester.pumpAndSettle();
+    expect(server.to('/turn').last.request['intent'], 'hint');
+
+    answerNextTurnWith('ok_acknowledge');
+    await tester.tap(find.text('Ask'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ask the Tutor'), findsOneWidget);
+    await tester.enterText(find.byType(CupertinoTextField), 'why subtract 7?');
+    await tester.tap(find.text('Send'));
+    await tester.pumpAndSettle();
+    expect(server.to('/turn').last.request['intent'], 'ask');
+    expect(server.to('/turn').last.request['ask_text'], 'why subtract 7?');
+
+    // Hide Tutor Ink via More
+    await tester.tap(find.bySemanticsLabel('More'));
+    await tester.pumpAndSettle();
+    expect(find.text('Review'), findsOneWidget);
+    expect(find.text('Hide Tutor Ink'), findsWidgets);
+    await tester.tap(find.text('Hide Tutor Ink').last);
+    await tester.pumpAndSettle();
+    expect(c.showTutorInk, isFalse);
+
+    // Open Review via More
+    await tester.tap(find.bySemanticsLabel('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review'));
+    await tester.pumpAndSettle();
+    expect(find.text('Nothing to review today.'), findsOneWidget);
+    tutor.stop();
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pump();
+    await tester.binding.setSurfaceSize(null);
+  });
+
+  test('EXAMPLE_RETURN shows return.try_original caption and enters ink-only yourTurn', () async {
+    await writeQuestion();
+    final qId = c.notebook.questionRegion!.objectId;
+    final exRegion = (await c.notebook.allocateExampleRegion(minW: exampleRegionWidth, minH: exampleRegionHeight))!;
+    final returnEnv = {
+      'protocol_version': '2.1',
+      'event_id': 'evt-ret',
+      'session_id': 's-1',
+      'turn_id': 't-ret',
+      'page_id': 'p1',
+      'page_revision': c.revision,
+      'cancel_epoch': client.cancelEpoch,
+      'pack_sha256': pack.sha256,
+      'policy_version': 'policy-0.1',
+      'gate_decision_id': 'gd-1',
+      'gate_version': 'gate-0.1',
+      'model_version': 'none',
+      'confidence': 'high',
+      'verification_status': 'verified',
+      'purpose': 'return',
+      'interrupt_policy': 'cancel_on_edit_or_stop',
+      'actions': [
+        {
+          'seq': 1,
+          'type': 'DRAW',
+          'start_ms': 0,
+          'duration_ms': 100,
+          'region_id': exRegion.objectId,
+          'placement': 'reserved_example',
+          'template': 'balance_scale',
+          'card': {
+            'id': pack.cardId,
+            'version': 1,
+            'slot': 'example.final_balance',
+            'params': {'a': 2, 's': 4, 'v': 'y'},
+          },
+        },
+        {
+          'seq': 2,
+          'type': 'SPEAK',
+          'start_ms': 100,
+          'duration_ms': 100,
+          'card': {
+            'id': pack.cardId,
+            'version': 1,
+            'slot': 'example.final',
+            'params': {'v': 'y', 's': 4},
+          },
+        },
+        {
+          'seq': 3,
+          'type': 'RETURN_TO_ORIGINAL',
+          'start_ms': 200,
+          'duration_ms': 100,
+          'target_id': qId,
+        },
+        {
+          'seq': 4,
+          'type': 'SPEAK',
+          'start_ms': 300,
+          'duration_ms': 100,
+          'card': {
+            'id': pack.cardId,
+            'version': 1,
+            'slot': 'return.try_original',
+            'params': {},
+          },
+        },
+        {
+          'seq': 5,
+          'type': 'WAIT',
+          'start_ms': 400,
+          'checkpoint_id': 'cp-ret',
+          'accepted_inputs': ['ink'],
+        },
+      ],
+    };
+    server.script('/turn', [TransportResponse(200, {'envelope': returnEnv})]);
+    await tutor.mark();
+    await c.stage.settled;
+    expect(tutor.phase, TutorPhase.yourTurn);
+    expect(tutor.canTypeReply, isFalse);
+    expect(tutor.canMark, isTrue);
+    expect(tutor.detail, pack.render(pack.ref('example.final', {'v': 'y', 's': 4})));
+    expect(tutor.message, pack.render(pack.ref('return.try_original', {})));
   });
 }

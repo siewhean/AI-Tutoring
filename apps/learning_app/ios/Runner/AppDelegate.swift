@@ -16,6 +16,9 @@ import UIKit.UIGestureRecognizerSubclass
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PencilInputPlugin") {
       PencilInputPlugin.register(with: registrar)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "VisionOcrPlugin") {
+      VisionOcrPlugin.register(with: registrar)
+    }
   }
 }
 
