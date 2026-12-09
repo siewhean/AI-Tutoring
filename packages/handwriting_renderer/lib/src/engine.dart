@@ -42,19 +42,22 @@ class AiWritingEngine {
 
   /// Lays out the rendered text of a WRITE or EQUATION card in [region],
   /// starting at [top] (default: the region's top). Throws [LayoutError].
-  LaidOutCard layoutCard(String actionType, String renderedText, Bounds region, {double? top}) =>
-      text.layout(
-        renderedText,
-        region: region,
-        top: top,
-        maxCap: actionType == 'EQUATION' ? equationCap : noteCap,
-      );
+  LaidOutCard layoutCard(String actionType, String renderedText, Bounds region, {double? top, double? maxCap}) {
+    final cap = maxCap ?? (actionType == 'EQUATION' ? equationCap : noteCap);
+    return text.layout(
+      renderedText,
+      region: region,
+      top: top,
+      maxCap: cap,
+      minCapOverride: cap < text.minCap ? cap : null,
+    );
+  }
 
   /// Lays out a DRAW card's [template] with the card's [params] in [region].
   /// [caption] is the card's rendered pack text. Throws [LayoutError].
   LaidOutCard layoutTemplate(String template, Map<String, Object?> params, Bounds region,
-          {required String caption, double? top}) =>
-      templates.layout(template, params, region: region, top: top, caption: caption);
+          {required String caption, double? top, double? targetCapHeight}) =>
+      templates.layout(template, params, region: region, top: top, targetCapHeight: targetCapHeight, caption: caption);
 
   /// The playback clock for [card] over [durationMs].
   PenTimeline play(LaidOutCard card, {required int durationMs}) => PenTimeline(card, durationMs: durationMs);
@@ -71,6 +74,7 @@ class AiWritingEngine {
     PenTimeline? timeline,
     int durationMs = 0,
     int startMs = 0,
+    double strokeWidth = AiPen.width,
   }) {
     if (!card.isInk) return const [];
     final times = (timeline ?? PenTimeline(card, durationMs: durationMs)).pointTimes;
@@ -87,7 +91,7 @@ class AiWritingEngine {
           layer: InkLayer.aiTeaching,
           tool: AiPen.tool,
           brushVersion: AiPen.brushVersion,
-          width: AiPen.width,
+          width: strokeWidth,
           color: AiPen.color,
           points: [for (var j = 0; j < s.length; j++) InkPoint(s[j].x, s[j].y, startMs + times[i][j])],
         )),

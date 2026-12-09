@@ -102,6 +102,7 @@ class TextLayout {
     required Bounds region,
     double? top,
     double maxCap = 28,
+    double? minCapOverride,
     String? caption,
     String? accessibilityText,
   }) {
@@ -109,7 +110,8 @@ class TextLayout {
     final clean = text.trim().replaceAll(RegExp(r'\s+'), ' ');
     if (clean.isEmpty) throw LayoutError('no_fit', 'empty text');
     final typeset = !supports(clean);
-    for (var cap = maxCap; cap >= minCap - 1e-9; cap -= capStep) {
+    final floorCap = minCapOverride ?? minCap;
+    for (var cap = maxCap; cap >= floorCap - 1e-9; cap -= capStep) {
       final s = cap / GlyphAtlas.capHeight;
       final lines = _wrap(clean, box.width / s, typeset);
       if (lines == null) continue;

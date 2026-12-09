@@ -318,4 +318,18 @@ void main() {
     }
     expect(missing, isEmpty);
   });
+
+  test('optional maxCap and targetCapHeight scale equations and balance_scale smaller without altering defaults', () {
+    const region = Bounds(0, 0, 360, 260);
+    final defEq = e.layoutCard('EQUATION', '2y + 4 = 12', region);
+    final smallEq = e.layoutCard('EQUATION', '2y + 4 = 12', region, maxCap: 14);
+    expect(smallEq.bounds.height, lessThan(defEq.bounds.height));
+    expect(smallEq.bounds.width, lessThan(defEq.bounds.width));
+
+    final defScale = e.layoutTemplate('balance_scale', const {'a': 2, 'b': 4, 'c': 12, 'v': 'y'}, region, caption: 'b');
+    final smallScale = e.layoutTemplate('balance_scale', const {'a': 2, 'b': 4, 'c': 12, 'v': 'y'}, region,
+        caption: 'b', targetCapHeight: 12);
+    expect(smallScale.bounds.height, lessThan(defScale.bounds.height));
+    expect(smallScale.bounds.width, lessThan(defScale.bounds.width));
+  });
 }

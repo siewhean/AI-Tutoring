@@ -23,11 +23,14 @@ class Templates {
     Map<String, Object?> params, {
     required Bounds region,
     double? top,
+    double? targetCapHeight,
     required String caption,
   }) =>
       switch (template) {
-        'balance_scale' => balanceScale(params, region: region, top: top, caption: caption),
-        'number_line' => numberLine(params, region: region, top: top, caption: caption),
+        'balance_scale' =>
+          balanceScale(params, region: region, top: top, targetCapHeight: targetCapHeight, caption: caption),
+        'number_line' =>
+          numberLine(params, region: region, top: top, targetCapHeight: targetCapHeight, caption: caption),
         _ => throw LayoutError('unsupported_template', template),
       };
 
@@ -35,7 +38,14 @@ class Templates {
   /// * `{a, b, c, v}`: `{a}{v} + {b}` on the left pan, `{c}` on the right;
   /// * `{a, b, d, v}`: `- {b}` shown above both pans, `{a}{v}` on left, `{d}` on right;
   /// * `{a, s, v}`: `÷ {a}` shown above both pans, `{v}` on left, `{s}` on right.
-  LaidOutCard balanceScale(Map<String, Object?> params, {required Bounds region, double? top, required String caption}) {
+  LaidOutCard balanceScale(
+    Map<String, Object?> params, {
+    required Bounds region,
+    double? top,
+    double? targetCapHeight,
+    required String caption,
+  }) {
+    final maxScale = targetCapHeight == null ? 1.5 : (targetCapHeight / 20.0).clamp(0.45, 1.5);
     final a = params['a'], b = params['b'], c = params['c'], d = params['d'], s = params['s'], v = params['v'];
     if (a is int && b is int && c is int && v is String) {
       final left = '$a$v + $b', right = '$c';
@@ -43,7 +53,7 @@ class Templates {
         if (!text.supports(str)) throw LayoutError('template_params', 'no glyph in "$str"');
       }
       const vw = 300.0, vh = 180.0;
-      final f = _Frame.fit(text.usable(region, top: top), vw, vh, minScale: 0.35, maxScale: 1.5);
+      final f = _Frame.fit(text.usable(region, top: top), vw, vh, minScale: 0.35, maxScale: maxScale);
 
       final strokes = <List<Pt>>[
         f.poly([[40, 110], [260, 110]]), // beam, level
@@ -83,7 +93,7 @@ class Templates {
       if (!text.supports(str)) throw LayoutError('template_params', 'no glyph in "$str"');
     }
     const vw = 300.0, vh = 180.0;
-    final f = _Frame.fit(text.usable(region, top: top), vw, vh, minScale: 0.35, maxScale: 1.5);
+    final f = _Frame.fit(text.usable(region, top: top), vw, vh, minScale: 0.35, maxScale: maxScale);
     final strokes = <List<Pt>>[
       f.poly([[40, 110], [260, 110]]), // beam, level
       f.poly([[150, 110], [125, 172], [175, 172], [150, 110]]), // fulcrum
@@ -112,7 +122,13 @@ class Templates {
   }
 
   /// A number line through 0 and every int param, with a dot at each param.
-  LaidOutCard numberLine(Map<String, Object?> params, {required Bounds region, double? top, required String caption}) {
+  LaidOutCard numberLine(
+    Map<String, Object?> params, {
+    required Bounds region,
+    double? top,
+    double? targetCapHeight,
+    required String caption,
+  }) {
     final values = {for (final p in params.values) if (p is int) p}.toList()..sort();
     if (values.isEmpty) throw LayoutError('template_params', 'number_line needs an int param');
     var lo = math.min(0, values.first), hi = math.max(0, values.last);
@@ -126,7 +142,8 @@ class Templates {
     hi = (hi / step).ceil() * step;
 
     const vw = 300.0, vh = 80.0, x0 = 20.0, x1 = 280.0, y = 36.0;
-    final f = _Frame.fit(text.usable(region, top: top), vw, vh, minScale: 0.5, maxScale: 1.6);
+    final maxScale = targetCapHeight == null ? 1.6 : (targetCapHeight / 16.0).clamp(0.45, 1.6);
+    final f = _Frame.fit(text.usable(region, top: top), vw, vh, minScale: 0.5, maxScale: maxScale);
     double xOf(int n) => x0 + (x1 - x0) * (n - lo) / (hi - lo);
 
     final strokes = <List<Pt>>[

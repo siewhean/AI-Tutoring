@@ -463,4 +463,74 @@ void main() {
     expect(freshStage.lastAccessibilityText, contains('Left pan: 2y'));
     freshStage.dispose();
   });
+
+  test('AI equation and diagram scale and stroke width match the student handwriting size', () async {
+    var seq = 0;
+
+    // 1. Small student strokes (14 pt tall, 1.8 stroke width).
+    final smallNb = SemanticNotebook.memory(pageId: 'p1', width: 768, height: 1024);
+    await smallNb.apply(NotebookOp(
+      opId: 'st-1',
+      pageId: 'p1',
+      seq: 1,
+      author: InkAuthor.student,
+      payload: AddStroke(Stroke(
+        strokeId: 's-small',
+        layer: InkLayer.studentInk,
+        tool: 'stylus',
+        brushVersion: 'pen-1',
+        width: 1.8,
+        color: '#1C1C1E',
+        points: const [InkPoint(40, 100, 0), InkPoint(52, 114, 16)],
+      )),
+    ));
+    await smallNb.setQuestionRegion(const Bounds(30, 90, 200, 140));
+    final smallRegion = (await smallNb.allocateExampleRegion(minW: 360, minH: 260))!;
+    final smallStage = InkLessonStage(notebook: smallNb, newId: (p) => 'sm-$p-${++seq}');
+    smallStage.perform(
+      StageAction(
+        type: 'DRAW',
+        seq: 1,
+        durationMs: 0,
+        regionId: smallRegion.objectId,
+        placement: 'reserved_example',
+        template: 'balance_scale',
+        text: '2y + 4 = 12',
+        params: const {'a': 2, 'b': 4, 'c': 12, 'v': 'y'},
+      ),
+      animate: false,
+    );
+    await smallStage.settled;
+    final smallAi = aiStrokes(smallNb);
+    expect(smallAi, isNotEmpty);
+    expect(smallAi.first.width, closeTo(1.8, 0.01));
+    final smallHeight = smallAi.map((s) => s.bounds.y1).reduce((a, b) => a > b ? a : b) -
+        smallAi.map((s) => s.bounds.y0).reduce((a, b) => a < b ? a : b);
+    smallStage.dispose();
+
+    // 2. Baseline with no student strokes uses full default size and AiPen.width.
+    final defaultNb = SemanticNotebook.memory(pageId: 'p1', width: 768, height: 1024);
+    final defRegion = (await defaultNb.allocateExampleRegion(minW: 360, minH: 260))!;
+    final defaultStage = InkLessonStage(notebook: defaultNb, newId: (p) => 'df-$p-${++seq}');
+    defaultStage.perform(
+      StageAction(
+        type: 'DRAW',
+        seq: 1,
+        durationMs: 0,
+        regionId: defRegion.objectId,
+        placement: 'reserved_example',
+        template: 'balance_scale',
+        text: '2y + 4 = 12',
+        params: const {'a': 2, 'b': 4, 'c': 12, 'v': 'y'},
+      ),
+      animate: false,
+    );
+    await defaultStage.settled;
+    final defAi = aiStrokes(defaultNb);
+    expect(defAi.first.width, 2.5);
+    final defHeight = defAi.map((s) => s.bounds.y1).reduce((a, b) => a > b ? a : b) -
+        defAi.map((s) => s.bounds.y0).reduce((a, b) => a < b ? a : b);
+    expect(smallHeight, lessThan(defHeight));
+    defaultStage.dispose();
+  });
 }
