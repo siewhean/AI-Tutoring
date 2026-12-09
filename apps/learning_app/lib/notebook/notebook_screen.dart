@@ -454,11 +454,13 @@ class _Toolbar extends StatelessWidget {
       color: CupertinoColors.systemBackground.resolveFrom(context),
       padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
       child: LayoutBuilder(builder: (context, box) {
-        if (box.maxWidth >= 700) {
+        final scaledBody = MediaQuery.textScalerOf(context).scale(17);
+        if (box.maxWidth >= 900 && scaledBody <= 22) {
           return Row(children: [
             Expanded(child: leading),
             tools,
-            Expanded(child: Align(alignment: Alignment.centerRight, child: actions)),
+            const SizedBox(width: Tokens.gap),
+            actions,
           ]);
         }
         return Column(children: [

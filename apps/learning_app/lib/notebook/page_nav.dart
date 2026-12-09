@@ -48,9 +48,16 @@ class PageNavBar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         button(CupertinoIcons.chevron_up, 'Previous page', nav.number > 1 ? nav.onPrevious : null),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Text('Page ${nav.number} of ${nav.count}', style: TextStyle(color: label)),
+        Flexible(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Text(
+              'Page ${nav.number} of ${nav.count}',
+              style: TextStyle(color: label),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ),
         if (last)
           button(CupertinoIcons.plus, 'New page', nav.onAdd)

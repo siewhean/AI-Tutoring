@@ -103,7 +103,7 @@ class _ClarifySheetState extends State<ClarifySheet> {
                   ),
                 const SizedBox(height: Tokens.gapL),
               ],
-              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+              Wrap(alignment: WrapAlignment.end, spacing: Tokens.gap, runSpacing: Tokens.gap, children: [
                 CupertinoButton(
                   minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
                   onPressed: widget.onCancel,
