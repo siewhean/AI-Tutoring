@@ -411,6 +411,25 @@ class LessonPlayer {
     return {...base, 'cancel_epoch': client.cancelEpoch, 'intent': 'mark', 'checkpoint_reply': null};
   }
 
+  /// A hint request built on [base], or null while a turn runs or a group plays.
+  Map<String, Object?>? hintRequest({required Map<String, Object?> base}) {
+    if (!canMark) return null;
+    return {...base, 'cancel_epoch': client.cancelEpoch, 'intent': 'hint', 'checkpoint_reply': null};
+  }
+
+  /// An ask request built on [base], or null while a turn runs or a group plays,
+  /// or when [text] is not 1 to 500 characters.
+  Map<String, Object?>? askRequest(String text, {required Map<String, Object?> base}) {
+    if (!canMark || text.isEmpty || text.length > 500) return null;
+    return {
+      ...base,
+      'cancel_epoch': client.cancelEpoch,
+      'intent': 'ask',
+      'ask_text': text,
+      'checkpoint_reply': null,
+    };
+  }
+
   /// Sends [request] (from [replyRequest] or [markRequest]) and plays the
   /// envelope it brings back. The open WAIT is released when the request is
   /// sent. Returns the outcome for the screen to handle clarify and errors;

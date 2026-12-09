@@ -49,6 +49,15 @@ class NotebookController extends ChangeNotifier {
   /// Shows the line objects with their L1, L2 labels: exactly what a Mark turn would send.
   bool showLines = false;
 
+  /// Controls visibility of the tutor's ink and stage layer without touching student strokes.
+  bool showTutorInk = true;
+
+  bool get hasTutorInk =>
+      stage.isAnimating ||
+      stage.marks.isNotEmpty ||
+      stage.typeset.isNotEmpty ||
+      page.strokes.values.any((s) => s.layer != InkLayer.studentInk);
+
   PageLog get page => notebook.page;
   int get revision => notebook.revision;
   int get recoveredTornBytes => notebook.recoveredTornBytes;
@@ -166,6 +175,11 @@ class NotebookController extends ChangeNotifier {
 
   void toggleLines() {
     showLines = !showLines;
+    notifyListeners();
+  }
+
+  void toggleTutorInk() {
+    showTutorInk = !showTutorInk;
     notifyListeners();
   }
 
