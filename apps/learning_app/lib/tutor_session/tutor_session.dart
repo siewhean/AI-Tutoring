@@ -159,7 +159,7 @@ class TutorSession extends ChangeNotifier {
         'page_id': notebook.pageId,
         'page_revision': notebook.revision,
         'crop': {'image_ref': 'inline', 'scale': plan.scale, 'labels': plan.labels},
-        'question': {'object_id': plan.labels['L1'], 'confirmed_text': _activeConfirmedQuestion},
+        'question': {'object_id': q.objectId, 'confirmed_text': _activeConfirmedQuestion},
         'offered_regions': [
           if (region != null) {'id': region.objectId, 'w': region.bounds.width, 'h': region.bounds.height},
         ],

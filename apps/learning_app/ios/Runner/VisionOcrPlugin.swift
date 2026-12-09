@@ -41,7 +41,6 @@ final class VisionOcrPlugin: NSObject, FlutterPlugin {
       request.usesLanguageCorrection = false
       request.recognitionLanguages = ["en-US"]
       if variant != 0 {
-        request.minimumTextHeight = 0.05
         request.customWords = [
           "x", "y", "z", "a", "b", "c", "m", "n", "k", "p", "r", "t", "w",
           "+", "-", "=", "(", ")",

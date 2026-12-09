@@ -102,6 +102,12 @@ void main() {
     expect(authorized, 1);
     final req = server.to('/turn').single.request;
     expect(req['intent'], 'mark');
+    final labelIds = ((req['crop']! as Map)['labels'] as Map).values.cast<String>();
+    final qId = (req['question']! as Map)['object_id'] as String;
+    final offeredIds = ((req['offered_regions']! as List).cast<Map>()).map((r) => r['id'] as String);
+    expect(qId, c.notebook.questionRegion!.objectId);
+    final allIds = [...labelIds, qId, ...offeredIds];
+    expect(allIds.toSet(), hasLength(allIds.length));
     expect(((req['crop']! as Map)['labels'] as Map).keys, ['L1', 'L2']);
     expect(server.to('/turn').single.body['image_base64'], isA<String>());
     final offered = (req['offered_regions']! as List).single as Map;
