@@ -9,6 +9,7 @@ import '../learning_progress/evidence_store.dart';
 import '../learning_progress/review_queue.dart';
 import '../lesson_player/lesson_player.dart';
 import '../lesson_player/notebook_page.dart';
+import '../lesson_player/tutor_speech.dart';
 import '../notebook/notebook_controller.dart';
 import '../notebook/tutor_caption.dart';
 import '../ocr/dataset_recorder.dart';
@@ -39,6 +40,7 @@ class TutorSession extends ChangeNotifier {
     this.reviewQueue,
     this.onDeviceReader,
     this.datasetRecorder,
+    TutorSpeaker? speaker,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
   }) : _clock = clock ?? DateTime.now {
@@ -47,6 +49,7 @@ class TutorSession extends ChangeNotifier {
       page: NotebookPage(controller.notebook),
       cards: PackCards(pack),
       stage: controller.stage,
+      speaker: speaker,
       sleep: sleep,
     );
     player.phase.addListener(notifyListeners);
@@ -106,6 +109,16 @@ class TutorSession extends ChangeNotifier {
   bool get canHint => canMark;
   bool get canAsk => canMark;
   bool get canTypeReply => !_busy && player.canTypeReply;
+  bool get hasSpeech => player.speaker != null;
+  bool get speechEnabled => player.speechEnabled;
+
+  void toggleSpeech() {
+    player.speechEnabled = !player.speechEnabled;
+    if (!player.speechEnabled) {
+      player.speaker?.stop();
+    }
+    notifyListeners();
+  }
 
   /// The caption strip's phase.
   TutorPhase get phase {

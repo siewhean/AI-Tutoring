@@ -233,6 +233,15 @@ class _NotebookScreenState extends State<NotebookScreen> {
             },
             child: Text(c.showTutorInk ? 'Hide Tutor Ink' : 'Show Tutor Ink'),
           ),
+          if (tutor != null && tutor!.hasSpeech)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                tutor!.toggleSpeech();
+                Navigator.pop(ctx);
+                setState(() {});
+              },
+              child: Text(tutor!.speechEnabled ? 'Mute Tutor Voice' : 'Unmute Tutor Voice'),
+            ),
           if (tutor?.datasetRecorder != null)
             CupertinoActionSheetAction(
               onPressed: () async {

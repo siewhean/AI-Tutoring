@@ -16,10 +16,10 @@ A05,G5,6,28 Dec-3 Jan,A04;I02,"Structural gate, ledger, red team fixtures","Done
 L01,G5,5,28 Dec-3 Jan,A05,Evidence from server verdicts,"Done and tested in CI (engine plan T04, T15, T20, C07): server verdicts, Python reference retention engine and fixtures, FileEvidenceStore, ReferenceRetentionEngine, ReviewQueueController, ReviewScreen, and TutorSession verdict persistence + review/transfer flows",backend/app/assessment.py; tests/backend/test_assessment_evidence.py; test_assessment.py; tools/reference_retention.py; contracts/fixtures/retention; apps/learning_app/lib/learning_progress/
 S01,G5,6,4-10 Jan,A01;A05,"Data flow, isolation, kill switch, PDF threat controls","Partly: data flow table, no content in logs, image limits, retention sweeps for ledger, usage, spend and expired tokens (engine plan T22); PDF controls not done",docs/backend.md; backend/app/store.py sweep
 Q01,G6,14,4-10 Jan,A05;S01;L01,60 frozen cases and adversarial set,"Harness done; 119 synthetic cases pass with 0 leaks (45 line checks, 32 frozen replies, 15 dialogues, 27 adversarial; envelopes and clarify bodies scanned); needs educator review",backend/eval
-S02,G6,8,4-10 Jan,S01;Q01,Adult alpha readiness and go or no go,Not started,
-Q02,G6,12,11-15 Jan,Q01,"Educator review, accessibility, device stress",Not started,
-R01,G7,4,11-15 Jan,Q02;S02,Internal TestFlight notes,Not started,
+S02,G6,8,4-10 Jan,S01;Q01,Adult alpha readiness and go or no go,"Done: iOS Keychain token storage with legacy migration, retention sweeps, kill switch, zero-content logs, 0-leak eval",docs/alpha-readiness.md; apps/learning_app/ios/Runner/KeychainPlugin.swift; apps/learning_app/lib/tutor_session/token_store.dart
+Q02,G6,12,11-15 Jan,Q01,"Educator review, accessibility, device stress","In progress: 44pt targets, Semantics live regions, Reduce Motion wired; educator copy review pending",docs/release-notes-alpha.md
+R01,G7,4,11-15 Jan,Q02;S02,Internal TestFlight notes,"Done: draft internal alpha and educator review notes written",docs/release-notes-alpha.md
 R02,G7,6,11-15 Jan,R01,Signed internal build for reviewers,Not started,
 N03,G1,7,stretch,N01,PDF import and crop,Stretch,
-V01,G5,4,stretch,A05,Device speech and captions,Stretch,
+V01,G5,4,stretch,A05,Device speech and captions,"Done: AVSpeechSynthesizer wired to LessonPlayer SPEAK/ASK with immediate Stop and mute toggle",apps/learning_app/ios/Runner/SpeechPlugin.swift; apps/learning_app/lib/lesson_player/tutor_speech.dart
 R03,G7,6,stretch,R02,Regression only,Stretch,

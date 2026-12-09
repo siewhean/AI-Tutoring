@@ -5,6 +5,7 @@ import 'package:education_protocol/education_protocol.dart';
 import 'package:flutter/foundation.dart';
 
 import '../tutor/tutor_client.dart';
+import 'tutor_speech.dart';
 
 /// What the lesson player is doing (ARCHITECTURE 4.4).
 enum PlayerPhase {
@@ -174,6 +175,8 @@ class LessonPlayer {
     required this.page,
     required this.cards,
     required this.stage,
+    this.speaker,
+    this.speechEnabled = true,
     this.reducedMotion = false,
     Future<void> Function(Duration)? sleep,
   }) : _sleep = sleep ?? Future<void>.delayed;
@@ -182,6 +185,10 @@ class LessonPlayer {
   final PlayerPage page;
   final CardSource cards;
   final LessonStage stage;
+  final TutorSpeaker? speaker;
+
+  /// When true and [speaker] is set, SPEAK and ASK captions are spoken aloud.
+  bool speechEnabled;
 
   /// Accessibility setting: groups appear at once, with their captions.
   bool reducedMotion;
@@ -295,6 +302,9 @@ class LessonPlayer {
           _detail.value = groupLead;
         }
         _caption.value = a.text;
+        if (speechEnabled && a.text != null) {
+          speaker?.speak(a.text!);
+        }
         if (a.type == 'SPEAK') groupLead = a.text;
       }
       lastEnd = start + a.durationMs > lastEnd ? start + a.durationMs : lastEnd;
@@ -392,6 +402,7 @@ class LessonPlayer {
     _caption.value = null;
     _detail.value = null;
     _dropQueued('stopped');
+    speaker?.stop();
     stage.halt();
   }
 
