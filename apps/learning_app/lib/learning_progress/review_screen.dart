@@ -102,7 +102,7 @@ class ReviewItemScreen extends StatelessWidget {
     return CupertinoPageScaffold(
       navigationBar: const CupertinoNavigationBar(middle: Text('Review'), previousPageTitle: 'Review'),
       child: SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(Tokens.gapL),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
