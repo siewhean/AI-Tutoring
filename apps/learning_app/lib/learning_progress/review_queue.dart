@@ -37,8 +37,8 @@ class ReviewQueueController extends ChangeNotifier {
 
   Map<String, ReviewState> _states = const {};
 
-  /// Today as a UTC calendar day, the same day arithmetic the retention engine uses.
-  DateTime get today => dayOf(_clock().toUtc());
+  /// Today's review day (starts at the rules' day start hour, device local time), as a UTC midnight.
+  DateTime get today => _engine.reviewDay(_clock());
 
   /// Every concept's state after replay and postponements, due or not.
   Map<String, ReviewState> get states => Map.unmodifiable(_states);

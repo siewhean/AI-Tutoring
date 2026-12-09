@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:education_protocol/education_protocol.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:learning_app/learning_progress/evidence_store.dart';
+import 'package:learning_app/learning_progress/retention_engine.dart';
 import 'package:learning_app/learning_progress/review_bank.dart';
 import 'package:learning_app/learning_progress/review_queue.dart';
 import 'package:learning_app/learning_progress/review_screen.dart';
@@ -43,6 +44,7 @@ void main() {
       directory: tmp,
       itemBank: bank.idsByConcept,
       clock: () => DateTime.utc(2027, 1, 12, 8),
+      engine: const ReferenceRetentionEngine(Rules(), singaporeLocal),
     );
     await c.load();
     return c;

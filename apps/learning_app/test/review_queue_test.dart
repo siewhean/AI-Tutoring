@@ -153,7 +153,38 @@ void main() {
           directory: tmp,
           itemBank: bank,
           clock: () => now,
+          engine: const ReferenceRetentionEngine(Rules(), singaporeLocal),
         );
+
+    test('the due list switches at 08:00 Singapore time', () async {
+      // Assisted evidence on Jan 10 (local 09:00): due Jan 11.
+      await FileEvidenceStore(tmp).appendFromVerdict(
+          {...verdict(concept), 'independent': false, 'assistance_count': 2, 'assessment_type': 'procedural'},
+          observedAt: DateTime.utc(2027, 1, 10, 1));
+      // 07:59 local on Jan 11 is still review day Jan 10; 08:00 local starts Jan 11.
+      final before = open(DateTime.utc(2027, 1, 10, 23, 59));
+      await before.load();
+      expect(before.today, DateTime.utc(2027, 1, 10));
+      expect(before.due, isEmpty);
+      final after = open(DateTime.utc(2027, 1, 11, 0, 0));
+      await after.load();
+      expect(after.today, DateTime.utc(2027, 1, 11));
+      expect(after.due.map((s) => s.conceptId), [concept]);
+    });
+
+    test('postpone counts from the review day, not the calendar day', () async {
+      await FileEvidenceStore(tmp).appendFromVerdict(verdict(concept), observedAt: DateTime.utc(2027, 1, 1, 1));
+      // Rung 0: due Jan 2. At 07:59 local on Jan 20 the review day is Jan 19.
+      final early = open(DateTime.utc(2027, 1, 19, 23, 59));
+      await early.load();
+      await early.postpone(concept);
+      expect(early.states[concept]!.due, DateTime.utc(2027, 1, 20));
+      // At 08:00 local the day has moved on.
+      final later = open(DateTime.utc(2027, 1, 20, 0, 0));
+      await later.load();
+      await later.postpone(concept, days: 2);
+      expect(later.states[concept]!.due, DateTime.utc(2027, 1, 22));
+    });
 
     test('due list is capped at the daily cap, oldest due first, ties by concept', () async {
       final store = FileEvidenceStore(tmp);
