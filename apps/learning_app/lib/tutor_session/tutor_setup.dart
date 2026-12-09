@@ -8,6 +8,7 @@ import '../learning_progress/evidence_store.dart';
 import '../learning_progress/review_bank.dart';
 import '../learning_progress/review_queue.dart';
 import '../notebook/notebook_controller.dart';
+import '../ocr/dataset_recorder.dart';
 import '../ocr/on_device_ocr.dart';
 import '../tutor/tutor_client.dart';
 import 'tutor_session.dart';
@@ -29,6 +30,7 @@ class TutorSetup {
   static const String invite = String.fromEnvironment('TUTOR_INVITE');
   static const String packPublicKey = String.fromEnvironment('PACK_PUBLIC_KEY');
   static const bool onDeviceOcr = bool.fromEnvironment('ON_DEVICE_OCR', defaultValue: true);
+  static const bool captureDataset = bool.fromEnvironment('CAPTURE_DATASET', defaultValue: false);
 
   /// The tutor session for [controller]'s page, or null when this device is
   /// not set up for the tutor. Never throws.
@@ -48,6 +50,11 @@ class TutorSetup {
         HttpTutorTransport(Uri.parse(serverUrl)),
         token: await tokenFile.exists() ? (await tokenFile.readAsString()).trim() : null,
       );
+      final recorder = HandwritingDatasetRecorder(
+        Directory('${documents.path}/handwriting_dataset'),
+        defaultEnabled: captureDataset,
+      );
+      await recorder.load();
       return TutorSession(
         controller: controller,
         client: client,
@@ -55,6 +62,7 @@ class TutorSetup {
         evidenceStore: evidenceStore,
         reviewQueue: reviewQueue,
         onDeviceReader: (onDeviceOcr && Platform.isIOS) ? OnDeviceCropReader(AppleVisionLineRecognizer()) : null,
+        datasetRecorder: recorder,
         authorize: (_) async {
           if (client.token == null) {
             await client.redeem(invite, await _deviceKey(dir));

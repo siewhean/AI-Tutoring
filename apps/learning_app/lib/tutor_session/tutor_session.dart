@@ -11,6 +11,7 @@ import '../lesson_player/lesson_player.dart';
 import '../lesson_player/notebook_page.dart';
 import '../notebook/notebook_controller.dart';
 import '../notebook/tutor_caption.dart';
+import '../ocr/dataset_recorder.dart';
 import '../ocr/on_device_ocr.dart';
 import '../tutor/tutor_client.dart';
 
@@ -37,6 +38,7 @@ class TutorSession extends ChangeNotifier {
     this.evidenceStore,
     this.reviewQueue,
     this.onDeviceReader,
+    this.datasetRecorder,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
   }) : _clock = clock ?? DateTime.now {
@@ -60,6 +62,7 @@ class TutorSession extends ChangeNotifier {
   final EvidenceStore? evidenceStore;
   final ReviewQueueController? reviewQueue;
   final OnDeviceCropReader? onDeviceReader;
+  final HandwritingDatasetRecorder? datasetRecorder;
   final DateTime Function() _clock;
 
   /// Gets the client a token and a session (redeem, then start) when it has
@@ -75,6 +78,8 @@ class TutorSession extends ChangeNotifier {
   ClarifyForm? _clarify;
   Map<String, String> _clarifyLabels = const {};
   Map<String, String> _lastLabels = const {};
+  Map<String, OcrLineDiagnostic> _lastOcrDiagnostics = const {};
+  bool _clarifyWasCorrection = false;
   String? _correctable;
   String? _activeConfirmedQuestion;
   ({String equation, String prompt, String? regionId})? _pendingTransfer;
@@ -197,6 +202,8 @@ class TutorSession extends ChangeNotifier {
       var base = confirmations.applyTo(page.base);
       var cropPng = page.png;
 
+      Map<String, String> ocrAgreedReadings = const {};
+      Map<String, String> ocrAgreedLabels = const {};
       if (onDeviceReader != null) {
         final q = notebook.questionRegion!;
         final plan = notebook.planCrop(questionRegionId: q.objectId);
@@ -206,11 +213,16 @@ class TutorSession extends ChangeNotifier {
         };
         final read = await onDeviceReader!.readLines(notebook, plan, alreadyConfirmed: alreadyConfirmed);
         switch (read) {
-          case OnDeviceNeedsClarify(:final lines):
+          case OnDeviceNeedsClarify(:final lines, :final diagnostics):
             _clarify = ClarifyForm(ClarifyOutcome(lines));
             _clarifyLabels = plan.labels;
+            _lastOcrDiagnostics = diagnostics;
+            _clarifyWasCorrection = false;
             return;
-          case OnDeviceAgreed(:final readings):
+          case OnDeviceAgreed(:final readings, :final diagnostics):
+            _lastOcrDiagnostics = diagnostics;
+            ocrAgreedReadings = readings;
+            ocrAgreedLabels = plan.labels;
             if (readings['L1'] != null) {
               base = {
                 ...base,
@@ -235,7 +247,26 @@ class TutorSession extends ChangeNotifier {
       if (req == null) return;
       _busy = false;
       notifyListeners();
-      await _handle(await player.send(req, cropPng: cropPng, liveObjectIds: page.live), base);
+      final outcome = await player.send(req, cropPng: cropPng, liveObjectIds: page.live);
+      if (outcome is EnvelopeOutcome &&
+          ocrAgreedReadings.isNotEmpty &&
+          (datasetRecorder?.enabled ?? false)) {
+        for (final entry in ocrAgreedReadings.entries) {
+          final objectId = ocrAgreedLabels[entry.key];
+          if (objectId == null) continue;
+          final diag = _lastOcrDiagnostics[entry.key];
+          await datasetRecorder!.recordLine(
+            notebook: notebook,
+            objectId: objectId,
+            lineRole: entry.key == 'L1' ? 'question' : 'work',
+            groundTruth: entry.value,
+            source: CaptureSource.ocrAgreed,
+            ocrPass0: diag?.pass0,
+            ocrPass1: diag?.pass1,
+          );
+        }
+      }
+      await _handle(outcome, base);
     } finally {
       _busy = false;
       notifyListeners();
@@ -386,11 +417,30 @@ class TutorSession extends ChangeNotifier {
     player.stop();
     _clarify = ClarifyForm(ClarifyOutcome([(label: label, candidates: const [], problem: 'corrected')]));
     _clarifyLabels = _lastLabels;
+    _clarifyWasCorrection = true;
     notifyListeners();
   }
 
   /// The clarify sheet's answers: kept by line and sent with a new Mark.
   Future<void> sendClarify(Map<String, String> answers) async {
+    if (datasetRecorder?.enabled ?? false) {
+      final source = _clarifyWasCorrection ? CaptureSource.clarifyCorrected : CaptureSource.clarifyConfirmed;
+      for (final entry in answers.entries) {
+        final objectId = _clarifyLabels[entry.key];
+        if (objectId == null) continue;
+        final diag = _lastOcrDiagnostics[entry.key];
+        await datasetRecorder!.recordLine(
+          notebook: notebook,
+          objectId: objectId,
+          lineRole: entry.key == 'L1' ? 'question' : 'work',
+          groundTruth: entry.value,
+          source: source,
+          ocrPass0: diag?.pass0,
+          ocrPass1: diag?.pass1,
+        );
+      }
+    }
+    _clarifyWasCorrection = false;
     confirmations.confirmAll(answers, _clarifyLabels);
     _clarify = null;
     _correctable = null;

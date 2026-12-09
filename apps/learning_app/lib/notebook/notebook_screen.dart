@@ -222,6 +222,30 @@ class _NotebookScreenState extends State<NotebookScreen> {
             },
             child: Text(c.showTutorInk ? 'Hide Tutor Ink' : 'Show Tutor Ink'),
           ),
+          if (tutor?.datasetRecorder != null)
+            CupertinoActionSheetAction(
+              onPressed: () async {
+                final rec = tutor!.datasetRecorder!;
+                await rec.setEnabled(!rec.enabled);
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) setState(() {});
+              },
+              child: Text(
+                tutor!.datasetRecorder!.enabled
+                    ? 'Stop Recording OCR Samples (${tutor!.datasetRecorder!.sampleCount})'
+                    : 'Record OCR Samples (${tutor!.datasetRecorder!.sampleCount})',
+              ),
+            ),
+          if (tutor?.datasetRecorder != null && tutor!.datasetRecorder!.sampleCount > 0)
+            CupertinoActionSheetAction(
+              isDestructiveAction: true,
+              onPressed: () async {
+                await tutor!.datasetRecorder!.clearAll();
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) setState(() {});
+              },
+              child: const Text('Clear Recorded OCR Samples'),
+            ),
           if (BakeoffProbe.enabled)
             CupertinoActionSheetAction(
               onPressed: () async {
