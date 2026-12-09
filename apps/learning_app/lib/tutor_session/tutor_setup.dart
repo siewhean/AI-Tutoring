@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:education_protocol/education_protocol.dart';
+import 'package:flutter/services.dart';
 
 import '../learning_progress/evidence_store.dart';
 import '../learning_progress/review_bank.dart';
@@ -68,9 +69,17 @@ class TutorSetup {
         reviewQueue: reviewQueue,
         onDeviceReader: (onDeviceOcr && Platform.isIOS) ? OnDeviceCropReader(AppleVisionLineRecognizer()) : null,
         datasetRecorder: recorder,
+        hasToken: () => client.token != null,
+        redeemInvite: (code) async {
+          await client.redeem(code, await _deviceKey(dir));
+          await tokenStore.write(client.token!);
+        },
         speaker: Platform.isIOS ? IosTutorSpeaker() : null,
         authorize: (_) async {
           if (client.token == null) {
+            if (invite.isEmpty) {
+              throw const TutorException(TutorErrorCode.forbidden);
+            }
             await client.redeem(invite, await _deviceKey(dir));
             await tokenStore.write(client.token!);
           }
@@ -84,16 +93,37 @@ class TutorSetup {
     }
   }
 
-  /// Loads and verifies the local signed content pack if present, or returns null.
-  static Future<ContentPack?> loadPack(Directory documents) async {
-    if (packPublicKey.isEmpty) return null;
+  /// Loads and verifies the local signed content pack if present, or falls back
+  /// to the signed pack bundled in Flutter assets (`assets/content/`). Returns null
+  /// if no verified pack is available.
+  static Future<ContentPack?> loadPack(
+    Directory documents, {
+    AssetBundle? bundle,
+    String? publicKeyOverride,
+  }) async {
+    final pubKey = publicKeyOverride ?? packPublicKey;
+    if (pubKey.isEmpty) return null;
+    final decodedKey = base64.decode(pubKey);
     try {
       final content = Directory('${documents.path}/content');
-      return await ContentPack.load(
-        await File('${content.path}/pack.json').readAsBytes(),
-        signatureBase64: await File('${content.path}/pack.sig').readAsString(),
-        publicKey: base64.decode(packPublicKey),
-      );
+      final packFile = File('${content.path}/pack.json');
+      final sigFile = File('${content.path}/pack.sig');
+      if (await packFile.exists() && await sigFile.exists()) {
+        return await ContentPack.load(
+          await packFile.readAsBytes(),
+          signatureBase64: await sigFile.readAsString(),
+          publicKey: decodedKey,
+        );
+      }
+    } on Object {
+      // Fall through to bundled assets if local override is missing or invalid.
+    }
+    try {
+      final b = bundle ?? rootBundle;
+      final data = await b.load('assets/content/pack.json');
+      final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      final sig = await b.loadString('assets/content/pack.sig');
+      return await ContentPack.load(bytes, signatureBase64: sig, publicKey: decodedKey);
     } on Object {
       return null;
     }

@@ -24,6 +24,7 @@ import 'pencil_input.dart';
 import 'page_zoom.dart';
 import 'tutor_caption.dart';
 import '../tutor_session/tutor_session.dart';
+import '../tutor_session/tutor_setup.dart';
 
 /// The notebook page. Layout and controls follow docs/design/notebook-screen.md.
 class NotebookScreen extends StatefulWidget {
@@ -130,9 +131,87 @@ class _NotebookScreenState extends State<NotebookScreen> {
     if (text != null && text.trim().isNotEmpty) await t.reply(text);
   }
 
-  void _mark() {
+  Future<void> _enterInviteCode() async {
+    final t = tutor;
+    if (t == null || !t.canRedeemInvite) return;
+    final field = TextEditingController();
+    String? error;
+    var submitting = false;
+    await showCupertinoDialog<void>(
+      context: context,
+      builder: (d) => StatefulBuilder(
+        builder: (d, setDialogState) => CupertinoAlertDialog(
+          title: const Text('Tutor Access'),
+          content: Padding(
+            padding: const EdgeInsets.only(top: Tokens.gap),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  t.isSignedIn
+                      ? 'This iPad is connected. Enter a new invite code to replace it.'
+                      : 'Enter your single-use reviewer invite code to connect the AI tutor.',
+                ),
+                const SizedBox(height: Tokens.gap),
+                CupertinoTextField(
+                  controller: field,
+                  placeholder: 'Invite code',
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  autofocus: true,
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: Tokens.gap),
+                  Text(
+                    error!,
+                    style: TextStyle(color: CupertinoColors.systemRed.resolveFrom(d), fontSize: 13),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: submitting ? null : () => Navigator.pop(d),
+              child: const Text('Cancel'),
+            ),
+            CupertinoDialogAction(
+              isDefaultAction: true,
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        submitting = true;
+                        error = null;
+                      });
+                      final msg = await t.submitInviteCode(field.text);
+                      if (!d.mounted) return;
+                      if (msg == null) {
+                        Navigator.pop(d);
+                      } else {
+                        setDialogState(() {
+                          submitting = false;
+                          error = msg;
+                        });
+                      }
+                    },
+              child: const Text('Connect'),
+            ),
+          ],
+        ),
+      ),
+    );
+    field.dispose();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _mark() async {
     final t = tutor;
     if (t != null) {
+      if (TutorSetup.invite.isEmpty && t.needsInvite) {
+        await _enterInviteCode();
+        if (!t.isSignedIn) return;
+      }
       unawaited(t.mark());
       return;
     }
@@ -143,9 +222,13 @@ class _NotebookScreenState extends State<NotebookScreen> {
     setState(() => _phase = TutorPhase.unavailable);
   }
 
-  void _hint() {
+  Future<void> _hint() async {
     final t = tutor;
     if (t != null) {
+      if (TutorSetup.invite.isEmpty && t.needsInvite) {
+        await _enterInviteCode();
+        if (!t.isSignedIn) return;
+      }
       unawaited(t.hint());
       return;
     }
@@ -157,6 +240,10 @@ class _NotebookScreenState extends State<NotebookScreen> {
     if (t == null) {
       setState(() => _phase = TutorPhase.unavailable);
       return;
+    }
+    if (TutorSetup.invite.isEmpty && t.needsInvite) {
+      await _enterInviteCode();
+      if (!t.isSignedIn || !mounted) return;
     }
     final field = TextEditingController();
     final text = await showCupertinoDialog<String>(
@@ -241,6 +328,14 @@ class _NotebookScreenState extends State<NotebookScreen> {
             },
             child: Text(c.showTutorInk ? 'Hide Tutor Ink' : 'Show Tutor Ink'),
           ),
+          if (tutor != null && tutor!.canRedeemInvite)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.pop(ctx);
+                unawaited(_enterInviteCode());
+              },
+              child: Text(tutor!.isSignedIn ? 'Tutor Access (Connected)' : 'Enter Invite Code'),
+            ),
           if (tutor != null && tutor!.hasSpeech)
             CupertinoActionSheetAction(
               onPressed: () {
