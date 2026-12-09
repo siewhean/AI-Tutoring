@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'settle.dart';
 import 'package:learning_app/notebook/notebook_controller.dart';
 import 'package:learning_app/notebook/notebook_screen.dart';
 import 'package:learning_app/notebook/pencil_input.dart';
@@ -75,11 +76,8 @@ void main() {
         await tester.pump();
       }
       native.add(PencilSamples('ended', [at(start + const Offset(66, 20), t0 + 66000)], const []));
-      await tester.runAsync(() async {
-        await g.up(timeStamp: const Duration(microseconds: t0 + 66000));
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      });
-      await tester.pump();
+      await liftAndSettle(
+          tester, () => g.up(timeStamp: const Duration(microseconds: t0 + 66000)), () => c.page.strokes.isNotEmpty);
 
       final strokes = c.page.strokes.values.toList();
       expect(strokes, hasLength(1));
@@ -93,11 +91,7 @@ void main() {
       final g = await tester.createGesture(kind: PointerDeviceKind.stylus);
       await g.down(const Offset(300, 500), timeStamp: const Duration(milliseconds: 1));
       await g.moveTo(const Offset(340, 520), timeStamp: const Duration(milliseconds: 17));
-      await tester.runAsync(() async {
-        await g.up(timeStamp: const Duration(milliseconds: 33));
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pump();
+      await liftAndSettle(tester, () => g.up(timeStamp: const Duration(milliseconds: 33)), () => c.page.strokes.isNotEmpty);
       expect(c.page.strokes.values.single.points, hasLength(2));
     });
 

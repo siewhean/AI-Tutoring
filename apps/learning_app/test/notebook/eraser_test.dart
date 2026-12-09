@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:learning_app/design/tokens.dart';
+import 'settle.dart';
 import 'package:learning_app/notebook/eraser.dart';
 import 'package:learning_app/notebook/notebook_controller.dart';
 import 'package:learning_app/notebook/notebook_screen.dart';
@@ -145,11 +146,7 @@ void main() {
       await g.moveTo(screen(300, 320));
       await tester.pump();
       expect(c.page.strokes, hasLength(1), reason: 'nothing commits before the Pencil lifts');
-      await tester.runAsync(() async {
-        await g.up();
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pump();
+      await liftAndSettle(tester, g.up, () => c.page.strokes.length == 2);
       expect(c.page.strokes, hasLength(2));
     });
 

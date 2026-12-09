@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'settle.dart';
 import 'package:learning_app/notebook/notebook_controller.dart';
 import 'package:learning_app/notebook/notebook_screen.dart';
 import 'package:learning_app/notebook/page_painters.dart';
@@ -93,11 +94,8 @@ void main() {
       final g = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: 20);
       await g.down(start);
       await g.moveTo(start + const Offset(20, 0));
-      await tester.runAsync(() async {
-        await g.up();
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pump();
+      final before = c.revision;
+      await liftAndSettle(tester, g.up, () => c.revision > before);
     }
 
     testWidgets('after a two-finger zoom, ink lands on the page point under the Pencil', (tester) async {
@@ -142,10 +140,7 @@ void main() {
       await palm.down(area.center + const Offset(100, 100));
       await palm.moveTo(area.center + const Offset(100, 300));
       await pen.moveTo(area.center + const Offset(30, 0));
-      await tester.runAsync(() async {
-        await pen.up();
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
+      await liftAndSettle(tester, pen.up, () => c.page.strokes.isNotEmpty);
       await palm.up();
       await tester.pump();
 
