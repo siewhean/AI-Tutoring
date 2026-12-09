@@ -1,0 +1,16 @@
+name: handwriting_renderer
+description: AI writing and layout engine (C05). Fixed centreline glyphs, deterministic layout in a region, balance scale and number line templates, one clock for ink and cursor, commits to the ai_teaching layer only.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.4.0
+
+dependencies:
+  universal_ink:
+    path: ../universal_ink
+
+dev_dependencies:
+  education_protocol:
+    path: ../education_protocol
+  test: ^1.25.0

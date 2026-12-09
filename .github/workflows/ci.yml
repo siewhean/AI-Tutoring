@@ -34,6 +34,17 @@ jobs:
           dart analyze --fatal-infos
           dart test
 
+  handwriting-renderer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+      - working-directory: packages/handwriting_renderer
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          dart test
+
   learning-app:
     runs-on: ubuntu-latest
     steps:

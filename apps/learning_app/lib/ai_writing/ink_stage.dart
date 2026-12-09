@@ -1,0 +1,240 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:handwriting_renderer/handwriting_renderer.dart';
+import 'package:universal_ink/universal_ink.dart';
+
+import '../lesson_player/lesson_player.dart';
+
+/// A transient tutor mark on a live object: POINT, CIRCLE or HIGHLIGHT, or
+/// RETURN_TO_ORIGINAL (drawn as a highlight of the question). Marks are never
+/// committed; they go on the next [InkLessonStage.halt] or
+/// [InkLessonStage.clearMarks].
+@immutable
+class StageMark {
+  const StageMark(this.type, this.objectId, this.bounds);
+  final String type;
+  final String objectId;
+  final Bounds bounds;
+}
+
+/// A card being written by the pen right now.
+class PenRun {
+  PenRun._(this.regionId, this.card, this.timeline, this.startedAtMs);
+  final String regionId;
+  final LaidOutCard card;
+  final PenTimeline timeline;
+  final int startedAtMs;
+}
+
+/// A card shown as typeset text because a character has no glyph. Not on the
+/// page log, so it lasts while its region is live and this stage exists.
+@immutable
+class TypesetCard {
+  const TypesetCard(this.regionId, this.card);
+  final String regionId;
+  final LaidOutCard card;
+}
+
+/// The lesson stage that writes (C05): WRITE, EQUATION and DRAW become
+/// handwriting in their region, drawn by a pen whose cursor and ink share one
+/// clock, then committed to the page as `ai_teaching` strokes.
+///
+/// Rules:
+/// * a card goes below whatever the AI already wrote in its region, so two
+///   cards in one region never overlap, also after a restart;
+/// * nothing is drawn outside the region; a card that does not fit is not
+///   drawn, and its text is offered in [unplaced] for the caption strip;
+/// * a card is committed only when its pen finishes (at once under reduced
+///   motion); [halt] drops any card still being written, so a Stop leaves no
+///   half written ink on the page;
+/// * every committed operation is authored by the AI on the `ai_teaching`
+///   layer, so the op log refuses any touch of student ink.
+///
+/// AI commits raise the page revision. They are the AI's own ink, so the
+/// screen must not pass them to [LessonPlayer.onPageChanged], which is for the
+/// student's edits.
+class InkLessonStage extends ChangeNotifier implements LessonStage {
+  InkLessonStage({
+    required this.notebook,
+    required this.newId,
+    AiWritingEngine? engine,
+    int Function()? nowMs,
+  })  : engine = engine ?? AiWritingEngine(),
+        _nowMs = nowMs ?? _monotonicMs;
+
+  final SemanticNotebook notebook;
+  final AiWritingEngine engine;
+
+  /// Fresh IDs for operations and strokes (the client owns every ID).
+  final String Function(String prefix) newId;
+
+  final int Function() _nowMs;
+
+  static final Stopwatch _clock = Stopwatch()..start();
+  static int _monotonicMs() => _clock.elapsedMilliseconds;
+
+  final List<PenRun> _running = [];
+  final Map<PenRun, Timer> _timers = {};
+  final List<StageMark> _marks = [];
+  final List<TypesetCard> _typeset = [];
+  Future<void> _commits = Future.value();
+  final ValueNotifier<String?> _unplaced = ValueNotifier(null);
+  String? _lastAccessibilityText;
+
+  List<PenRun> get running => List.unmodifiable(_running);
+  List<StageMark> get marks => List.unmodifiable(_marks);
+  List<TypesetCard> get typeset => [
+        for (final t in _typeset)
+          if (notebook.byId(t.regionId)?.isLive ?? false) t,
+      ];
+
+  /// Whether a pen is moving; the overlay ticks only while this is true.
+  bool get isAnimating => _running.isNotEmpty;
+
+  /// Text of the last card that could not be placed (`no_fit`), for the
+  /// caption strip. Null once a card is placed again or after [halt].
+  ValueListenable<String?> get unplaced => _unplaced;
+
+  /// What a screen reader announces for the last card written.
+  String? get lastAccessibilityText => _lastAccessibilityText;
+
+  /// Milliseconds on this stage's clock.
+  int nowMs() => _nowMs();
+
+  /// The frame of [run] now: ink and cursor from the same instant.
+  PenFrame frameOf(PenRun run) => run.timeline.at(_nowMs() - run.startedAtMs);
+
+  /// Resolves when every finished card is on the page log.
+  Future<void> get settled => _commits;
+
+  @override
+  void perform(StageAction action, {required bool animate}) {
+    switch (action.type) {
+      case 'WRITE' || 'EQUATION' || 'DRAW':
+        _write(action, animate: animate);
+      case 'POINT' || 'CIRCLE' || 'HIGHLIGHT' || 'RETURN_TO_ORIGINAL':
+        final target = action.targetId == null ? null : notebook.byId(action.targetId!);
+        if (target == null || !target.isLive) return;
+        _marks.add(StageMark(action.type, target.objectId, target.bounds));
+        notifyListeners();
+      default:
+        return; // SPEAK and ASK are captions, shown by the player.
+    }
+  }
+
+  void _write(StageAction a, {required bool animate}) {
+    final regionId = a.regionId;
+    final region = regionId == null ? null : notebook.byId(regionId);
+    if (region == null || !region.isLive) return; // never drawn at a dead region
+    final LaidOutCard card;
+    try {
+      final top = _usedBottom(region);
+      card = a.template != null
+          ? engine.layoutTemplate(a.template!, a.params, region.bounds, caption: a.text ?? '', top: top)
+          : engine.layoutCard(a.type, a.text ?? '', region.bounds, top: top);
+    } on LayoutError {
+      _unplaced.value = a.text;
+      notifyListeners();
+      return;
+    }
+    _unplaced.value = null;
+    _lastAccessibilityText = card.accessibilityText;
+    if (!card.isInk) {
+      _typeset.add(TypesetCard(regionId!, card));
+      notifyListeners();
+      return;
+    }
+    final timeline = engine.play(card, durationMs: math.max(1, a.durationMs));
+    if (!animate) {
+      _commit(card, timeline);
+      notifyListeners();
+      return;
+    }
+    final run = PenRun._(regionId!, card, timeline, _nowMs());
+    _running.add(run);
+    _timers[run] = Timer(Duration(milliseconds: timeline.durationMs), () => _finish(run));
+    notifyListeners();
+  }
+
+  /// The lowest point already used in [region]: committed AI teaching ink,
+  /// cards still being written, and typeset cards.
+  double? _usedBottom(SemanticObject region) {
+    final r = region.bounds;
+    double? bottom;
+    void take(Bounds b) {
+      final overlaps = b.x0 <= r.x1 && b.x1 >= r.x0 && b.y0 <= r.y1 && b.y1 >= r.y0;
+      if (overlaps && (bottom == null || b.y1 > bottom!)) bottom = b.y1;
+    }
+
+    for (final s in notebook.page.strokes.values) {
+      if (s.layer == InkLayer.aiTeaching) take(s.bounds);
+    }
+    for (final run in _running) {
+      if (run.regionId == region.objectId) take(run.card.bounds);
+    }
+    for (final t in _typeset) {
+      if (t.regionId == region.objectId) take(t.card.bounds);
+    }
+    return bottom == null ? null : bottom! + 4;
+  }
+
+  void _finish(PenRun run) {
+    _timers.remove(run);
+    if (!_running.remove(run)) return;
+    _commit(run.card, run.timeline);
+    notifyListeners();
+  }
+
+  void _commit(LaidOutCard card, PenTimeline timeline) {
+    final ops = engine.commit(card, pageId: notebook.pageId, nextSeq: 1, newId: newId, timeline: timeline);
+    _commits = _commits.then((_) async {
+      for (final op in ops) {
+        // The seq is taken at the moment of applying, so a student stroke
+        // that landed meanwhile does not make the AI's operation a gap.
+        try {
+          await notebook.apply(NotebookOp(
+            opId: op.opId,
+            pageId: op.pageId,
+            seq: notebook.revision + 1,
+            author: op.author,
+            payload: op.payload,
+          ));
+        } on OpError {
+          break; // the page refused it; the rest of the card is not written
+        }
+      }
+      if (!_disposed) notifyListeners();
+    });
+  }
+
+  /// Removes the transient marks (the screen calls this on the next Mark).
+  void clearMarks() {
+    if (_marks.isEmpty) return;
+    _marks.clear();
+    notifyListeners();
+  }
+
+  @override
+  void halt() {
+    for (final t in _timers.values) {
+      t.cancel();
+    }
+    _timers.clear();
+    _running.clear();
+    _marks.clear();
+    _unplaced.value = null;
+    notifyListeners();
+  }
+
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    halt();
+    _disposed = true;
+    _unplaced.dispose();
+    super.dispose();
+  }
+}

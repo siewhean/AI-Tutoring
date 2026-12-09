@@ -55,6 +55,7 @@ class StageAction {
     this.placement,
     this.template,
     this.text,
+    this.params = const {},
   });
 
   /// POINT, CIRCLE, HIGHLIGHT, SPEAK, ASK, WRITE, EQUATION, DRAW or RETURN_TO_ORIGINAL.
@@ -69,6 +70,10 @@ class StageAction {
   /// The pack's text for this action's card, or null when it has no card.
   final String? text;
 
+  /// The card's typed params, already checked against the pack and the
+  /// answer gate. A DRAW template draws them (the balance scale's pans).
+  final Map<String, Object?> params;
+
   /// SPEAK and ASK text goes in the caption strip.
   bool get isCaption => text != null && (type == 'SPEAK' || type == 'ASK');
 
@@ -78,8 +83,7 @@ class StageAction {
 }
 
 /// Where actions become ink, highlights and speech. The AI writing engine
-/// (C05) and speech (V01) implement it; until then the notebook screen shows
-/// captions and marks targets.
+/// (C05, `InkLessonStage`) and speech (V01) implement it.
 abstract interface class LessonStage {
   /// Perform [action]. With [animate] false (reduced motion) it appears whole.
   void perform(StageAction action, {required bool animate});
@@ -311,6 +315,7 @@ class LessonPlayer {
         placement: a['placement'] as String?,
         template: a['template'] as String?,
         text: text,
+        params: Map.unmodifiable(((card?['params'] as Map?) ?? const {}).cast<String, Object?>()),
       ));
     }
     return out;

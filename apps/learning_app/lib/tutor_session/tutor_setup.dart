@@ -1,0 +1,74 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:education_protocol/education_protocol.dart';
+
+import '../notebook/notebook_controller.dart';
+import '../tutor/tutor_client.dart';
+import 'tutor_session.dart';
+
+/// How a device finds its tutor. Everything comes from build defines and
+/// files in the app's documents folder, so nothing secret is in the repo:
+///
+///   flutter run --dart-define=TUTOR_URL=https://host:8000/ \
+///     --dart-define=TUTOR_INVITE=<invite code> \
+///     --dart-define=PACK_PUBLIC_KEY=<base64 of the 32 byte Ed25519 key>
+///
+/// and, in the documents folder, `content/pack.json` with its signature in
+/// `content/pack.sig`. If any piece is missing or the pack does not verify,
+/// the notebook works without the tutor and Mark says the tutor is offline.
+class TutorSetup {
+  TutorSetup._();
+
+  static const String serverUrl = String.fromEnvironment('TUTOR_URL');
+  static const String invite = String.fromEnvironment('TUTOR_INVITE');
+  static const String packPublicKey = String.fromEnvironment('PACK_PUBLIC_KEY');
+
+  /// The tutor session for [controller]'s page, or null when this device is
+  /// not set up for the tutor. Never throws.
+  static Future<TutorSession?> open(NotebookController controller, Directory documents) async {
+    if (serverUrl.isEmpty || packPublicKey.isEmpty) return null;
+    try {
+      final content = Directory('${documents.path}/content');
+      final pack = await ContentPack.load(
+        await File('${content.path}/pack.json').readAsBytes(),
+        signatureBase64: await File('${content.path}/pack.sig').readAsString(),
+        publicKey: base64.decode(packPublicKey),
+      );
+      final dir = await Directory('${documents.path}/tutor').create(recursive: true);
+      final tokenFile = File('${dir.path}/token');
+      final client = RemoteTutorClient(
+        HttpTutorTransport(Uri.parse(serverUrl)),
+        token: await tokenFile.exists() ? (await tokenFile.readAsString()).trim() : null,
+      );
+      return TutorSession(
+        controller: controller,
+        client: client,
+        pack: pack,
+        authorize: (_) async {
+          if (client.token == null) {
+            await client.redeem(invite, await _deviceKey(dir));
+            // Kept in the app's own folder for the alpha; the Keychain before any real student.
+            await tokenFile.writeAsString(client.token!, flush: true);
+          }
+          if (client.sessionId == null) {
+            await client.startSession(pageId: controller.notebook.pageId, packSha256: pack.sha256);
+          }
+        },
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  /// A random device key ID, made once and kept.
+  static Future<String> _deviceKey(Directory dir) async {
+    final f = File('${dir.path}/device_key_id');
+    if (await f.exists()) return (await f.readAsString()).trim();
+    final r = Random.secure();
+    final id = List.generate(16, (_) => r.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+    await f.writeAsString(id, flush: true);
+    return id;
+  }
+}
