@@ -11,7 +11,7 @@ void main() {
   for (final f in fixtures) {
     test('fixture ${f['name']} matches the Python reference', () {
       final rules = Rules.fromJson((f['rules'] as Map).cast<String, dynamic>());
-      final engine = ReferenceRetentionEngine(rules);
+      final engine = ReferenceRetentionEngine(rules, singaporeLocal);
       final events = (f['events'] as List).cast<Map<String, dynamic>>();
       final expected = f['expect_states'] as List;
       final states = <String, ReviewState>{};
@@ -27,7 +27,7 @@ void main() {
   }
 
   group('rules the fixtures do not pin down', () {
-    const engine = ReferenceRetentionEngine();
+    const engine = ReferenceRetentionEngine(Rules(), singaporeLocal);
     final today = DateTime.utc(2027, 1, 10);
     ReviewState state() => ReviewState(
         conceptId: 'c', rung: 2, due: DateTime.utc(2027, 1, 5), level: ReviewLevel.independent, lastEvidence: DateTime.utc(2027, 1, 1));

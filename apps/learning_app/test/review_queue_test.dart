@@ -36,6 +36,10 @@ Map<String, dynamic> ev(
 
 Map<String, dynamic> stateJson(Map<String, ReviewState> s, [String c = concept]) => s[c]!.toJson();
 
+/// Replay pinned to Singapore time so results do not depend on the machine's zone.
+Map<String, ReviewState> replaySg(Iterable<Map<String, dynamic>> events) =>
+    replayEvidence(events, engine: const ReferenceRetentionEngine(Rules(), singaporeLocal));
+
 void main() {
   group('replay', () {
     final fixtures = loadFixtures('retention');
@@ -43,7 +47,7 @@ void main() {
     for (final f in fixtures) {
       test('matches retention fixture ${f['name']} after every event', () {
         final rules = Rules.fromJson((f['rules'] as Map).cast<String, dynamic>());
-        final engine = ReferenceRetentionEngine(rules);
+        final engine = ReferenceRetentionEngine(rules, singaporeLocal);
         final events = (f['events'] as List).cast<Map<String, dynamic>>();
         final expected = f['expect_states'] as List;
         for (var i = 0; i < events.length; i++) {
@@ -60,21 +64,21 @@ void main() {
     test('gives the same result every time and leaves its input alone', () {
       final events = [ev('e1', '2027-01-10'), ev('e2', '2027-01-11', item: 'q-2'), ev('e3', '2027-01-15', verdict: 'incorrect')];
       final before = [for (final e in events) {...e}];
-      final first = replayEvidence(events);
-      final second = replayEvidence(events);
+      final first = replaySg(events);
+      final second = replaySg(events);
       expect(stateJson(first), stateJson(second));
       expect(events, before);
     });
 
     test('a correction replaces the event it corrects and changes the outcome', () {
       final plain = [ev('e1', '2027-01-10'), ev('e2', '2027-01-11', item: 'q-2')];
-      expect(stateJson(replayEvidence(plain)), containsPair('rung', 1));
-      expect(stateJson(replayEvidence(plain)), containsPair('lapses', 0));
+      expect(stateJson(replaySg(plain)), containsPair('rung', 1));
+      expect(stateJson(replaySg(plain)), containsPair('lapses', 0));
 
       // e2 was marked wrongly: the correction says incorrect. The correction's own time is later and
       // must not move the evidence to another day.
       final corrected = [...plain, ev('c1', '2027-02-01', item: 'q-2', verdict: 'incorrect', correctionOf: 'e2')];
-      final s = stateJson(replayEvidence(corrected));
+      final s = stateJson(replaySg(corrected));
       expect(s['rung'], 0);
       expect(s['lapses'], 1);
       expect(s['level'], 'emerging');
@@ -90,8 +94,8 @@ void main() {
         ev('c1', '2027-02-01', item: 'q-2', verdict: 'correct', correctionOf: 'e2'),
       ];
       final neverMistaken = [ev('e1', '2027-01-10'), ev('e2', '2027-01-11', item: 'q-2'), ev('e3', '2027-01-13', item: 'q-3')];
-      expect(stateJson(replayEvidence(mistaken)), stateJson(replayEvidence(neverMistaken)));
-      expect(stateJson(replayEvidence(mistaken))['lapses'], 0);
+      expect(stateJson(replaySg(mistaken)), stateJson(replaySg(neverMistaken)));
+      expect(stateJson(replaySg(mistaken))['lapses'], 0);
     });
 
     test('a correction of a correction replaces the original again; the latest wins', () {
@@ -100,23 +104,23 @@ void main() {
         ev('c1', '2027-01-20', verdict: 'incorrect', correctionOf: 'e1'),
         ev('c2', '2027-01-21', verdict: 'correct', correctionOf: 'c1'),
       ];
-      expect(stateJson(replayEvidence(events)), stateJson(replayEvidence([ev('e1', '2027-01-10')])));
+      expect(stateJson(replaySg(events)), stateJson(replaySg([ev('e1', '2027-01-10')])));
     });
 
     test('a correction naming an unknown event is ignored', () {
       final events = [ev('e1', '2027-01-10'), ev('c1', '2027-01-11', verdict: 'incorrect', correctionOf: 'nope')];
-      expect(stateJson(replayEvidence(events)), stateJson(replayEvidence([ev('e1', '2027-01-10')])));
+      expect(stateJson(replaySg(events)), stateJson(replaySg([ev('e1', '2027-01-10')])));
     });
 
     test('assisted evidence never climbs the ladder', () {
       final assisted = [for (var d = 10; d < 20; d++) ev('a$d', '2027-01-$d', type: 'transfer', independent: false)];
-      final s = stateJson(replayEvidence(assisted));
+      final s = stateJson(replaySg(assisted));
       expect(s['rung'], -1);
       expect(s['level'], 'emerging');
       expect(s['due'], '2027-01-20');
 
       // After a real independent success it holds the rung and never raises it.
-      final after = replayEvidence([ev('i1', '2027-01-10', type: 'procedural'), ...assisted.skip(1)]);
+      final after = replaySg([ev('i1', '2027-01-10', type: 'procedural'), ...assisted.skip(1)]);
       expect(stateJson(after)['rung'], 0);
     });
 
@@ -126,8 +130,8 @@ void main() {
         ev('e2', '2027-01-11'),
         ev('c1', '2027-02-01', independent: false, correctionOf: 'e2'),
       ];
-      expect(stateJson(replayEvidence(events))['rung'], 0);
-      expect(stateJson(replayEvidence(events.take(2)))['rung'], 1);
+      expect(stateJson(replaySg(events))['rung'], 0);
+      expect(stateJson(replaySg(events.take(2)))['rung'], 1);
     });
   });
 
