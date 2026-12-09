@@ -56,10 +56,26 @@ def _encode_text(text: str, char_to_idx: dict[str, int]) -> list[int]:
     return [char_to_idx[c] for c in text if c in char_to_idx]
 
 
+def mix_rows(
+    real_train: list[dict[str, Any]],
+    synth_train: list[dict[str, Any]],
+    *,
+    real_repeat: int = 1,
+) -> list[dict[str, Any]]:
+    """Combine real Phase B samples (oversampled by `real_repeat`) with synthetic rows."""
+    repeat = max(1, int(real_repeat))
+    out: list[dict[str, Any]] = []
+    if real_train:
+        out.extend(real_train * repeat)
+    out.extend(synth_train)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Train online-stroke CTC math recognizer & export CoreML.")
     parser.add_argument("--dataset", type=Path, default=None, help="Phase B exported dir (train.jsonl/val.jsonl/test.jsonl)")
     parser.add_argument("--synth", type=int, default=8000, help="Number of synthetic samples to mix into training")
+    parser.add_argument("--real-repeat", type=int, default=20, help="Repeat real Phase B training rows this many times when mixing with synthetic data")
     parser.add_argument("--epochs", type=int, default=25)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--lr", type=float, default=1.5e-3)
@@ -78,14 +94,15 @@ def main(argv: list[str] | None = None) -> int:
         vocab = sorted(set(vocab) | set(ds_vocab))
     char_to_idx = {ch: i + 1 for i, ch in enumerate(vocab)}
 
-    train_rows: list[dict[str, Any]] = []
+    real_train: list[dict[str, Any]] = []
     val_rows: list[dict[str, Any]] = []
     test_rows: list[dict[str, Any]] = []
     if args.dataset:
-        train_rows.extend(_load_jsonl(args.dataset / "train.jsonl"))
+        real_train.extend(_load_jsonl(args.dataset / "train.jsonl"))
         val_rows.extend(_load_jsonl(args.dataset / "val.jsonl"))
         test_rows.extend(_load_jsonl(args.dataset / "test.jsonl"))
 
+    synth_train: list[dict[str, Any]] = []
     if args.synth > 0:
         synth_dir = args.out / "synth_tmp"
         generate_synthetic_dataset(args.synth, synth_dir, seed=args.seed)
@@ -95,9 +112,10 @@ def main(argv: list[str] | None = None) -> int:
             n_test = max(100, int(0.1 * len(synth_rows)))
             val_rows = synth_rows[:n_val]
             test_rows = synth_rows[n_val : n_val + n_test]
-            train_rows.extend(synth_rows[n_val + n_test :])
+            synth_train = synth_rows[n_val + n_test :]
         else:
-            train_rows.extend(synth_rows)
+            synth_train = synth_rows
+    train_rows = mix_rows(real_train, synth_train, real_repeat=args.real_repeat)
 
     class StrokeDataset(Dataset):
         def __init__(self, rows: list[dict[str, Any]]):

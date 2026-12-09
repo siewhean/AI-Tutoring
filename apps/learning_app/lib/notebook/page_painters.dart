@@ -1,4 +1,7 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
+
+import 'dart:ui' as ui show Image;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:universal_ink/universal_ink.dart';
@@ -75,6 +78,8 @@ class CommittedInkPainter extends CustomPainter {
     this.selectionMatrix,
     this.selectionVersion = 0,
     this.showTutorInk = true,
+    this.backgroundImage,
+    this.backgroundVersion = 0,
   });
 
   final PageLog page;
@@ -89,6 +94,8 @@ class CommittedInkPainter extends CustomPainter {
   final List<LineObject>? lines; // null when the overlay is off
   final Region? region;
   final bool showTutorInk;
+  final ui.Image? backgroundImage;
+  final int backgroundVersion;
 
   /// Lasso-selected strokes, drawn inside a dashed box; [selectionMatrix] is a move or resize
   /// in progress, shown before it is committed.
@@ -112,6 +119,21 @@ class CommittedInkPainter extends CustomPainter {
 
     canvas.save();
     canvas.clipRect(pageRect);
+    if (backgroundImage != null) {
+      final img = backgroundImage!;
+      final box = pageRect.deflate(16 * t.scale);
+      if (box.width > 0 && box.height > 0) {
+        final scale = math.min(box.width / img.width, box.height / img.height);
+        final dst = Rect.fromLTWH(box.left, box.top, img.width * scale, img.height * scale);
+        final src = Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble());
+        canvas.drawImageRect(
+          img,
+          src,
+          dst,
+          Paint()..filterQuality = FilterQuality.medium,
+        );
+      }
+    }
     for (final s in page.strokes.values) {
       if (!showTutorInk && s.layer != InkLayer.studentInk) continue;
       final color = s.layer == InkLayer.studentInk ? strokeColor(s.color) : Tokens.tutorInk;
@@ -169,7 +191,8 @@ class CommittedInkPainter extends CustomPainter {
       old.lines != lines ||
       old.region != region ||
       old.selectionVersion != selectionVersion ||
-      old.showTutorInk != showTutorInk;
+      old.showTutorInk != showTutorInk ||
+      old.backgroundVersion != backgroundVersion;
 }
 
 /// Only the stroke being drawn right now. Repaints on every pointer move, alone.

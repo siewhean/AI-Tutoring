@@ -11,3 +11,4 @@
 | Retention sweeps | `backend/app/store.py` sweeps expired tokens, old usage counters, and closed ledger rows on startup | Done |
 | On-device OCR privacy | Apple Vision (`VisionOcrPlugin.swift`) + optional CoreML stroke model (`CoreMLMathOcr.swift`) run on-device; Phase B dataset recording is opt-in and off by default | Done |
 | On-device speech (`V01`) | `SpeechPlugin.swift` (`AVSpeechSynthesizer`) speaks pack captions locally; halts on `Stop` or student edit; mutable in `More` | Done |
+| PDF threat controls (`S01` / `N03`) | Local-only `PdfImportPlugin.swift` + `pdf_safety.dart` (20 MB / 50 pages / 1536 px caps, `%PDF-` header, active-content token blocklist, encryption block, flat PNG rasterization, temp cleanup) | Done |

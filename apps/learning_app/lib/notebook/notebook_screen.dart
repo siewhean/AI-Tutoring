@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
@@ -15,6 +17,8 @@ import '../g0/bakeoff_probe.dart';
 import '../learning_progress/review_bank.dart';
 import '../learning_progress/review_queue.dart';
 import '../learning_progress/review_screen.dart';
+import '../pdf/pdf_crop_sheet.dart';
+import '../pdf/pdf_importer.dart';
 import 'notebook_controller.dart';
 import 'eraser.dart';
 import 'lasso.dart';
@@ -36,6 +40,7 @@ class NotebookScreen extends StatefulWidget {
     this.reviewQueue,
     this.reviewBank,
     this.pages,
+    this.pdfImporter,
   });
 
   final NotebookController controller;
@@ -49,6 +54,7 @@ class NotebookScreen extends StatefulWidget {
   final TutorSession? tutor;
   final ReviewQueueController? reviewQueue;
   final ReviewBank? reviewBank;
+  final PdfImporter? pdfImporter;
 
   @override
   State<NotebookScreen> createState() => _NotebookScreenState();
@@ -283,7 +289,45 @@ class _NotebookScreenState extends State<NotebookScreen> {
     ));
   }
 
+  Future<void> _importPdfWorksheet() async {
+    final importer = widget.pdfImporter ?? (Platform.isIOS ? IosPdfImporter() : null);
+    if (importer == null) return;
+    PickedPdf? picked;
+    try {
+      picked = await importer.pickPdf();
+      if (picked == null || !mounted) return;
+      final selected = picked;
+      final png = await showCupertinoModalPopup<Uint8List>(
+        context: context,
+        builder: (ctx) => PdfCropSheet(
+          pdf: selected,
+          importer: importer,
+          onImport: (bytes) => Navigator.pop(ctx, bytes),
+          onCancel: () => Navigator.pop(ctx),
+        ),
+      );
+      if (png != null) {
+        await c.setBackgroundPng(png);
+      }
+    } on PdfImportException catch (e) {
+      if (!mounted) return;
+      await showCupertinoDialog<void>(
+        context: context,
+        builder: (d) => CupertinoAlertDialog(
+          title: const Text('PDF Could Not Be Opened'),
+          content: Text(e.message),
+          actions: [CupertinoDialogAction(onPressed: () => Navigator.pop(d), child: const Text('OK'))],
+        ),
+      );
+    } finally {
+      if (picked != null) {
+        await importer.cleanup(picked.path);
+      }
+    }
+  }
+
   Future<void> _more() async {
+    final importer = widget.pdfImporter ?? (Platform.isIOS ? IosPdfImporter() : null);
     await showCupertinoModalPopup<void>(
       context: context,
       builder: (ctx) => CupertinoActionSheet(
@@ -328,6 +372,23 @@ class _NotebookScreenState extends State<NotebookScreen> {
             },
             child: Text(c.showTutorInk ? 'Hide Tutor Ink' : 'Show Tutor Ink'),
           ),
+          if (importer != null)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.pop(ctx);
+                unawaited(_importPdfWorksheet());
+              },
+              child: const Text('Import PDF Worksheet'),
+            ),
+          if (c.hasBackground)
+            CupertinoActionSheetAction(
+              isDestructiveAction: true,
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await c.clearBackground();
+              },
+              child: const Text('Remove Worksheet Background'),
+            ),
           if (tutor != null && tutor!.canRedeemInvite)
             CupertinoActionSheetAction(
               onPressed: () {
@@ -1175,6 +1236,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                         lines: c.showLines ? c.markLines() : null,
                         region: region,
                         showTutorInk: c.showTutorInk,
+                        backgroundImage: c.backgroundImage,
+                        backgroundVersion: c.backgroundVersion,
                         selection: selected,
                         selectionMatrix: _dragMatrix,
                         selectionVersion: _selVersion + c.revision,

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math';
 import 'dart:ui' show Offset;
+import 'dart:ui' as ui show Codec, FrameInfo, Image, instantiateImageCodec;
 
 import 'package:flutter/foundation.dart';
 import 'package:universal_ink/universal_ink.dart';
@@ -20,14 +21,69 @@ enum Tool { pen, eraser, lasso, selectQuestion }
 /// through [SemanticNotebook.apply], so the rules in packages/universal_ink
 /// (rising revision, no reused IDs, AI never touching student ink) always hold.
 class NotebookController extends ChangeNotifier {
-  NotebookController._(this.notebook);
+  NotebookController._(this.notebook, [this._bgFile]);
 
   static Future<NotebookController> open(File file, {String pageId = 'p1'}) async {
     final nb = await SemanticNotebook.open(file, pageId: pageId, width: Tokens.pageWidth, height: Tokens.pageHeight);
-    return NotebookController._(nb);
+    final bgFile = File('${OpStore.basePath(file)}.bg.png');
+    final c = NotebookController._(nb, bgFile);
+    await c._loadBackgroundFromDisk();
+    return c;
   }
 
   final SemanticNotebook notebook;
+  final File? _bgFile;
+  ui.Image? backgroundImage;
+  int backgroundVersion = 0;
+
+  bool get hasBackground => backgroundImage != null;
+
+  Future<void> _loadBackgroundFromDisk() async {
+    final f = _bgFile;
+    if (f == null || !await f.exists()) return;
+    try {
+      final bytes = await f.readAsBytes();
+      backgroundImage = await _decodePng(bytes);
+      backgroundVersion++;
+    } on Object {
+      // Never block opening a page on a corrupt background cache.
+    }
+  }
+
+  static Future<ui.Image> _decodePng(Uint8List bytes) async {
+    final ui.Codec codec = await ui.instantiateImageCodec(bytes);
+    final ui.FrameInfo frame = await codec.getNextFrame();
+    codec.dispose();
+    return frame.image;
+  }
+
+  /// Sets or replaces the page's worksheet background PNG without touching ink
+  /// strokes, line objects, or revision.
+  Future<void> setBackgroundPng(Uint8List pngBytes) async {
+    final img = await _decodePng(pngBytes);
+    final f = _bgFile;
+    if (f != null) {
+      await f.parent.create(recursive: true);
+      await f.writeAsBytes(pngBytes, flush: true);
+    }
+    backgroundImage?.dispose();
+    backgroundImage = img;
+    backgroundVersion++;
+    notifyListeners();
+  }
+
+  /// Removes any imported worksheet background image without touching student ink.
+  Future<void> clearBackground() async {
+    final f = _bgFile;
+    if (f != null && await f.exists()) {
+      await f.delete();
+    }
+    if (backgroundImage == null) return;
+    backgroundImage?.dispose();
+    backgroundImage = null;
+    backgroundVersion++;
+    notifyListeners();
+  }
 
   /// Where the tutor writes on this page (C05). Its commits are the AI's own
   /// ink and repaint the page, but they are not student edits.
@@ -451,6 +507,8 @@ class NotebookController extends ChangeNotifier {
 
   @override
   void dispose() {
+    backgroundImage?.dispose();
+    backgroundImage = null;
     stage.removeListener(notifyListeners);
     stage.dispose();
     super.dispose();
