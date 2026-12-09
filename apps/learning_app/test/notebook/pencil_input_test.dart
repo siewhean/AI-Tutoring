@@ -70,14 +70,17 @@ void main() {
       // One Flutter move per 16 ms frame; four native samples per frame.
       for (var f = 1; f <= 4; f++) {
         native.add(PencilSamples('moved', [
-          for (var k = 1; k <= 4; k++) at(start + Offset(f * 16.0 - 16 + k * 4, (f * 4 + k) * 1.0), t0 + (f - 1) * 16000 + k * 4000),
-        ], [at(start + Offset(f * 16.0 + 4, 0), t0 + f * 16000 + 4000)]));
+          for (var k = 1; k <= 4; k++)
+            at(start + Offset(f * 16.0 - 16 + k * 4, (f * 4 + k) * 1.0), t0 + (f - 1) * 16000 + k * 4000),
+        ], [
+          at(start + Offset(f * 16.0 + 4, 0), t0 + f * 16000 + 4000)
+        ]));
         await g.moveTo(start + Offset(f * 16.0, f * 4.0 * 1.0 + 4), timeStamp: Duration(microseconds: t0 + f * 16000));
         await tester.pump();
       }
       native.add(PencilSamples('ended', [at(start + const Offset(66, 20), t0 + 66000)], const []));
       await liftAndSettle(
-          tester, () => g.up(timeStamp: const Duration(microseconds: t0 + 66000)), () => c.page.strokes.isNotEmpty);
+          tester, () => g.up(timeStamp: const Duration(microseconds: t0 + 66000)), () => c.page.strokes.isNotEmpty, c: c);
 
       final strokes = c.page.strokes.values.toList();
       expect(strokes, hasLength(1));
@@ -91,7 +94,9 @@ void main() {
       final g = await tester.createGesture(kind: PointerDeviceKind.stylus);
       await g.down(const Offset(300, 500), timeStamp: const Duration(milliseconds: 1));
       await g.moveTo(const Offset(340, 520), timeStamp: const Duration(milliseconds: 17));
-      await liftAndSettle(tester, () => g.up(timeStamp: const Duration(milliseconds: 33)), () => c.page.strokes.isNotEmpty);
+      await liftAndSettle(
+          tester, () => g.up(timeStamp: const Duration(milliseconds: 33)), () => c.page.strokes.isNotEmpty,
+          c: c);
       expect(c.page.strokes.values.single.points, hasLength(2));
     });
 

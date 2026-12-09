@@ -60,7 +60,13 @@ void main() {
     });
 
     test('duplicate samples do not break the curve', () {
-      final pts = [const InkPoint(0, 0, 0), const InkPoint(0, 0, 8), const InkPoint(10, 0, 16), const InkPoint(10, 0, 24), const InkPoint(20, 5, 32)];
+      final pts = [
+        const InkPoint(0, 0, 0),
+        const InkPoint(0, 0, 8),
+        const InkPoint(10, 0, 16),
+        const InkPoint(10, 0, 24),
+        const InkPoint(20, 5, 32)
+      ];
       final s = StrokeOutline.samples(pts, 2.5);
       expect(s.every((q) => q.x.isFinite && q.y.isFinite && q.width.isFinite), isTrue);
     });
@@ -85,8 +91,7 @@ void main() {
     });
 
     test('a sharp V keeps a filled point with no notch', () {
-      final p = StrokeOutline.path(
-          [const InkPoint(0, 0, 0), const InkPoint(20, 40, 16), const InkPoint(40, 0, 32)], 3);
+      final p = StrokeOutline.path([const InkPoint(0, 0, 0), const InkPoint(20, 40, 16), const InkPoint(40, 0, 32)], 3);
       expect(p.contains(const Offset(20, 40)), isTrue);
       expect(p.contains(const Offset(20, 41)), isTrue);
       expect(p.contains(const Offset(20, 30)), isFalse, reason: 'inside of the V stays empty');

@@ -95,7 +95,7 @@ void main() {
       await g.down(start);
       await g.moveTo(start + const Offset(20, 0));
       final before = c.revision;
-      await liftAndSettle(tester, g.up, () => c.revision > before);
+      await liftAndSettle(tester, g.up, () => c.revision > before, c: c);
     }
 
     testWidgets('after a two-finger zoom, ink lands on the page point under the Pencil', (tester) async {
@@ -140,7 +140,7 @@ void main() {
       await palm.down(area.center + const Offset(100, 100));
       await palm.moveTo(area.center + const Offset(100, 300));
       await pen.moveTo(area.center + const Offset(30, 0));
-      await liftAndSettle(tester, pen.up, () => c.page.strokes.isNotEmpty);
+      await liftAndSettle(tester, pen.up, () => c.page.strokes.isNotEmpty, c: c);
       await palm.up();
       await tester.pump();
 

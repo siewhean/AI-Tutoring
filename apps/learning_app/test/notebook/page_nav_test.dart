@@ -42,7 +42,8 @@ void main() {
 
   testWidgets('the last page offers a new page; the first has no previous', (tester) async {
     final calls = <String>[];
-    await pump(tester, PageNav(number: 1, count: 1, onPrevious: () => calls.add('prev'), onAdd: () => calls.add('add')));
+    await pump(
+        tester, PageNav(number: 1, count: 1, onPrevious: () => calls.add('prev'), onAdd: () => calls.add('add')));
     await tester.tap(find.bySemanticsLabel('Previous page'));
     await tester.tap(find.bySemanticsLabel('New page'));
     expect(calls, ['add']);

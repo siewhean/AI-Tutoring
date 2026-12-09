@@ -32,7 +32,12 @@ void main() {
 
     test('erasing one digit of "12" leaves the other alone', () {
       final one = [const InkPoint(100, 100, 0), const InkPoint(100, 140, 100)];
-      final two = [const InkPoint(115, 105, 0), const InkPoint(135, 100, 50), const InkPoint(118, 140, 100), const InkPoint(140, 140, 150)];
+      final two = [
+        const InkPoint(115, 105, 0),
+        const InkPoint(135, 100, 50),
+        const InkPoint(118, 140, 100),
+        const InkPoint(140, 140, 150)
+      ];
       // A small eraser scrubbing over the 2 only.
       const path = [Offset(125, 100), Offset(130, 120), Offset(125, 140), Offset(135, 130)];
       expect(PartialErase.cut(one, 2.5, path, 5), isNull);
@@ -146,7 +151,7 @@ void main() {
       await g.moveTo(screen(300, 320));
       await tester.pump();
       expect(c.page.strokes, hasLength(1), reason: 'nothing commits before the Pencil lifts');
-      await liftAndSettle(tester, g.up, () => c.page.strokes.length == 2);
+      await liftAndSettle(tester, g.up, () => c.page.strokes.length == 2, c: c);
       expect(c.page.strokes, hasLength(2));
     });
 

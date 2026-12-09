@@ -81,6 +81,11 @@ class NotebookController extends ChangeNotifier {
   final Map<String, int> _opGroup = {};
   int _groups = 0;
 
+  final Set<Future<void>> _inflight = {};
+
+  /// True when no operation is being written to disk.
+  bool get isIdle => _inflight.isEmpty;
+
   Future<String> _append(OpPayload payload, {int? group}) async {
     final op = NotebookOp(
       opId: newId('op'),
@@ -89,7 +94,13 @@ class NotebookController extends ChangeNotifier {
       author: InkAuthor.student,
       payload: payload,
     );
-    await notebook.apply(op);
+    final write = notebook.apply(op);
+    _inflight.add(write);
+    try {
+      await write;
+    } finally {
+      _inflight.remove(write);
+    }
     if (group != null) _opGroup[op.opId] = group;
     onStudentEdit?.call(page.revision, false);
     notifyListeners();
@@ -299,7 +310,14 @@ class NotebookController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> close() => notebook.close();
+  /// Closes the page once every pending write has finished, so leaving a page right after a
+  /// stroke never cuts its write short.
+  Future<void> close() async {
+    while (_inflight.isNotEmpty) {
+      await Future.wait(List.of(_inflight)).catchError((Object _) => const <void>[]);
+    }
+    await notebook.close();
+  }
 
   @override
   void dispose() {
