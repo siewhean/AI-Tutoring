@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: ai-learning-notebook-tutor
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    disk:
+      name: tutor-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: TUTOR_DATA_DIR
+        value: /data
+      - key: TUTOR_FP_KEY
+        generateValue: true
+      - key: TUTOR_ENABLED
+        value: "1"
+      - key: TUTOR_KILL_SWITCH
+        value: "0"
+      - key: TUTOR_TURNS_PER_TOKEN_PER_DAY
+        value: "300"
+      - key: TUTOR_TURNS_GLOBAL_PER_DAY
+        value: "3000"
+      - key: TUTOR_MONTHLY_SPEND_CAP_CENTS
+        value: "9000"

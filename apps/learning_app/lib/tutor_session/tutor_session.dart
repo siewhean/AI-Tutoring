@@ -40,10 +40,14 @@ class TutorSession extends ChangeNotifier {
     this.reviewQueue,
     this.onDeviceReader,
     this.datasetRecorder,
+    bool Function()? hasToken,
+    Future<void> Function(String inviteCode)? redeemInvite,
     TutorSpeaker? speaker,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
-  }) : _clock = clock ?? DateTime.now {
+  })  : _hasToken = hasToken,
+        _redeemInvite = redeemInvite,
+        _clock = clock ?? DateTime.now {
     player = LessonPlayer(
       client: client,
       page: NotebookPage(controller.notebook),
@@ -66,6 +70,8 @@ class TutorSession extends ChangeNotifier {
   final ReviewQueueController? reviewQueue;
   final OnDeviceCropReader? onDeviceReader;
   final HandwritingDatasetRecorder? datasetRecorder;
+  final bool Function()? _hasToken;
+  final Future<void> Function(String inviteCode)? _redeemInvite;
   final DateTime Function() _clock;
 
   /// Gets the client a token and a session (redeem, then start) when it has
@@ -112,6 +118,44 @@ class TutorSession extends ChangeNotifier {
   bool get canTypeReply => !_busy && player.canTypeReply;
   bool get hasSpeech => player.speaker != null;
   bool get speechEnabled => player.speechEnabled;
+
+  /// Whether this session supports redeeming an invite code in-app.
+  bool get canRedeemInvite => _redeemInvite != null;
+
+  /// Whether a device token is currently held.
+  bool get isSignedIn {
+    if (_hasToken != null) return _hasToken();
+    final c = client;
+    return c is RemoteTutorClient && c.token != null;
+  }
+
+  /// True when an invite code is still needed before starting a tutor turn.
+  bool get needsInvite => canRedeemInvite && !isSignedIn;
+
+  /// Redeems [rawCode] for a device token and persists it. Returns `null` on
+  /// success or a human-readable error message on failure.
+  Future<String?> submitInviteCode(String rawCode) async {
+    final code = rawCode.trim();
+    if (code.isEmpty) return 'Enter your invite code.';
+    final redeem = _redeemInvite;
+    if (redeem == null) return 'Invite redemption is unavailable.';
+    try {
+      await redeem(code);
+      _notice = null;
+      notifyListeners();
+      return null;
+    } on TutorException catch (e) {
+      if (e.code == TutorErrorCode.forbidden || e.code == TutorErrorCode.badRequest) {
+        return 'That invite code was not accepted. Check it and try again.';
+      }
+      if (e.code == TutorErrorCode.offline) {
+        return 'The tutor server could not be reached. Check your connection.';
+      }
+      return 'Could not sign in (${e.code.name}).';
+    } on Object {
+      return 'Could not connect to the tutor server.';
+    }
+  }
 
   void toggleSpeech() {
     player.speechEnabled = !player.speechEnabled;

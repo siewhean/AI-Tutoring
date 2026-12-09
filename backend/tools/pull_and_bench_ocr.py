@@ -40,9 +40,9 @@ def pull_from_ipad(
     device: str = DEFAULT_DEVICE,
     bundle_id: str = DEFAULT_BUNDLE_ID,
 ) -> bool:
-    """Copy Documents/ocr_dataset from a connected iPad into dataset_dir.
+    """Copy Documents/handwriting_dataset from a connected iPad into dataset_dir.
 
-    Returns True if files were copied, False if Documents/ocr_dataset does not exist yet
+    Returns True if files were copied, False if Documents/handwriting_dataset does not exist yet
     on the device. Raises RuntimeError on unexpected devicectl errors.
     """
     dataset_dir.mkdir(parents=True, exist_ok=True)
@@ -59,7 +59,7 @@ def pull_from_ipad(
         "--domain-identifier",
         bundle_id,
         "--source",
-        "Documents/ocr_dataset",
+        "Documents/handwriting_dataset",
         "--destination",
         str(dataset_dir),
     ]
@@ -218,7 +218,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.pull:
         pulled = pull_from_ipad(args.dataset_dir, device=args.device, bundle_id=args.bundle_id)
         if not pulled:
-            print(f"No Documents/ocr_dataset found yet on device {args.device} (enable 'Record OCR Samples' in More).")
+            print(
+                f"No Documents/handwriting_dataset found yet on device {args.device} "
+                "(enable 'Record OCR Samples' in More)."
+            )
 
     samples = load_samples(args.dataset_dir)
     summary = evaluate_recorded_samples(samples)
