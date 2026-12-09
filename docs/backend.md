@@ -4,6 +4,11 @@ A single FastAPI process (backlog A01 to A05, C01, L01, Q01). Pure Python; no mo
 yet because the provider and its data terms are still an open decision. Without a provider the
 server still marks lines the student has typed or confirmed, and answers `offline` for crops.
 
+On iPadOS, on-device Apple Vision OCR (`ON_DEVICE_OCR=true` by default on iOS) reads handwritten
+lines locally using `VNRecognizeTextRequest` and sends `question.confirmed_text` and
+`confirmed_lines`, so the laptop only needs to run lightweight `uvicorn backend.app.api:app` with
+**0 MB of local ML models**.
+
 ## Run it locally
 
 ```

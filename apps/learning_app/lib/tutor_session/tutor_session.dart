@@ -11,6 +11,7 @@ import '../lesson_player/lesson_player.dart';
 import '../lesson_player/notebook_page.dart';
 import '../notebook/notebook_controller.dart';
 import '../notebook/tutor_caption.dart';
+import '../ocr/on_device_ocr.dart';
 import '../tutor/tutor_client.dart';
 
 /// Size of the example region offered to the server, in page units.
@@ -35,6 +36,7 @@ class TutorSession extends ChangeNotifier {
     required this.authorize,
     this.evidenceStore,
     this.reviewQueue,
+    this.onDeviceReader,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
   }) : _clock = clock ?? DateTime.now {
@@ -56,6 +58,7 @@ class TutorSession extends ChangeNotifier {
   final ContentPack pack;
   final EvidenceStore? evidenceStore;
   final ReviewQueueController? reviewQueue;
+  final OnDeviceCropReader? onDeviceReader;
   final DateTime Function() _clock;
 
   /// Gets the client a token and a session (redeem, then start) when it has
@@ -184,13 +187,50 @@ class TutorSession extends ChangeNotifier {
     controller.stage.clearMarks();
     try {
       if (!await _ensureSession()) return;
-      final page = await _page();
+      final page = await _page(withImage: onDeviceReader == null);
       if (page == null) return;
-      final req = player.markRequest(base: confirmations.applyTo(page.base));
+      var base = confirmations.applyTo(page.base);
+      var cropPng = page.png;
+
+      if (onDeviceReader != null) {
+        final q = notebook.questionRegion!;
+        final plan = notebook.planCrop(questionRegionId: q.objectId);
+        final alreadyConfirmed = <String>{
+          if ((base['question']! as Map)['confirmed_text'] != null) 'L1',
+          if (base['confirmed_lines'] is Map) ...(base['confirmed_lines']! as Map).keys.cast<String>(),
+        };
+        final read = await onDeviceReader!.readLines(notebook, plan, alreadyConfirmed: alreadyConfirmed);
+        switch (read) {
+          case OnDeviceNeedsClarify(:final lines):
+            _clarify = ClarifyForm(ClarifyOutcome(lines));
+            _clarifyLabels = plan.labels;
+            return;
+          case OnDeviceAgreed(:final readings):
+            if (readings['L1'] != null) {
+              base = {
+                ...base,
+                'question': {...(base['question']! as Map).cast<String, Object?>(), 'confirmed_text': readings['L1']},
+              };
+            }
+            final extra = {
+              if (base['confirmed_lines'] is Map) ...(base['confirmed_lines']! as Map).cast<String, String>(),
+              for (final e in readings.entries)
+                if (e.key != 'L1') e.key: e.value,
+            };
+            if (extra.isNotEmpty) {
+              base = {...base, 'confirmed_lines': extra};
+            }
+            cropPng = null;
+          case OnDeviceUnavailable():
+            cropPng = await CropRenderer(notebook).renderPng(plan, marginLabels: true);
+        }
+      }
+
+      final req = player.markRequest(base: base);
       if (req == null) return;
       _busy = false;
       notifyListeners();
-      await _handle(await player.send(req, cropPng: page.png, liveObjectIds: page.live), page.base);
+      await _handle(await player.send(req, cropPng: cropPng, liveObjectIds: page.live), base);
     } finally {
       _busy = false;
       notifyListeners();
