@@ -15,6 +15,21 @@ enum ReviewLevel {
 /// The calendar day of [d] as a UTC midnight, so day arithmetic never meets a DST shift.
 DateTime dayOf(DateTime d) => DateTime.utc(d.year, d.month, d.day);
 
+/// Converts an instant to local wall time. Only the year..microsecond fields of the result are read,
+/// so a test can return any DateTime whose fields show the wall clock it wants to simulate.
+typedef LocalTime = DateTime Function(DateTime instant);
+
+DateTime _deviceLocal(DateTime instant) => instant.toLocal();
+
+/// The one place an instant becomes a review day: the local wall time minus [dayStartHour] hours,
+/// then its calendar date, as a UTC midnight. The shift is done on the wall-clock fields in UTC
+/// arithmetic, so a daylight-saving change in the zone can never skip or repeat a day.
+DateTime reviewDayOf(DateTime instant, {int dayStartHour = 8, LocalTime toLocal = _deviceLocal}) {
+  final l = toLocal(instant);
+  final wall = DateTime.utc(l.year, l.month, l.day, l.hour, l.minute, l.second, l.millisecond, l.microsecond);
+  return dayOf(wall.subtract(Duration(hours: dayStartHour)));
+}
+
 DateTime parseDay(String iso) {
   final d = DateTime.parse(iso);
   return DateTime.utc(d.year, d.month, d.day);
@@ -94,25 +109,37 @@ class ReviewState {
 }
 
 class Rules {
-  const Rules({this.ladder = const [1, 3, 7, 14, 30, 60, 90], this.dailyCap = 5, this.recentWindow = 3});
+  const Rules({
+    this.ladder = const [1, 3, 7, 14, 30, 60, 90],
+    this.dailyCap = 5,
+    this.recentWindow = 3,
+    this.dayStartHour = 8,
+  });
 
   /// Chapter 12 illustrative intervals, days.
   final List<int> ladder;
   final int dailyCap;
   final int recentWindow;
 
+  /// A review day starts at this hour of device local time (owner decision, docs/decisions.md).
+  final int dayStartHour;
+
   factory Rules.fromJson(Map<String, dynamic> j) => Rules(
         ladder: (j['ladder'] as List).cast<int>(),
         dailyCap: j['daily_cap'] as int,
         recentWindow: j['recent_window'] as int,
+        dayStartHour: (j['day_start_hour'] as int?) ?? 8,
       );
 }
 
 abstract class RetentionEngine {
   /// [evidence] carries concept_id, item_id, assessment_type, independent, verdict, verification and a
-  /// day: `observed_on` (YYYY-MM-DD) as in the fixtures, or else the UTC date of a stored event's
-  /// `observed_at`. Same results as the Python reference.
+  /// day: `observed_on` (YYYY-MM-DD) as in the fixtures, or else the review day of a stored event's
+  /// `observed_at` (see [reviewDay]). Same results as the Python reference.
   ReviewState? schedule(ReviewState? current, Map<String, dynamic> evidence);
+
+  /// The review day (a UTC midnight date) that [instant] falls in.
+  DateTime reviewDay(DateTime instant);
 
   /// At most [cap] (default: the rules' daily cap) due states, oldest due first, ties by concept ID.
   List<ReviewState> dueQueue(Iterable<ReviewState> states, DateTime today, {int? cap});
@@ -121,9 +148,16 @@ abstract class RetentionEngine {
 }
 
 class ReferenceRetentionEngine implements RetentionEngine {
-  const ReferenceRetentionEngine([this.rules = const Rules()]);
+  const ReferenceRetentionEngine([this.rules = const Rules(), this.toLocal = _deviceLocal]);
 
   final Rules rules;
+
+  /// Instant to local wall time; injected so tests can simulate a time zone.
+  final LocalTime toLocal;
+
+  @override
+  DateTime reviewDay(DateTime instant) =>
+      reviewDayOf(instant, dayStartHour: rules.dayStartHour, toLocal: toLocal);
 
   List<String> _recent(List<String> items, String itemId) {
     final kept = [...items.where((i) => i != itemId), itemId];
@@ -179,7 +213,7 @@ class ReferenceRetentionEngine implements RetentionEngine {
     final on = e['observed_on'];
     if (on is String) return parseDay(on);
     final at = e['observed_at'];
-    if (at is String) return dayOf(DateTime.parse(at).toUtc());
+    if (at is String) return reviewDay(DateTime.parse(at));
     throw ArgumentError('evidence needs observed_on or observed_at');
   }
 
