@@ -948,32 +948,33 @@ with the same codes as Python.
 
 ### 4.3 Tutor client (`apps/learning_app/lib/tutor/`)
 
+Built (C03). `RemoteTutorClient` talks to the server through a `TutorTransport` (`HttpTutorTransport` uses
+`dart:io`, so the app needs no HTTP package; tests put a fake server behind the seam).
+
 ```dart
 sealed class TurnOutcome {}
+class EnvelopeOutcome extends TurnOutcome { Map<String, Object?> envelope; Map<String, Object?>? verdict; }
+class ClarifyOutcome extends TurnOutcome { List<({String label, List<String> candidates, String problem})> lines; } // empty candidates: ask to type
+class ErrorOutcome extends TurnOutcome { TutorErrorCode code; Set<String>? acceptedInputs; String? serverPackSha256; TutorUiState get uiState; }
 
-class EnvelopeOutcome extends TurnOutcome {
-  EnvelopeOutcome(this.envelope, this.verdict);
-  final Map<String, dynamic> envelope;
-  final Map<String, dynamic>? verdict;
-}
+enum TutorErrorCode { stale, epoch, wrongInput, busy, quota, offline, disabled, expired, forbidden, pack, badRequest, protocol }
 
-class ClarifyOutcome extends TurnOutcome {
-  ClarifyOutcome(this.lines);
-  final List<({String label, List<String> candidates, String problem})> lines; // empty candidates: ask to type
-}
-
-class ErrorOutcome extends TurnOutcome {
-  ErrorOutcome(this.code);
-  final String code; // stale, epoch, wrong_input, busy, quota, offline, disabled, expired, forbidden, pack
-}
-
-abstract class TutorClient {
+abstract interface class TutorClient {
+  int get cancelEpoch;                                                   // only rises
   Future<void> redeem(String inviteCode, String deviceKeyId);
   Future<String> startSession({required String pageId, required String packSha256});
-  Future<TurnOutcome> turn(Map<String, dynamic> request, {Uint8List? cropPng}); // reuses the key on retry
-  Future<void> cancel(int epoch);
+  Future<TurnOutcome> turn(Map<String, Object?> request, {Uint8List? cropPng, Set<String>? liveObjectIds});
+  Future<void> cancel(int epoch);                                        // raises cancelEpoch before the network call
 }
 ```
+
+Rules: one idempotency key per logical turn, fixed before the first attempt and sent with the same body on every
+retry (timeout, connection failure, `busy`, a gateway page without JSON); one turn at a time on the device; a
+request whose `cancel_epoch` is below `cancelEpoch` is never sent, and an answer that lands after a cancel is
+dropped as `epoch`; the request is schema checked (and live ID checked when `liveObjectIds` is given) before it
+leaves, and a 200 answer must pass `validateTurnResponse`. Server error bodies never reach the screen: each code
+maps to a `TutorUiState` whose words come from the pack. Redeem, start and cancel throw `TutorException` with the
+same codes. Tests: `apps/learning_app/test/tutor/`.
 
 ### 4.4 Interaction engine, lesson player (`apps/learning_app/lib/lesson_player/`)
 

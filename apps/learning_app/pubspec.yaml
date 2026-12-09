@@ -17,6 +17,8 @@ dependencies:
     path: ../../packages/education_protocol
   universal_ink:
     path: ../../packages/universal_ink
+  education_protocol:
+    path: ../../packages/education_protocol
 
 dev_dependencies:
   flutter_test:
