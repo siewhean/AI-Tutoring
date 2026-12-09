@@ -22,9 +22,9 @@ void main() {
       final undo = tester.getCenter(find.bySemanticsLabel('Undo'));
       for (var i = 0; i < 10; i++) {
         final g = await tester.startGesture(undo, kind: kind, pointer: 100 + i);
-        await tester.pump(const Duration(milliseconds: 40));
+        await tester.pump(const Duration(milliseconds: 15));
         await g.up();
-        await tester.pump(const Duration(milliseconds: 60));
+        await tester.pump(const Duration(milliseconds: 15));
       }
       expect(c.page.strokes, hasLength(2));
     });
