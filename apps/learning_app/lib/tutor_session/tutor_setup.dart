@@ -7,10 +7,12 @@ import 'package:education_protocol/education_protocol.dart';
 import '../learning_progress/evidence_store.dart';
 import '../learning_progress/review_bank.dart';
 import '../learning_progress/review_queue.dart';
+import '../lesson_player/tutor_speech.dart';
 import '../notebook/notebook_controller.dart';
 import '../ocr/dataset_recorder.dart';
 import '../ocr/on_device_ocr.dart';
 import '../tutor/tutor_client.dart';
+import 'token_store.dart';
 import 'tutor_session.dart';
 
 /// How a device finds its tutor. Everything comes from build defines and
@@ -45,10 +47,13 @@ class TutorSetup {
       final pack = await loadPack(documents);
       if (pack == null) return null;
       final dir = await Directory('${documents.path}/tutor').create(recursive: true);
-      final tokenFile = File('${dir.path}/token');
+      final legacyFile = File('${dir.path}/token');
+      final TokenStore tokenStore = Platform.isIOS
+          ? KeychainTokenStore(legacyFile: legacyFile)
+          : FileTokenStore(legacyFile);
       final client = RemoteTutorClient(
         HttpTutorTransport(Uri.parse(serverUrl)),
-        token: await tokenFile.exists() ? (await tokenFile.readAsString()).trim() : null,
+        token: await tokenStore.read(),
       );
       final recorder = HandwritingDatasetRecorder(
         Directory('${documents.path}/handwriting_dataset'),
@@ -63,11 +68,11 @@ class TutorSetup {
         reviewQueue: reviewQueue,
         onDeviceReader: (onDeviceOcr && Platform.isIOS) ? OnDeviceCropReader(AppleVisionLineRecognizer()) : null,
         datasetRecorder: recorder,
+        speaker: Platform.isIOS ? IosTutorSpeaker() : null,
         authorize: (_) async {
           if (client.token == null) {
             await client.redeem(invite, await _deviceKey(dir));
-            // Kept in the app's own folder for the alpha; the Keychain before any real student.
-            await tokenFile.writeAsString(client.token!, flush: true);
+            await tokenStore.write(client.token!);
           }
           if (client.sessionId == null) {
             await client.startSession(pageId: controller.notebook.pageId, packSha256: pack.sha256);
