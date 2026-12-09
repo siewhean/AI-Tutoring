@@ -14,6 +14,7 @@ import 'notebook_controller.dart';
 import 'eraser.dart';
 import 'page_painters.dart';
 import 'pencil_input.dart';
+import 'page_zoom.dart';
 import 'tutor_caption.dart';
 import '../tutor_session/tutor_session.dart';
 
@@ -268,7 +269,11 @@ class _Toolbar extends StatelessWidget {
           label: 'Pen, ${Tokens.penColorNames[c.penColor]}, ${Tokens.sizeNames[c.penSize]}',
           selected: c.tool == Tool.pen,
           onPressed: () => c.tapTool(Tool.pen)),
-      _IconButton(glyph: const _EraserGlyph(), label: 'Eraser', selected: c.tool == Tool.eraser, onPressed: () => c.tapTool(Tool.eraser)),
+      _IconButton(
+          glyph: const _EraserGlyph(),
+          label: 'Eraser',
+          selected: c.tool == Tool.eraser,
+          onPressed: () => c.tapTool(Tool.eraser)),
       _IconButton(
           icon: CupertinoIcons.crop,
           label: 'Select Question',
@@ -419,7 +424,81 @@ class _PageCanvasState extends State<_PageCanvas> {
   List<PencilSample> _nativePredicted = const [];
   bool _nativeDone = true;
   Completer<void>? _nativeEnded;
-  PageTransform? _t;
+  PageTransform? _t; // fitted page then the student's zoom and scroll: what input sees
+
+  // Zoom and scroll by fingers (the Pencil always writes).
+  PageZoom _view = PageZoom.fit;
+  final Map<int, Offset> _touches = {};
+  PageZoom _gestureStart = PageZoom.fit;
+  Offset _focalStart = Offset.zero;
+  double _spanStart = 0;
+  Offset _lastFocal = Offset.zero;
+  Size _viewSize = Size.zero;
+  Rect _fittedPage = Rect.zero;
+
+  /// A contact this wide (points) is a resting palm or the side of a hand, never a finger.
+  static const double palmRadius = 35;
+
+  bool get _pinching => _touches.length >= 2;
+
+  Offset get _focal {
+    var sum = Offset.zero;
+    for (final p in _touches.values) {
+      sum += p;
+    }
+    return sum / _touches.length.toDouble();
+  }
+
+  double get _span {
+    final f = _focal;
+    var sum = 0.0;
+    for (final p in _touches.values) {
+      sum += (p - f).distance;
+    }
+    return sum / _touches.length;
+  }
+
+  void _rebaseline() {
+    if (_touches.isEmpty) return;
+    _gestureStart = _view;
+    _focalStart = _lastFocal = _focal;
+    _spanStart = _span;
+  }
+
+  /// Fingers that do not draw scroll (one finger) or zoom and scroll (two). Returns true when
+  /// the event was a navigation touch.
+  bool _navDown(PointerDownEvent e) {
+    if (e.kind != PointerDeviceKind.touch || _accepts(e)) return false;
+    if (_pointer != null) return true; // the Pencil is writing: a touch now is the hand
+    if (e.radiusMajor > palmRadius) return true;
+    _touches[e.pointer] = e.localPosition;
+    _rebaseline();
+    return true;
+  }
+
+  bool _navMove(PointerMoveEvent e) {
+    if (!_touches.containsKey(e.pointer)) return false;
+    _touches[e.pointer] = e.localPosition;
+    final focal = _focal;
+    final next = _pinching
+        ? PageZoom.pinch(_gestureStart, _focalStart, focal, _spanStart > 0 ? _span / _spanStart : 1)
+        : _view.panBy(focal - _lastFocal);
+    _lastFocal = focal;
+    final v = next.clamped(_viewSize, _fittedPage);
+    if (v != _view) setState(() => _view = v);
+    return true;
+  }
+
+  bool _navEnd(PointerEvent e) {
+    if (_touches.remove(e.pointer) == null) return false;
+    if (_touches.isEmpty) {
+      final v = _view.snapped(_viewSize, _fittedPage);
+      setState(() => _view = v);
+    } else {
+      setState(_rebaseline);
+    }
+    return true;
+  }
 
   NotebookController get c => widget.controller;
 
@@ -490,17 +569,21 @@ class _PageCanvasState extends State<_PageCanvas> {
   InkPoint _point(PointerEvent e, PageTransform t) {
     final p = t.toPage(e.localPosition);
     final hasPressure = e.pressureMax > e.pressureMin;
-    final double? pressure =
-        hasPressure ? ((e.pressure - e.pressureMin) / (e.pressureMax - e.pressureMin)).clamp(0.0, 1.0).toDouble() : null;
+    final double? pressure = hasPressure
+        ? ((e.pressure - e.pressureMin) / (e.pressureMax - e.pressureMin)).clamp(0.0, 1.0).toDouble()
+        : null;
     final double? tilt = e.kind == PointerDeviceKind.stylus ? e.tilt.clamp(0.0, 1.571).toDouble() : null;
-    final double? azimuth =
-        e.kind == PointerDeviceKind.stylus ? ((e.orientation + 2 * math.pi) % (2 * math.pi)).clamp(0.0, 6.284).toDouble() : null;
+    final double? azimuth = e.kind == PointerDeviceKind.stylus
+        ? ((e.orientation + 2 * math.pi) % (2 * math.pi)).clamp(0.0, 6.284).toDouble()
+        : null;
     return InkPoint(p.dx, p.dy, (e.timeStamp - _strokeStart!).inMilliseconds,
         pressure: pressure, tiltRad: tilt, azimuthRad: azimuth);
   }
 
   void _down(PointerDownEvent e, PageTransform t) {
+    if (_navDown(e)) return;
     if (_pointer != null || !_accepts(e)) return;
+    if (_touches.isNotEmpty) setState(_touches.clear); // a palm that landed first stops scrolling
     c.closeOptions();
     _pointer = e.pointer;
     _strokeStart = e.timeStamp;
@@ -522,6 +605,7 @@ class _PageCanvasState extends State<_PageCanvas> {
   }
 
   void _move(PointerMoveEvent e, PageTransform t) {
+    if (_navMove(e)) return;
     if (e.pointer != _pointer) return;
     BakeoffProbe.instance.move(e);
     switch (c.tool) {
@@ -539,6 +623,7 @@ class _PageCanvasState extends State<_PageCanvas> {
   }
 
   Future<void> _up(PointerEvent e) async {
+    if (_navEnd(e)) return;
     if (e.pointer != _pointer) return;
     _pointer = null;
     BakeoffProbe.instance.up();
@@ -584,6 +669,7 @@ class _PageCanvasState extends State<_PageCanvas> {
   }
 
   void _cancel(PointerCancelEvent e) {
+    if (_navEnd(e)) return;
     if (e.pointer != _pointer) return;
     _pointer = null;
     _live.take(); // a cancelled touch leaves no ink
@@ -628,7 +714,10 @@ class _PageCanvasState extends State<_PageCanvas> {
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, box) {
       final size = Size(box.maxWidth, box.maxHeight);
-      final t = _t = PageTransform.fit(size);
+      final fitted = PageTransform.fit(size);
+      _viewSize = size;
+      _fittedPage = fitted.pageRect();
+      final t = _t = _view.compose(fitted);
       final selection = (_selStart != null && _selEnd != null)
           ? Region(math.min(_selStart!.dx, _selEnd!.dx), math.min(_selStart!.dy, _selEnd!.dy),
               math.max(_selStart!.dx, _selEnd!.dx), math.max(_selStart!.dy, _selEnd!.dy))
@@ -641,39 +730,67 @@ class _PageCanvasState extends State<_PageCanvas> {
           onPointerMove: (e) => _move(e, t),
           onPointerUp: _up,
           onPointerCancel: _cancel,
-          child: Stack(fit: StackFit.expand, children: [
-            RepaintBoundary(
-              child: CustomPaint(
-                painter: CommittedInkPainter(
-                  page: c.page,
-                  revision: c.revision,
-                  paper: Tokens.paper(context),
-                  rule: Tokens.rule(context),
-                  pendingErase: _pendingErase,
-                  partialPreview: _partial,
-                  eraseVersion: _eraseVersion,
-                  lines: c.showLines ? c.markLines() : null,
-                  region: selection,
-                ),
+          child: ClipRect(
+            child: Stack(fit: StackFit.expand, children: [
+              Transform(
+                transform: _view.matrix,
+                child: Stack(fit: StackFit.expand, children: [
+                  RepaintBoundary(
+                    child: CustomPaint(
+                      painter: CommittedInkPainter(
+                        page: c.page,
+                        revision: c.revision,
+                        paper: Tokens.paper(context),
+                        rule: Tokens.rule(context),
+                        pendingErase: _pendingErase,
+                        partialPreview: _partial,
+                        eraseVersion: _eraseVersion,
+                        lines: c.showLines ? c.markLines() : null,
+                        region: selection,
+                      ),
+                    ),
+                  ),
+                  AiStageLayer(stage: c.stage),
+                  RepaintBoundary(
+                      child: CustomPaint(
+                          painter: LiveStrokePainter(_live, strokeColor(Tokens.penColorHex[c.penColor]),
+                              width: Tokens.penWidths[c.penSize]))),
+                  if (c.tool == Tool.eraser)
+                    IgnorePointer(
+                        child: CustomPaint(
+                            painter: EraserCursorPainter(
+                                _eraserAt, c.eraserRadius, CupertinoColors.secondaryLabel.resolveFrom(context)))),
+                ]),
               ),
-            ),
-            AiStageLayer(stage: c.stage),
-            RepaintBoundary(
-                child: CustomPaint(
-                    painter: LiveStrokePainter(_live, strokeColor(Tokens.penColorHex[c.penColor]),
-                        width: Tokens.penWidths[c.penSize]))),
-            if (c.tool == Tool.eraser)
-              IgnorePointer(
-                  child: CustomPaint(
-                      painter: EraserCursorPainter(
-                          _eraserAt, c.eraserRadius, CupertinoColors.secondaryLabel.resolveFrom(context)))),
-          ]),
+              if (_pinching)
+                Positioned(
+                  top: Tokens.gap,
+                  right: Tokens.gap,
+                  child: _ZoomBadge(zoom: _view.zoom),
+                ),
+            ]),
+          ),
         ),
       );
     });
   }
 }
 
+/// The zoom level while pinching, so the student knows when the page is back at 100%.
+class _ZoomBadge extends StatelessWidget {
+  const _ZoomBadge({required this.zoom});
+  final double zoom;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Text('${(zoom * 100).round()}%', style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
+      );
+}
 
 /// A simple eraser symbol drawn in the current icon colour (CupertinoIcons has none).
 class _EraserGlyph extends StatelessWidget {
@@ -682,7 +799,8 @@ class _EraserGlyph extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = IconTheme.of(context);
-    return CustomPaint(size: Size.square(theme.size ?? 24), painter: _EraserPainter(theme.color ?? const Color(0xFF000000)));
+    return CustomPaint(
+        size: Size.square(theme.size ?? 24), painter: _EraserPainter(theme.color ?? const Color(0xFF000000)));
   }
 }
 
@@ -701,7 +819,8 @@ class _EraserPainter extends CustomPainter {
     canvas.save();
     canvas.translate(12 * s, 11 * s);
     canvas.rotate(-math.pi / 4);
-    final body = RRect.fromRectAndRadius(Rect.fromCenter(center: Offset.zero, width: 16 * s, height: 8 * s), Radius.circular(2 * s));
+    final body = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset.zero, width: 16 * s, height: 8 * s), Radius.circular(2 * s));
     canvas.drawRRect(body, paint);
     canvas.drawLine(Offset(-2 * s, -4 * s), Offset(-2 * s, 4 * s), paint);
     canvas.restore();
@@ -818,7 +937,8 @@ class ToolOptions extends StatelessWidget {
             ),
           const SizedBox(width: Tokens.gap),
           sizeDots(c.penSize, c.setPenSize,
-              diameters: [for (final w in Tokens.penWidths) w * 2.4], fill: strokeColor(Tokens.penColorHex[c.penColor])),
+              diameters: [for (final w in Tokens.penWidths) w * 2.4],
+              fill: strokeColor(Tokens.penColorHex[c.penColor])),
         ]),
       ];
     } else {
