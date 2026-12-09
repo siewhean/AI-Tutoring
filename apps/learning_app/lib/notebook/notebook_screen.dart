@@ -483,7 +483,9 @@ class _Toolbar extends StatelessWidget {
   }
 }
 
-class _IconButton extends StatelessWidget {
+/// A toolbar icon button that reacts the instant a finger touches it: a highlight on touch,
+/// the action on lift, and no fade animation (CupertinoButton's fade made Undo feel late).
+class _IconButton extends StatefulWidget {
   const _IconButton({this.icon, this.glyph, required this.label, this.onPressed, this.selected = false})
       : assert(icon != null || glyph != null);
 
@@ -494,29 +496,49 @@ class _IconButton extends StatelessWidget {
   final bool selected;
 
   @override
+  State<_IconButton> createState() => _IconButtonState();
+}
+
+class _IconButtonState extends State<_IconButton> {
+  bool _down = false;
+
+  void _setDown(bool v) {
+    if (_down != v) setState(() => _down = v);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final enabled = widget.onPressed != null;
     final fill = CupertinoColors.tertiarySystemFill.resolveFrom(context);
+    final pressed = CupertinoColors.systemFill.resolveFrom(context);
     return Semantics(
       button: true,
-      selected: selected,
-      label: label,
+      enabled: enabled,
+      selected: widget.selected,
+      label: widget.label,
       excludeSemantics: true,
-      child: CupertinoButton(
-        minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-        padding: EdgeInsets.zero,
-        onPressed: onPressed,
+      onTap: widget.onPressed,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: enabled ? (_) => _setDown(true) : null,
+        onTapCancel: enabled ? () => _setDown(false) : null,
+        onTapUp: enabled ? (_) => _setDown(false) : null,
+        onTap: widget.onPressed,
         child: Container(
           width: Tokens.minTarget,
           height: Tokens.minTarget,
-          decoration: BoxDecoration(color: selected ? fill : null, borderRadius: BorderRadius.circular(10)),
+          decoration: BoxDecoration(
+            color: _down && enabled ? pressed : (widget.selected ? fill : null),
+            borderRadius: BorderRadius.circular(10),
+          ),
           // Monochrome symbols; indigo is kept for the tutor (toolbars.md).
           child: IconTheme(
             data: IconThemeData(
                 size: 24,
-                color: onPressed == null
-                    ? CupertinoColors.tertiaryLabel.resolveFrom(context)
-                    : CupertinoColors.label.resolveFrom(context)),
-            child: glyph ?? Icon(icon),
+                color: enabled
+                    ? CupertinoColors.label.resolveFrom(context)
+                    : CupertinoColors.tertiaryLabel.resolveFrom(context)),
+            child: widget.glyph ?? Icon(widget.icon),
           ),
         ),
       ),

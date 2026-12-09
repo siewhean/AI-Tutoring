@@ -73,10 +73,13 @@ void main() {
     await tester.tap(find.text(pack.cardId));
     await tester.pumpAndSettle();
 
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Postpone'));
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
+    await tester.tap(find.text('Postpone'));
+    // The postpone writes a file for real: wait for it (a fixed 100 ms was too short on a busy
+    // CI runner), pumping so continuations in the test zone also move on.
+    for (var i = 0; i < 300 && find.text('Nothing to review today.').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 10));
+    }
     await tester.pumpAndSettle();
     expect(find.text('Nothing to review today.'), findsOneWidget);
     expect(c.states[pack.cardId]!.due, DateTime.utc(2027, 1, 13));
