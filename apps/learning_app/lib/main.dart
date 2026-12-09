@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'learning_progress/review_bank.dart';
+import 'learning_progress/review_queue.dart';
 import 'notebook/notebook_controller.dart';
 import 'notebook/notebook_screen.dart';
 import 'tutor_session/tutor_session.dart';
@@ -32,17 +34,19 @@ class _Home extends StatefulWidget {
 }
 
 class _HomeState extends State<_Home> {
-  late final Future<(NotebookController, TutorSession?)> _controller = _open();
+  late final Future<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)> _controller = _open();
 
-  Future<(NotebookController, TutorSession?)> _open() async {
+  Future<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)> _open() async {
     final dir = await getApplicationDocumentsDirectory();
     final c = await NotebookController.open(File('${dir.path}/notebooks/p1.jsonl'));
-    return (c, await TutorSetup.open(c, dir));
+    final (store, queue, bank) = await TutorSetup.openProgress(dir);
+    final tutor = await TutorSetup.open(c, dir, evidenceStore: store, reviewQueue: queue);
+    return (c, tutor, queue, bank);
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<(NotebookController, TutorSession?)>(
+    return FutureBuilder<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)>(
       future: _controller,
       builder: (context, snap) {
         if (snap.hasError) {
@@ -57,8 +61,14 @@ class _HomeState extends State<_Home> {
           );
         }
         if (!snap.hasData) return const CupertinoPageScaffold(child: Center(child: CupertinoActivityIndicator()));
-        final (controller, tutor) = snap.data!;
-        return NotebookScreen(controller: controller, tutor: tutor, title: 'Linear equations, page 1');
+        final (controller, tutor, reviewQueue, reviewBank) = snap.data!;
+        return NotebookScreen(
+          controller: controller,
+          tutor: tutor,
+          reviewQueue: reviewQueue,
+          reviewBank: reviewBank,
+          title: 'Linear equations, page 1',
+        );
       },
     );
   }

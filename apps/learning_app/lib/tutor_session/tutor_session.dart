@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:universal_ink/universal_ink.dart';
 
 import '../clarify/clarify.dart';
+import '../learning_progress/evidence_store.dart';
+import '../learning_progress/review_queue.dart';
 import '../lesson_player/lesson_player.dart';
 import '../lesson_player/notebook_page.dart';
 import '../notebook/notebook_controller.dart';
@@ -31,8 +33,11 @@ class TutorSession extends ChangeNotifier {
     required this.client,
     required this.pack,
     required this.authorize,
+    this.evidenceStore,
+    this.reviewQueue,
+    DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
-  }) {
+  }) : _clock = clock ?? DateTime.now {
     player = LessonPlayer(
       client: client,
       page: NotebookPage(controller.notebook),
@@ -49,6 +54,9 @@ class TutorSession extends ChangeNotifier {
   final NotebookController controller;
   final TutorClient client;
   final ContentPack pack;
+  final EvidenceStore? evidenceStore;
+  final ReviewQueueController? reviewQueue;
+  final DateTime Function() _clock;
 
   /// Gets the client a token and a session (redeem, then start) when it has
   /// none, and does nothing when it has both. Throws [TutorException].
@@ -64,10 +72,19 @@ class TutorSession extends ChangeNotifier {
   Map<String, String> _clarifyLabels = const {};
   Map<String, String> _lastLabels = const {};
   String? _correctable;
+  String? _activeConfirmedQuestion;
+  ({String equation, String prompt, String? regionId})? _pendingTransfer;
+  bool _switchingToTransfer = false;
   bool _busy = false;
 
   /// Fixed notebook text for an error or a missing step, or null.
   String? get notice => _notice;
+
+  /// The confirmed L1 equation text when solving a review or transfer item.
+  String? get activeQuestionText => _activeConfirmedQuestion;
+
+  /// An open transfer item offered by the server, if any.
+  ({String equation, String prompt, String? regionId})? get pendingTransfer => _pendingTransfer;
 
   /// The open clarify sheet's state, or null.
   ClarifyForm? get clarify => _clarify;
@@ -77,6 +94,8 @@ class TutorSession extends ChangeNotifier {
   String? get correctableLabel => _correctable;
 
   bool get canMark => !_busy && player.canMark && _clarify == null;
+  bool get canHint => canMark;
+  bool get canAsk => canMark;
   bool get canTypeReply => !_busy && player.canTypeReply;
 
   /// The caption strip's phase.
@@ -103,17 +122,20 @@ class TutorSession extends ChangeNotifier {
   }
 
   void _studentEdit(int revision, bool questionChanged) {
+    if (questionChanged && _switchingToTransfer) return;
     player.onPageChanged(revision, questionChanged: questionChanged);
     confirmations.forgetDead((id) => notebook.byId(id)?.isLive ?? false);
     if (questionChanged) {
       _correctable = null;
+      _activeConfirmedQuestion = null;
+      _pendingTransfer = null;
       confirmations.clear();
     }
   }
 
-  /// The page fields of a turn request, the crop image and the live IDs, or
-  /// null with a notice when there is nothing to mark.
-  Future<({Map<String, Object?> base, Uint8List png, Set<String> live})?> _page() async {
+  /// The page fields of a turn request, the crop image (when [withImage] is
+  /// true) and the live IDs, or null with a notice when there is nothing to mark.
+  Future<({Map<String, Object?> base, Uint8List? png, Set<String> live})?> _page({bool withImage = true}) async {
     final q = notebook.questionRegion;
     if (q == null) {
       _say('Select the question first, then press Mark.');
@@ -124,7 +146,7 @@ class TutorSession extends ChangeNotifier {
       _say('Write the question inside the box first.');
       return null;
     }
-    final png = await CropRenderer(notebook).renderPng(plan, marginLabels: true);
+    final png = withImage ? await CropRenderer(notebook).renderPng(plan, marginLabels: true) : null;
     var region = notebook.live(kind: SemanticKind.exampleRegion).firstOrNull;
     region ??= await notebook.allocateExampleRegion(minW: exampleRegionWidth, minH: exampleRegionHeight);
     _lastLabels = plan.labels;
@@ -134,7 +156,7 @@ class TutorSession extends ChangeNotifier {
         'page_id': notebook.pageId,
         'page_revision': notebook.revision,
         'crop': {'image_ref': 'inline', 'scale': plan.scale, 'labels': plan.labels},
-        'question': {'object_id': plan.labels['L1'], 'confirmed_text': null},
+        'question': {'object_id': plan.labels['L1'], 'confirmed_text': _activeConfirmedQuestion},
         'offered_regions': [
           if (region != null) {'id': region.objectId, 'w': region.bounds.width, 'h': region.bounds.height},
         ],
@@ -178,7 +200,7 @@ class TutorSession extends ChangeNotifier {
   /// A typed reply to the open question.
   Future<void> reply(String text) async {
     if (!canTypeReply) return;
-    final page = await _page();
+    final page = await _page(withImage: false);
     if (page == null) return;
     final req = player.replyRequest(text.trim(), 'text', base: page.base);
     if (req == null) return;
@@ -186,16 +208,115 @@ class TutorSession extends ChangeNotifier {
     await _handle(await player.send(req, liveObjectIds: page.live), page.base);
   }
 
+  /// Hint: asks the tutor for the next hint on the current question.
+  Future<void> hint() async {
+    if (!canHint) return;
+    await _sendSimple((base) => player.hintRequest(base: base));
+  }
+
+  /// Ask: sends a typed question [text] (1 to 500 characters) to the tutor.
+  Future<void> ask(String text) async {
+    final trimmed = text.trim();
+    if (!canAsk || trimmed.isEmpty) return;
+    await _sendSimple((base) => player.askRequest(trimmed, base: base));
+  }
+
+  Future<void> _sendSimple(Map<String, Object?>? Function(Map<String, Object?> base) build) async {
+    _busy = true;
+    _say(null);
+    controller.stage.clearMarks();
+    try {
+      if (!await _ensureSession()) return;
+      final page = await _page(withImage: false);
+      if (page == null) return;
+      final req = build(confirmations.applyTo(page.base));
+      if (req == null) return;
+      _busy = false;
+      notifyListeners();
+      await _handle(await player.send(req, liveObjectIds: page.live), page.base);
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> _handle(TurnOutcome out, Map<String, Object?> base) async {
     switch (out) {
-      case EnvelopeOutcome(:final envelope):
+      case EnvelopeOutcome(:final envelope, :final verdict):
         _correctable = _pointedLabel(envelope);
+        if (player.lastPlay is! Dropped) {
+          if (verdict != null && evidenceStore != null) {
+            await evidenceStore!.appendFromVerdict(verdict, observedAt: _clock());
+            if (reviewQueue != null) await reviewQueue!.load();
+          }
+          final transfer = _transferFromEnvelope(envelope);
+          if (transfer != null) {
+            _pendingTransfer = transfer;
+          } else if (verdict != null &&
+              (verdict['assessment_type'] == 'transfer' || verdict['assessment_type'] == 'retrieval')) {
+            if (verdict['assessment_type'] == 'transfer') _pendingTransfer = null;
+            _activeConfirmedQuestion = null;
+          }
+        }
       case ClarifyOutcome():
         _clarify = ClarifyForm(out);
         _clarifyLabels = ((base['crop']! as Map)['labels'] as Map).cast<String, String>();
       case ErrorOutcome():
         _notice = noticeFor(out.uiState);
     }
+    notifyListeners();
+  }
+
+  ({String equation, String prompt, String? regionId})? _transferFromEnvelope(Map<String, Object?> envelope) {
+    for (final a in (envelope['actions'] as List? ?? const []).cast<Map<Object?, Object?>>()) {
+      final card = a['card'] as Map<Object?, Object?>?;
+      if (card != null && card['slot'] == 'assess.transfer') {
+        final params = (card['params'] as Map?)?.cast<String, Object?>();
+        if (params != null) {
+          final aVal = params['a'], bVal = params['b'], cVal = params['c'], vVal = params['v'];
+          if (aVal != null && bVal != null && cVal != null && vVal != null) {
+            return (
+              equation: '$aVal$vVal + $bVal = $cVal',
+              prompt: pack.render(card),
+              regionId: a['region_id'] as String?,
+            );
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Prepares the session to solve a held-out review item in ink on the page.
+  void startReviewItem({required String equation, required String prompt}) {
+    player.stop();
+    confirmations.clear();
+    _correctable = null;
+    _pendingTransfer = null;
+    _activeConfirmedQuestion = equation;
+    _notice = prompt;
+    notifyListeners();
+  }
+
+  /// Focuses the pending transfer item so the next Mark sends its confirmed
+  /// equation text without cancelling the server's open transfer checkpoint.
+  Future<void> focusTransferItem() async {
+    final t = _pendingTransfer;
+    if (t == null) return;
+    _activeConfirmedQuestion = t.equation;
+    final rid = t.regionId;
+    if (rid != null) {
+      final region = notebook.byId(rid);
+      if (region != null && region.isLive) {
+        _switchingToTransfer = true;
+        try {
+          await controller.setQuestionRegion(Region(region.bounds.x0, region.bounds.y0, region.bounds.x1, region.bounds.y1));
+        } finally {
+          _switchingToTransfer = false;
+        }
+      }
+    }
+    _notice = t.prompt;
     notifyListeners();
   }
 
@@ -239,6 +360,8 @@ class TutorSession extends ChangeNotifier {
   /// Stop: audio and ink stop at once and the epoch rises first.
   void stop() {
     player.stop();
+    _activeConfirmedQuestion = null;
+    _pendingTransfer = null;
     _say(null);
   }
 

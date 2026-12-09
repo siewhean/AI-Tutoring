@@ -91,4 +91,31 @@ void main() {
     expect(find.text('No review question is available for this topic yet.'), findsOneWidget);
     expect(find.text('Postpone'), findsOneWidget);
   });
+
+  testWidgets('Solve in Notebook calls onStartReview with raw equation and rendered prompt', (tester) async {
+    final bank = ReviewBank.fromPack(pack);
+    final c = (await tester.runAsync(() => due(bank)))!;
+    String? startedEq;
+    String? startedPrompt;
+    await tester.pumpWidget(CupertinoApp(
+      home: ReviewScreen(
+        controller: c,
+        bank: bank,
+        onStartReview: (eq, prompt) {
+          startedEq = eq;
+          startedPrompt = prompt;
+        },
+      ),
+    ));
+    await tester.tap(find.text(pack.cardId));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Solve in Notebook'), findsOneWidget);
+    expect(find.text('Postpone'), findsOneWidget);
+    await tester.tap(find.text('Solve in Notebook'));
+    await tester.pumpAndSettle();
+
+    expect(startedEq, '4m + 9 = 37');
+    expect(startedPrompt, 'Review: solve 4m + 9 = 37');
+  });
 }

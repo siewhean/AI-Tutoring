@@ -11,10 +11,11 @@ import 'review_bank.dart';
 import 'review_queue.dart';
 
 class ReviewScreen extends StatelessWidget {
-  const ReviewScreen({super.key, required this.controller, required this.bank});
+  const ReviewScreen({super.key, required this.controller, required this.bank, this.onStartReview});
 
   final ReviewQueueController controller;
   final ReviewBank bank;
+  final void Function(String equation, String prompt)? onStartReview;
 
   @override
   Widget build(BuildContext context) {
@@ -64,7 +65,8 @@ class ReviewScreen extends StatelessWidget {
                           builder: (_) => ReviewItemScreen(
                               controller: controller,
                               bank: bank,
-                              conceptId: s.conceptId),
+                              conceptId: s.conceptId,
+                              onStartReview: onStartReview),
                         )),
                       ),
                   ],
@@ -83,16 +85,19 @@ class ReviewItemScreen extends StatelessWidget {
       {super.key,
       required this.controller,
       required this.bank,
-      required this.conceptId});
+      required this.conceptId,
+      this.onStartReview});
 
   final ReviewQueueController controller;
   final ReviewBank bank;
   final String conceptId;
+  final void Function(String equation, String prompt)? onStartReview;
 
   @override
   Widget build(BuildContext context) {
     final itemId = controller.itemFor(conceptId);
     final text = itemId == null ? null : bank.render(conceptId, itemId);
+    final equation = itemId == null ? null : bank.equationText(conceptId, itemId);
     final theme = CupertinoTheme.of(context).textTheme;
     return CupertinoPageScaffold(
       navigationBar: const CupertinoNavigationBar(middle: Text('Review'), previousPageTitle: 'Review'),
@@ -112,18 +117,39 @@ class ReviewItemScreen extends StatelessWidget {
                     style: theme.navLargeTitleTextStyle),
               ),
               const SizedBox(height: Tokens.gapL * 2),
+              if (onStartReview != null && text != null && equation != null) ...[
+                CupertinoButton.filled(
+                  minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+                  onPressed: () {
+                    onStartReview!(equation, text);
+                    Navigator.of(context).popUntil((r) => r.isFirst);
+                  },
+                  child: const Text('Solve in Notebook'),
+                ),
+                const SizedBox(height: Tokens.gap),
+              ],
               Semantics(
                 hint:
                     'Moves this review to tomorrow. Nothing is recorded against you.',
-                child: CupertinoButton.filled(
-                  minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-                  onPressed: () async {
-                    final nav = Navigator.of(context);
-                    await controller.postpone(conceptId);
-                    nav.pop();
-                  },
-                  child: const Text('Postpone'),
-                ),
+                child: onStartReview != null && text != null && equation != null
+                    ? CupertinoButton(
+                        minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+                        onPressed: () async {
+                          final nav = Navigator.of(context);
+                          await controller.postpone(conceptId);
+                          nav.pop();
+                        },
+                        child: const Text('Postpone'),
+                      )
+                    : CupertinoButton.filled(
+                        minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+                        onPressed: () async {
+                          final nav = Navigator.of(context);
+                          await controller.postpone(conceptId);
+                          nav.pop();
+                        },
+                        child: const Text('Postpone'),
+                      ),
               ),
             ],
           ),

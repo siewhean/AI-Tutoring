@@ -55,6 +55,7 @@ class CommittedInkPainter extends CustomPainter {
     required this.eraseVersion,
     required this.lines,
     required this.region,
+    this.showTutorInk = true,
   });
 
   final PageLog page;
@@ -65,6 +66,7 @@ class CommittedInkPainter extends CustomPainter {
   final int eraseVersion; // bumps whenever pendingErase changes
   final List<LineObject>? lines; // null when the overlay is off
   final Region? region;
+  final bool showTutorInk;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -83,6 +85,7 @@ class CommittedInkPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(pageRect);
     for (final s in page.strokes.values) {
+      if (!showTutorInk && s.layer != InkLayer.studentInk) continue;
       final color = s.layer == InkLayer.studentInk ? Tokens.studentInk : Tokens.tutorInk;
       _paintStroke(canvas, t, s.points, color, s.width, opacity: pendingErase.contains(s.strokeId) ? 0.25 : 1);
     }
@@ -124,7 +127,8 @@ class CommittedInkPainter extends CustomPainter {
       old.paper != paper ||
       old.eraseVersion != eraseVersion ||
       old.lines != lines ||
-      old.region != region;
+      old.region != region ||
+      old.showTutorInk != showTutorInk;
 }
 
 /// Only the stroke being drawn right now. Repaints on every pointer move, alone.
