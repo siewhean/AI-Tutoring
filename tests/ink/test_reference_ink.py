@@ -138,21 +138,44 @@ def test_region_does_not_change_line_objects():
     reuse an object ID for different strokes; the region only filters the crop."""
     page = Page("p1", 768.0, 1024.0)
     _add(page, 1, _stroke("a1", 40, 100))
-    _add(page, 2, _stroke("a2", 300, 100))
+    _add(page, 2, _stroke("a2", 100, 100))
     _add(page, 3, _stroke("b1", 40, 200))
     idx = LineIndex("p1")
     idx.refresh(page)
     before = {oid: (o["stroke_ids"], o["invalidated_rev"]) for oid, o in idx.objects.items()}
     whole = plan_crop(idx, page, (0, 0, 768, 1024))
     only_b = plan_crop(idx, page, (0, 180, 768, 260))
-    left = plan_crop(idx, page, (0, 0, 150, 1024))
+    left = plan_crop(idx, page, (0, 0, 65, 1024))
     after = {oid: (o["stroke_ids"], o["invalidated_rev"]) for oid, o in idx.objects.items()}
     assert before == after and all(v[1] is None for v in after.values())
     assert len(whole["labels"]) == 2 and len(only_b["labels"]) == 1 and len(left["labels"]) == 1
     assert whole["labels"]["L2"] == only_b["labels"]["L1"]
-    assert left["labels"]["L1"] == whole["labels"]["L2"]   # the a line spans 40 to 312, centre 176
+    assert left["labels"]["L1"] == whole["labels"]["L2"]   # the a line spans 40 to 112, centre 76
     idx.refresh(page)   # refreshing again at the same revision changes nothing
     assert {oid: (o["stroke_ids"], o["invalidated_rev"]) for oid, o in idx.objects.items()} == after
+
+
+def test_multicolumn_lines_split_horizontally():
+    """Side-by-side columns on the same Y-rows split into separate LineObjects so boxing
+    one column finds its lines instead of centering between columns."""
+    page = Page("p1", 768.0, 1024.0)
+    # 3 columns x 2 rows (y=460 and y=495)
+    _add(page, 1, _stroke("l1", 80, 460))
+    _add(page, 2, _stroke("m1", 300, 460))
+    _add(page, 3, _stroke("r1a", 500, 460))
+    _add(page, 4, _stroke("r1b", 535, 460))
+    _add(page, 5, _stroke("l2", 80, 495))
+    _add(page, 6, _stroke("m2", 300, 495))
+    _add(page, 7, _stroke("r2", 500, 495))
+    idx = LineIndex("p1")
+    idx.refresh(page)
+    assert [o["stroke_ids"] for o in idx.live_lines()] == [
+        ["l1"], ["m1"], ["r1a", "r1b"], ["l2"], ["m2"], ["r2"]
+    ]
+    plan = plan_crop(idx, page, (485, 450, 595, 515))
+    assert [idx.objects[plan["labels"][f"L{i}"]]["stroke_ids"] for i in (1, 2)] == [
+        ["r1a", "r1b"], ["r2"]
+    ]
 
 
 def test_crop_plan_orders_lines():

@@ -25,6 +25,9 @@ import UIKit.UIGestureRecognizerSubclass
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "SpeechPlugin") {
       SpeechPlugin.register(with: registrar)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PdfImportPlugin") {
+      PdfImportPlugin.register(with: registrar)
+    }
   }
 }
 

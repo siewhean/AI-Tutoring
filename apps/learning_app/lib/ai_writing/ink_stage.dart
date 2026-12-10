@@ -21,12 +21,14 @@ class StageMark {
 
 /// A card being written by the pen right now.
 class PenRun {
-  PenRun._(this.regionId, this.card, this.timeline, this.startedAtMs, {this.template});
+  PenRun._(this.regionId, this.card, this.timeline, this.startedAtMs,
+      {this.template, this.strokeWidth = AiPen.width});
   final String regionId;
   final LaidOutCard card;
   final PenTimeline timeline;
   final int startedAtMs;
   final String? template;
+  final double strokeWidth;
 }
 
 /// A card shown as typeset text because a character has no glyph. Not on the
@@ -156,9 +158,21 @@ class InkLessonStage extends ChangeNotifier implements LessonStage {
     LaidOutCard card;
     var clearRegionFirst = false;
 
+    final style = _studentWritingStyle();
+    final maxCap = style.capHeight == null
+        ? null
+        : (a.type == 'EQUATION' ? style.capHeight! : (style.capHeight! * 0.85).clamp(10.0, 20.0));
+
     LaidOutCard layoutAt(double? t) => template != null
-        ? engine.layoutTemplate(template, a.params, region.bounds, caption: a.text ?? '', top: t)
-        : engine.layoutCard(a.type, a.text ?? '', region.bounds, top: t);
+        ? engine.layoutTemplate(
+            template,
+            a.params,
+            region.bounds,
+            caption: a.text ?? '',
+            top: t,
+            targetCapHeight: style.capHeight,
+          )
+        : engine.layoutCard(a.type, a.text ?? '', region.bounds, top: t, maxCap: maxCap);
 
     if (activePrev) {
       try {
@@ -235,15 +249,60 @@ class InkLessonStage extends ChangeNotifier implements LessonStage {
     }
     final timeline = engine.play(card, durationMs: math.max(1, a.durationMs));
     if (!animate) {
-      _commit(card, timeline, slot: slot);
+      _commit(card, timeline, slot: slot, strokeWidth: style.strokeWidth);
       notifyListeners();
       return;
     }
-    final run = PenRun._(regionId!, card, timeline, _nowMs(), template: template);
+    final run = PenRun._(
+      regionId!,
+      card,
+      timeline,
+      _nowMs(),
+      template: template,
+      strokeWidth: style.strokeWidth,
+    );
     if (slot != null) _runSlots[run] = slot;
     _running.add(run);
     _timers[run] = Timer(Duration(milliseconds: timeline.durationMs), () => _finish(run));
     notifyListeners();
+  }
+
+  /// Measures the student's handwriting cap height and stroke width from the
+  /// active question box (falling back to all student ink on the page) so AI
+  /// equations, diagrams, and stroke widths match the student's scale.
+  ({double? capHeight, double strokeWidth}) _studentWritingStyle() {
+    final strokes = <Stroke>[];
+    final q = notebook.questionRegion;
+    if (q != null) {
+      final plan = notebook.planCrop(questionRegionId: q.objectId);
+      for (final lineId in plan.labels.values) {
+        final obj = notebook.byId(lineId);
+        if (obj is LineObject && obj.isLive) {
+          for (final sid in obj.strokeIds) {
+            final s = notebook.page.strokes[sid];
+            if (s != null && s.layer == InkLayer.studentInk) strokes.add(s);
+          }
+        }
+      }
+    }
+    if (strokes.isEmpty) {
+      for (final s in notebook.page.strokes.values) {
+        if (s.layer == InkLayer.studentInk) strokes.add(s);
+      }
+    }
+    if (strokes.isEmpty) return (capHeight: null, strokeWidth: AiPen.width);
+
+    final heights = <double>[
+      for (final s in strokes)
+        if (s.bounds.height >= 4.0) s.bounds.height,
+    ]..sort();
+    final capHeight = heights.isEmpty
+        ? null
+        : heights[((heights.length - 1) * 0.75).round()].clamp(10.0, 28.0).toDouble();
+
+    final widths = [for (final s in strokes) s.width]..sort();
+    final strokeWidth = widths[widths.length ~/ 2].clamp(1.4, 3.2).toDouble();
+    return (capHeight: capHeight, strokeWidth: strokeWidth);
   }
 
   /// The lowest point already used in [region]: committed AI teaching ink,
@@ -272,12 +331,19 @@ class InkLessonStage extends ChangeNotifier implements LessonStage {
     _timers.remove(run);
     final slot = _runSlots.remove(run);
     if (!_running.remove(run)) return;
-    _commit(run.card, run.timeline, slot: slot);
+    _commit(run.card, run.timeline, slot: slot, strokeWidth: run.strokeWidth);
     notifyListeners();
   }
 
-  void _commit(LaidOutCard card, PenTimeline timeline, {_TemplateSlot? slot}) {
-    final ops = engine.commit(card, pageId: notebook.pageId, nextSeq: 1, newId: newId, timeline: timeline);
+  void _commit(LaidOutCard card, PenTimeline timeline, {_TemplateSlot? slot, double strokeWidth = AiPen.width}) {
+    final ops = engine.commit(
+      card,
+      pageId: notebook.pageId,
+      nextSeq: 1,
+      newId: newId,
+      timeline: timeline,
+      strokeWidth: strokeWidth,
+    );
     if (slot != null) {
       for (final op in ops) {
         final payload = op.payload;

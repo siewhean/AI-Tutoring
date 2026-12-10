@@ -67,7 +67,10 @@ class Config:
         return cls(
             fp_key=key.encode(),
             data_dir=Path(os.environ.get("TUTOR_DATA_DIR", "./var")),
-            tutor_enabled=os.environ.get("TUTOR_ENABLED", "1") == "1",
+            tutor_enabled=(
+                os.environ.get("TUTOR_ENABLED", "1") == "1"
+                and os.environ.get("TUTOR_KILL_SWITCH", "0") != "1"
+            ),
             turns_per_token_per_day=int(os.environ.get("TUTOR_TURNS_PER_TOKEN_PER_DAY", "300")),
             turns_global_per_day=int(os.environ.get("TUTOR_TURNS_GLOBAL_PER_DAY", "3000")),
             monthly_spend_cap_cents=float(os.environ.get("TUTOR_MONTHLY_SPEND_CAP_CENTS", "9000")),

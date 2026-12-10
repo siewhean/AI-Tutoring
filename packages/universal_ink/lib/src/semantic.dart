@@ -143,7 +143,9 @@ bool _overlaps(Bounds a, Bounds b, double pad) =>
 
 /// The first free rectangle of [minW] by [minH], scanning top to bottom, then left
 /// to right in [step] units, that keeps [margin] from the page edge and from every
-/// obstacle. Null when the page has no such space. Deterministic for equal input.
+/// obstacle. When [near] is given, returns the non-overlapping free rectangle closest
+/// to [near] (preferring side-by-side or directly below/above alignment). Null when
+/// the page has no such space. Deterministic for equal input.
 Bounds? findFreeRect({
   required double pageWidth,
   required double pageHeight,
@@ -152,9 +154,12 @@ Bounds? findFreeRect({
   required double minH,
   double margin = 16,
   double step = 8,
+  Bounds? near,
 }) {
   if (minW <= 0 || minH <= 0) throw ArgumentError('a region needs a positive size');
   final obs = obstacles.toList();
+  Bounds? best;
+  double? bestScore;
   for (var y = margin; y + minH <= pageHeight - margin; y += step) {
     var x = margin;
     while (x + minW <= pageWidth - margin) {
@@ -163,13 +168,29 @@ Bounds? findFreeRect({
       for (final o in obs) {
         if (_overlaps(cand, o, margin) && (hit == null || o.x1 > hit.x1)) hit = o;
       }
-      if (hit == null) return cand;
-      // Jump past the blocking obstacle instead of crawling one step at a time.
-      final k = (hit.x1 / step).ceil(); // the first x on the grid at least margin right of it
-      x = math.max(x + step, margin + k * step);
+      if (hit == null) {
+        if (near == null) return cand;
+        final edgeDx = cand.x1 < near.x0 ? near.x0 - cand.x1 : (near.x1 < cand.x0 ? cand.x0 - near.x1 : 0.0);
+        final edgeDy = cand.y1 < near.y0 ? near.y0 - cand.y1 : (near.y1 < cand.y0 ? cand.y0 - near.y1 : 0.0);
+        final cdx = (cand.x0 + cand.x1 - near.x0 - near.x1) / 2;
+        final cdy = (cand.y0 + cand.y1 - near.y0 - near.y1) / 2;
+        final alignSq = edgeDy == 0
+            ? cdy * cdy
+            : (edgeDx == 0 ? cdx * cdx : cdx * cdx + cdy * cdy);
+        final score = 4.0 * (edgeDx * edgeDx + edgeDy * edgeDy) + alignSq;
+        if (bestScore == null || score < bestScore) {
+          best = cand;
+          bestScore = score;
+        }
+        x += step;
+      } else {
+        // Jump past the blocking obstacle instead of crawling one step at a time.
+        final k = (hit.x1 / step).ceil(); // the first x on the grid at least margin right of it
+        x = math.max(x + step, margin + k * step);
+      }
     }
   }
-  return null;
+  return best;
 }
 
 /// The Semantic Notebook Engine for one page (ARCHITECTURE 4.1).
@@ -301,9 +322,10 @@ class SemanticNotebook {
   }
 
   /// A new example region of at least [minW] by [minH] that overlaps no live
-  /// stroke, the question region or another live example region. Null when the
-  /// page has no room.
-  Future<RegionObject?> allocateExampleRegion({required double minW, required double minH}) async {
+  /// stroke, the question region or another live example region. When [near] is
+  /// provided, places the region as close to [near] as free space allows. Null
+  /// when the page has no room.
+  Future<RegionObject?> allocateExampleRegion({required double minW, required double minH, Bounds? near}) async {
     final free = findFreeRect(
       pageWidth: page.width,
       pageHeight: page.height,
@@ -314,6 +336,7 @@ class SemanticNotebook {
       ],
       minW: minW,
       minH: minH,
+      near: near,
     );
     if (free == null) return null;
     return _create(SemanticKind.exampleRegion, free);

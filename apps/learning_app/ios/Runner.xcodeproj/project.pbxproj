@@ -16,6 +16,7 @@
 		B2C3D4E5F60718293A4B5E6F /* CoreMLMathOcr.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B5E6E /* CoreMLMathOcr.swift */; };
 		C3D4E5F60718293A4B5E6F71 /* KeychainPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D4E5F60718293A4B5E6F70 /* KeychainPlugin.swift */; };
 		D4E5F60718293A4B5E6F7081 /* SpeechPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E5F60718293A4B5E6F7080 /* SpeechPlugin.swift */; };
+		E5F60718293A4B5C6D7E8F91 /* PdfImportPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5F60718293A4B5C6D7E8F90 /* PdfImportPlugin.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
@@ -58,6 +59,7 @@
 		B2C3D4E5F60718293A4B5E6E /* CoreMLMathOcr.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CoreMLMathOcr.swift; sourceTree = "<group>"; };
 		C3D4E5F60718293A4B5E6F70 /* KeychainPlugin.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = KeychainPlugin.swift; sourceTree = "<group>"; };
 		D4E5F60718293A4B5E6F7080 /* SpeechPlugin.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SpeechPlugin.swift; sourceTree = "<group>"; };
+		E5F60718293A4B5C6D7E8F90 /* PdfImportPlugin.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PdfImportPlugin.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Debug.xcconfig; path = Flutter/Debug.xcconfig; sourceTree = "<group>"; };
@@ -135,6 +137,7 @@
 				B2C3D4E5F60718293A4B5E6E /* CoreMLMathOcr.swift */,
 				C3D4E5F60718293A4B5E6F70 /* KeychainPlugin.swift */,
 				D4E5F60718293A4B5E6F7080 /* SpeechPlugin.swift */,
+				E5F60718293A4B5C6D7E8F90 /* PdfImportPlugin.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
 			path = Runner;
@@ -300,6 +303,7 @@
 				B2C3D4E5F60718293A4B5E6F /* CoreMLMathOcr.swift in Sources */,
 				C3D4E5F60718293A4B5E6F71 /* KeychainPlugin.swift in Sources */,
 				D4E5F60718293A4B5E6F7081 /* SpeechPlugin.swift in Sources */,
+				E5F60718293A4B5C6D7E8F91 /* PdfImportPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

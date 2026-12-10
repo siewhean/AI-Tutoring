@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
@@ -15,6 +17,8 @@ import '../g0/bakeoff_probe.dart';
 import '../learning_progress/review_bank.dart';
 import '../learning_progress/review_queue.dart';
 import '../learning_progress/review_screen.dart';
+import '../pdf/pdf_crop_sheet.dart';
+import '../pdf/pdf_importer.dart';
 import 'notebook_controller.dart';
 import 'eraser.dart';
 import 'finger_taps.dart';
@@ -25,6 +29,7 @@ import 'pencil_input.dart';
 import 'page_zoom.dart';
 import 'tutor_caption.dart';
 import '../tutor_session/tutor_session.dart';
+import '../tutor_session/tutor_setup.dart';
 
 /// The notebook page. Layout and controls follow docs/design/notebook-screen.md.
 class NotebookScreen extends StatefulWidget {
@@ -36,6 +41,7 @@ class NotebookScreen extends StatefulWidget {
     this.reviewQueue,
     this.reviewBank,
     this.pages,
+    this.pdfImporter,
   });
 
   final NotebookController controller;
@@ -49,6 +55,7 @@ class NotebookScreen extends StatefulWidget {
   final TutorSession? tutor;
   final ReviewQueueController? reviewQueue;
   final ReviewBank? reviewBank;
+  final PdfImporter? pdfImporter;
 
   @override
   State<NotebookScreen> createState() => _NotebookScreenState();
@@ -131,9 +138,87 @@ class _NotebookScreenState extends State<NotebookScreen> {
     if (text != null && text.trim().isNotEmpty) await t.reply(text);
   }
 
-  void _mark() {
+  Future<void> _enterInviteCode() async {
+    final t = tutor;
+    if (t == null || !t.canRedeemInvite) return;
+    final field = TextEditingController();
+    String? error;
+    var submitting = false;
+    await showCupertinoDialog<void>(
+      context: context,
+      builder: (d) => StatefulBuilder(
+        builder: (d, setDialogState) => CupertinoAlertDialog(
+          title: const Text('Tutor Access'),
+          content: Padding(
+            padding: const EdgeInsets.only(top: Tokens.gap),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  t.isSignedIn
+                      ? 'This iPad is connected. Enter a new invite code to replace it.'
+                      : 'Enter your single-use reviewer invite code to connect the AI tutor.',
+                ),
+                const SizedBox(height: Tokens.gap),
+                CupertinoTextField(
+                  controller: field,
+                  placeholder: 'Invite code',
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  autofocus: true,
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: Tokens.gap),
+                  Text(
+                    error!,
+                    style: TextStyle(color: CupertinoColors.systemRed.resolveFrom(d), fontSize: 13),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: submitting ? null : () => Navigator.pop(d),
+              child: const Text('Cancel'),
+            ),
+            CupertinoDialogAction(
+              isDefaultAction: true,
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        submitting = true;
+                        error = null;
+                      });
+                      final msg = await t.submitInviteCode(field.text);
+                      if (!d.mounted) return;
+                      if (msg == null) {
+                        Navigator.pop(d);
+                      } else {
+                        setDialogState(() {
+                          submitting = false;
+                          error = msg;
+                        });
+                      }
+                    },
+              child: const Text('Connect'),
+            ),
+          ],
+        ),
+      ),
+    );
+    field.dispose();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _mark() async {
     final t = tutor;
     if (t != null) {
+      if (TutorSetup.invite.isEmpty && t.needsInvite) {
+        await _enterInviteCode();
+        if (!t.isSignedIn) return;
+      }
       unawaited(t.mark());
       return;
     }
@@ -144,9 +229,13 @@ class _NotebookScreenState extends State<NotebookScreen> {
     setState(() => _phase = TutorPhase.unavailable);
   }
 
-  void _hint() {
+  Future<void> _hint() async {
     final t = tutor;
     if (t != null) {
+      if (TutorSetup.invite.isEmpty && t.needsInvite) {
+        await _enterInviteCode();
+        if (!t.isSignedIn) return;
+      }
       unawaited(t.hint());
       return;
     }
@@ -158,6 +247,10 @@ class _NotebookScreenState extends State<NotebookScreen> {
     if (t == null) {
       setState(() => _phase = TutorPhase.unavailable);
       return;
+    }
+    if (TutorSetup.invite.isEmpty && t.needsInvite) {
+      await _enterInviteCode();
+      if (!t.isSignedIn || !mounted) return;
     }
     final field = TextEditingController();
     final text = await showCupertinoDialog<String>(
@@ -197,7 +290,45 @@ class _NotebookScreenState extends State<NotebookScreen> {
     ));
   }
 
+  Future<void> _importPdfWorksheet() async {
+    final importer = widget.pdfImporter ?? (Platform.isIOS ? IosPdfImporter() : null);
+    if (importer == null) return;
+    PickedPdf? picked;
+    try {
+      picked = await importer.pickPdf();
+      if (picked == null || !mounted) return;
+      final selected = picked;
+      final png = await showCupertinoModalPopup<Uint8List>(
+        context: context,
+        builder: (ctx) => PdfCropSheet(
+          pdf: selected,
+          importer: importer,
+          onImport: (bytes) => Navigator.pop(ctx, bytes),
+          onCancel: () => Navigator.pop(ctx),
+        ),
+      );
+      if (png != null) {
+        await c.setBackgroundPng(png);
+      }
+    } on PdfImportException catch (e) {
+      if (!mounted) return;
+      await showCupertinoDialog<void>(
+        context: context,
+        builder: (d) => CupertinoAlertDialog(
+          title: const Text('PDF Could Not Be Opened'),
+          content: Text(e.message),
+          actions: [CupertinoDialogAction(onPressed: () => Navigator.pop(d), child: const Text('OK'))],
+        ),
+      );
+    } finally {
+      if (picked != null) {
+        await importer.cleanup(picked.path);
+      }
+    }
+  }
+
   Future<void> _more() async {
+    final importer = widget.pdfImporter ?? (Platform.isIOS ? IosPdfImporter() : null);
     await showCupertinoModalPopup<void>(
       context: context,
       builder: (ctx) => CupertinoActionSheet(
@@ -211,6 +342,14 @@ class _NotebookScreenState extends State<NotebookScreen> {
               child: Text(widget.reviewQueue!.due.isEmpty
                   ? 'Review'
                   : 'Review (${widget.reviewQueue!.due.length} due)'),
+            ),
+          if (c.questionRegion != null)
+            CupertinoActionSheetAction(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await c.setQuestionRegion(null);
+              },
+              child: const Text('Clear Question Selection'),
             ),
           CupertinoActionSheetAction(
             onPressed: () {
@@ -234,6 +373,31 @@ class _NotebookScreenState extends State<NotebookScreen> {
             },
             child: Text(c.showTutorInk ? 'Hide Tutor Ink' : 'Show Tutor Ink'),
           ),
+          if (importer != null)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.pop(ctx);
+                unawaited(_importPdfWorksheet());
+              },
+              child: const Text('Import PDF Worksheet'),
+            ),
+          if (c.hasBackground)
+            CupertinoActionSheetAction(
+              isDestructiveAction: true,
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await c.clearBackground();
+              },
+              child: const Text('Remove Worksheet Background'),
+            ),
+          if (tutor != null && tutor!.canRedeemInvite)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.pop(ctx);
+                unawaited(_enterInviteCode());
+              },
+              child: Text(tutor!.isSignedIn ? 'Tutor Access (Connected)' : 'Enter Invite Code'),
+            ),
           if (tutor != null && tutor!.hasSpeech)
             CupertinoActionSheetAction(
               onPressed: () {
@@ -444,6 +608,11 @@ class _Toolbar extends StatelessWidget {
           label: 'Lasso',
           selected: c.tool == Tool.lasso,
           onPressed: () => c.tapTool(Tool.lasso)),
+      _IconButton(
+          icon: CupertinoIcons.crop,
+          label: 'Select Question',
+          selected: c.tool == Tool.selectQuestion,
+          onPressed: () => c.tapTool(Tool.selectQuestion)),
     ]);
 
     final actions = Row(mainAxisSize: MainAxisSize.min, children: [
@@ -458,11 +627,13 @@ class _Toolbar extends StatelessWidget {
       color: CupertinoColors.systemBackground.resolveFrom(context),
       padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
       child: LayoutBuilder(builder: (context, box) {
-        if (box.maxWidth >= 700) {
+        final scaledBody = MediaQuery.textScalerOf(context).scale(17);
+        if (box.maxWidth >= 900 && scaledBody <= 22) {
           return Row(children: [
             Expanded(child: leading),
             tools,
-            Expanded(child: Align(alignment: Alignment.centerRight, child: actions)),
+            const SizedBox(width: Tokens.gap),
+            actions,
           ]);
         }
         return Column(children: [
@@ -611,6 +782,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   Offset _anchor = Offset.zero; // resize anchor, page units
   List<double>? _dragMatrix;
   int _selVersion = 0;
+  Offset? _selStart, _selEnd;
   String _toolKind = 'stylus';
 
   // Full-rate Pencil samples from iOS (pencil_input.dart) for the stroke in progress.
@@ -880,6 +1052,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         _erase(e, t);
       case Tool.lasso:
         _lassoDown(e, t);
+      case Tool.selectQuestion:
+        final p = t.toPage(e.localPosition);
+        setState(() => _selStart = _selEnd = p);
     }
   }
 
@@ -898,6 +1073,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         _erase(e, t);
       case Tool.lasso:
         _lassoMove(e, t);
+      case Tool.selectQuestion:
+        setState(() => _selEnd = t.toPage(e.localPosition));
     }
   }
 
@@ -937,6 +1114,19 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         }
       case Tool.lasso:
         await _lassoUp();
+      case Tool.selectQuestion:
+        final a = _selStart, b = _selEnd;
+        setState(() => _selStart = _selEnd = null);
+        if (a != null && b != null && (a - b).distance > 12) {
+          double clampX(double v) => v.clamp(0.0, Tokens.pageWidth).toDouble();
+          double clampY(double v) => v.clamp(0.0, Tokens.pageHeight).toDouble();
+          await c.setQuestionRegion(Region(
+            clampX(math.min(a.dx, b.dx)),
+            clampY(math.min(a.dy, b.dy)),
+            clampX(math.max(a.dx, b.dx)),
+            clampY(math.max(a.dy, b.dy)),
+          ));
+        }
     }
   }
 
@@ -955,6 +1145,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     setState(() {
       _drag = _LassoDrag.none;
       _dragMatrix = null;
+      _selStart = _selEnd = null;
       _selVersion++;
     });
   }
@@ -1078,6 +1269,14 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       final t = _t = _view.compose(fitted);
       final selected = c.selection;
       final box = selectionBox(c.page, selected, _dragMatrix);
+      final region = (_selStart != null && _selEnd != null)
+          ? Region(
+              math.min(_selStart!.dx, _selEnd!.dx),
+              math.min(_selStart!.dy, _selEnd!.dy),
+              math.max(_selStart!.dx, _selEnd!.dx),
+              math.max(_selStart!.dy, _selEnd!.dy),
+            )
+          : c.questionRegion;
       return Semantics(
         label: 'Notebook page. ${c.page.strokes.length} strokes. ${c.lines.liveLines().length} lines.',
         child: Listener(
@@ -1102,8 +1301,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                         partialPreview: _partial,
                         eraseVersion: _eraseVersion,
                         lines: c.showLines ? c.markLines() : null,
-                        region: c.questionRegion,
+                        region: region,
                         showTutorInk: c.showTutorInk,
+                        backgroundImage: c.backgroundImage,
+                        backgroundVersion: c.backgroundVersion,
                         selection: selected,
                         selectionMatrix: _dragMatrix,
                         selectionVersion: _selVersion + c.revision,

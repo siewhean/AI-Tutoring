@@ -149,9 +149,9 @@ def crop_scenarios():
     # The D10 scenario: a1 and a2 share a line, b1 is below; three regions at one revision.
     log = Log()
     log.add("a1", [(40, 100), (52, 114)])
-    log.add("a2", [(300, 100), (312, 114)])
+    log.add("a2", [(100, 100), (112, 114)])
     log.add("b1", [(40, 200), (52, 214)])
-    out["region_change_keeps_ids"] = (log.ops, [(0, 0, 768, 1024), (0, 180, 768, 260), (0, 0, 150, 1024)])
+    out["region_change_keeps_ids"] = (log.ops, [(0, 0, 768, 1024), (0, 180, 768, 260), (0, 0, 65, 1024)])
     return out
 
 

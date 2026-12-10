@@ -32,8 +32,8 @@ Future<SemanticNotebook> d10Page([SemanticNotebook? nb]) async {
     [52, 114]
   ]));
   await n.apply(addOp(2, 'a2', [
-    [300, 100],
-    [312, 114]
+    [100, 100],
+    [112, 114]
   ]));
   await n.apply(addOp(3, 'b1', [
     [40, 200],
@@ -111,7 +111,7 @@ void main() {
       for (final r in const [
         Bounds(0, 0, 768, 1024),
         Bounds(0, 180, 768, 260),
-        Bounds(0, 0, 150, 1024),
+        Bounds(0, 0, 65, 1024),
         Bounds(0, 0, 768, 1024),
       ]) {
         final q = await nb.setQuestionRegion(r);
@@ -131,6 +131,32 @@ void main() {
       expect(nb.questionRegion, isNull);
       await nb.clearQuestionRegion();
       expect(nb.cancelEpoch, epoch + 1, reason: 'nothing changed, so no new epoch');
+    });
+
+    test('multi-column Y-bands split horizontally so boxing the right column finds its lines', () async {
+      final nb = memoryPage();
+      await nb.apply(addOp(1, 'l1', [[80, 460], [92, 474]]));
+      await nb.apply(addOp(2, 'm1', [[300, 460], [312, 474]]));
+      await nb.apply(addOp(3, 'r1a', [[500, 460], [512, 474]]));
+      await nb.apply(addOp(4, 'r1b', [[535, 460], [547, 474]]));
+      await nb.apply(addOp(5, 'l2', [[80, 495], [92, 509]]));
+      await nb.apply(addOp(6, 'm2', [[300, 495], [312, 509]]));
+      await nb.apply(addOp(7, 'r2', [[500, 495], [512, 509]]));
+
+      expect(nb.lines.liveLines().map((o) => o.strokeIds), [
+        ['l1'],
+        ['m1'],
+        ['r1a', 'r1b'],
+        ['l2'],
+        ['m2'],
+        ['r2'],
+      ]);
+
+      final region = await nb.setQuestionRegion(const Bounds(485, 450, 595, 515));
+      final plan = nb.planCrop(questionRegionId: region.objectId);
+      expect(plan.labels.keys, ['L1', 'L2']);
+      expect((nb.byId(plan.labels['L1']!)! as LineObject).strokeIds, ['r1a', 'r1b']);
+      expect((nb.byId(plan.labels['L2']!)! as LineObject).strokeIds, ['r2']);
     });
 
     test('a crop needs the live question region', () async {
@@ -386,6 +412,48 @@ void main() {
       index.refresh(page);
       final plan = planCrop(index, const Bounds(0, 0, 4000, 4000));
       expect(plan.scale * plan.bounds!.width, closeTo(2048, 0.001));
+    });
+  });
+
+  group('near-box example region placement', () {
+    test('places free rect beside or near the question box instead of top-left corner', () async {
+      final nb = memoryPage();
+      // Student wrote an equation near the bottom-right at x=480..620, y=520..580.
+      await nb.apply(addOp(1, 'q1', [
+        [485, 525],
+        [615, 575],
+      ]));
+      final q = await nb.setQuestionRegion(const Bounds(480, 520, 620, 580));
+
+      final ex = await nb.allocateExampleRegion(minW: 360, minH: 260, near: q.bounds);
+      expect(ex, isNotNull);
+      final b = ex!.bounds;
+      // Should sit near y=520 (to the left of the box at x <= 464) rather than y=16 at the top-left.
+      expect(b.y0, greaterThanOrEqualTo(350));
+      expect(b.x1, lessThanOrEqualTo(q.bounds.x0 - 16 + 0.001));
+    });
+
+    test('never overlaps existing student strokes when placing near target', () async {
+      final nb = memoryPage();
+      await nb.apply(addOp(1, 's-left', [
+        [80, 460],
+        [360, 520],
+      ]));
+      await nb.apply(addOp(2, 's-right', [
+        [485, 460],
+        [590, 510],
+      ]));
+      final q = await nb.setQuestionRegion(const Bounds(480, 455, 595, 515));
+      final ex = await nb.allocateExampleRegion(minW: 360, minH: 260, near: q.bounds);
+      expect(ex, isNotNull);
+      for (final s in nb.page.strokes.values) {
+        final sb = s.bounds;
+        final overlaps = ex!.bounds.x0 < sb.x1 + 16 &&
+            sb.x0 - 16 < ex.bounds.x1 &&
+            ex.bounds.y0 < sb.y1 + 16 &&
+            sb.y0 - 16 < ex.bounds.y1;
+        expect(overlaps, isFalse);
+      }
     });
   });
 }

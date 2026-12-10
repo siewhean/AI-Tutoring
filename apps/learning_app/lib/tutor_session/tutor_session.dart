@@ -40,10 +40,14 @@ class TutorSession extends ChangeNotifier {
     this.reviewQueue,
     this.onDeviceReader,
     this.datasetRecorder,
+    bool Function()? hasToken,
+    Future<void> Function(String inviteCode)? redeemInvite,
     TutorSpeaker? speaker,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
-  }) : _clock = clock ?? DateTime.now {
+  })  : _hasToken = hasToken,
+        _redeemInvite = redeemInvite,
+        _clock = clock ?? DateTime.now {
     player = LessonPlayer(
       client: client,
       page: NotebookPage(controller.notebook),
@@ -66,6 +70,8 @@ class TutorSession extends ChangeNotifier {
   final ReviewQueueController? reviewQueue;
   final OnDeviceCropReader? onDeviceReader;
   final HandwritingDatasetRecorder? datasetRecorder;
+  final bool Function()? _hasToken;
+  final Future<void> Function(String inviteCode)? _redeemInvite;
   final DateTime Function() _clock;
 
   /// Gets the client a token and a session (redeem, then start) when it has
@@ -87,6 +93,7 @@ class TutorSession extends ChangeNotifier {
   String? _activeConfirmedQuestion;
   ({String equation, String prompt, String? regionId})? _pendingTransfer;
   bool _switchingToTransfer = false;
+  String? _exampleRegionQuestionId;
   bool _busy = false;
 
   /// Fixed notebook text for an error or a missing step, or null.
@@ -111,6 +118,44 @@ class TutorSession extends ChangeNotifier {
   bool get canTypeReply => !_busy && player.canTypeReply;
   bool get hasSpeech => player.speaker != null;
   bool get speechEnabled => player.speechEnabled;
+
+  /// Whether this session supports redeeming an invite code in-app.
+  bool get canRedeemInvite => _redeemInvite != null;
+
+  /// Whether a device token is currently held.
+  bool get isSignedIn {
+    if (_hasToken != null) return _hasToken();
+    final c = client;
+    return c is RemoteTutorClient && c.token != null;
+  }
+
+  /// True when an invite code is still needed before starting a tutor turn.
+  bool get needsInvite => canRedeemInvite && !isSignedIn;
+
+  /// Redeems [rawCode] for a device token and persists it. Returns `null` on
+  /// success or a human-readable error message on failure.
+  Future<String?> submitInviteCode(String rawCode) async {
+    final code = rawCode.trim();
+    if (code.isEmpty) return 'Enter your invite code.';
+    final redeem = _redeemInvite;
+    if (redeem == null) return 'Invite redemption is unavailable.';
+    try {
+      await redeem(code);
+      _notice = null;
+      notifyListeners();
+      return null;
+    } on TutorException catch (e) {
+      if (e.code == TutorErrorCode.forbidden || e.code == TutorErrorCode.badRequest) {
+        return 'That invite code was not accepted. Check it and try again.';
+      }
+      if (e.code == TutorErrorCode.offline) {
+        return 'The tutor server could not be reached. Check your connection.';
+      }
+      return 'Could not sign in (${e.code.name}).';
+    } on Object {
+      return 'Could not connect to the tutor server.';
+    }
+  }
 
   void toggleSpeech() {
     player.speechEnabled = !player.speechEnabled;
@@ -158,6 +203,23 @@ class TutorSession extends ChangeNotifier {
     }
   }
 
+  static bool _boundsOverlap(Bounds a, Bounds b, double pad) =>
+      a.x0 < b.x1 + pad && b.x0 - pad < a.x1 && a.y0 < b.y1 + pad && b.y0 - pad < a.y1;
+
+  bool _exampleRegionIsUsable(RegionObject region, RegionObject question) {
+    if (_exampleRegionQuestionId != null && _exampleRegionQuestionId != question.objectId) {
+      return false;
+    }
+    if (region.createdRev < question.createdRev) return false;
+    if (_boundsOverlap(region.bounds, question.bounds, 8.0)) return false;
+    for (final s in notebook.page.strokes.values) {
+      if (s.layer == InkLayer.studentInk && _boundsOverlap(region.bounds, s.bounds, 8.0)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /// The page fields of a turn request, the crop image (when [withImage] is
   /// true) and the live IDs, or null with a notice when there is nothing to mark.
   Future<({Map<String, Object?> base, Uint8List? png, Set<String> live})?> _page({bool withImage = true}) async {
@@ -172,9 +234,22 @@ class TutorSession extends ChangeNotifier {
       return null;
     }
     final png = withImage ? await CropRenderer(notebook).renderPng(plan, marginLabels: true) : null;
-    var region = notebook.live(kind: SemanticKind.exampleRegion).firstOrNull;
-    region ??= await notebook.allocateExampleRegion(minW: exampleRegionWidth, minH: exampleRegionHeight) ??
-        await notebook.allocateExampleRegion(minW: 260, minH: 180);
+    final liveExamples = notebook.live(kind: SemanticKind.exampleRegion).whereType<RegionObject>().toList();
+    var region = liveExamples.firstOrNull;
+    if (region != null && !_exampleRegionIsUsable(region, q)) {
+      for (final r in liveExamples) {
+        await notebook.releaseExampleRegion(r.objectId);
+      }
+      region = null;
+    }
+    region ??= await notebook.allocateExampleRegion(
+          minW: exampleRegionWidth,
+          minH: exampleRegionHeight,
+          near: q.bounds,
+        ) ??
+        await notebook.allocateExampleRegion(minW: 260, minH: 180, near: q.bounds) ??
+        await notebook.allocateExampleRegion(minW: 220, minH: 160, near: q.bounds);
+    if (region != null) _exampleRegionQuestionId = q.objectId;
     _lastLabels = plan.labels;
     return (
       base: <String, Object?>{
