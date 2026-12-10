@@ -14,7 +14,7 @@ import 'pencil_input.dart';
 
 /// Pen, eraser and lasso. The lasso picks ink to move, resize, delete, duplicate, recolour,
 /// or set as the question for Mark (it replaced the rectangle "Select Question" tool).
-enum Tool { pen, eraser, lasso, selectQuestion }
+enum Tool { pen, highlighter, eraser, lasso, selectQuestion }
 
 /// Owns one page through its [SemanticNotebook]: the operation log on disk, the
 /// live strokes, the line objects and the question region. Every change goes
@@ -182,8 +182,9 @@ class NotebookController extends ChangeNotifier {
   /// playing. The tutor session sets it.
   void Function(int revision, bool questionChanged)? onStudentEdit;
 
-  /// Commit a finished pen stroke. Points are already in page units.
-  Future<void> commitStroke(List<InkPoint> points, {required String tool}) async {
+  /// Commit a finished pen stroke (or highlighter mark when [highlight]). Points are already in
+  /// page units.
+  Future<void> commitStroke(List<InkPoint> points, {required String tool, bool highlight = false}) async {
     if (points.isEmpty) return;
     // Clamp to the page so a stroke that slides off the edge is kept, not refused.
     final clamped = [
@@ -194,9 +195,11 @@ class NotebookController extends ChangeNotifier {
       strokeId: newId('s'),
       layer: InkLayer.studentInk,
       tool: tool,
-      brushVersion: 'pen-2', // smoothed variable-width outline (stroke_outline.dart)
-      width: Tokens.penWidths[penSize],
-      color: Tokens.penColorHex[penColor],
+      // pen-2: smoothed variable-width outline (stroke_outline.dart); highlighter-1: even width,
+      // translucent, drawn behind the ink and never read as handwriting.
+      brushVersion: highlight ? 'highlighter-1' : 'pen-2',
+      width: highlight ? Tokens.highlightWidths[highlightSize] : Tokens.penWidths[penSize],
+      color: highlight ? Tokens.highlightColorHex[highlightColor] : Tokens.penColorHex[penColor],
       points: clamped,
     )));
   }
@@ -296,6 +299,10 @@ class NotebookController extends ChangeNotifier {
   int penColor = 0;
   int penSize = 1;
 
+  /// Highlighter choices, as indexes into Tokens.highlightColorHex and Tokens.highlightWidths.
+  int highlightColor = 0;
+  int highlightSize = 1;
+
   EraserMode eraserMode = EraserMode.partial;
   int eraserSize = 1;
   double get eraserRadius => Tokens.eraserRadii[eraserSize];
@@ -305,7 +312,7 @@ class NotebookController extends ChangeNotifier {
   Tool? optionsFor;
 
   void tapTool(Tool t) {
-    if (t == tool && (t == Tool.pen || t == Tool.eraser)) {
+    if (t == tool && (t == Tool.pen || t == Tool.highlighter || t == Tool.eraser)) {
       optionsFor = optionsFor == t ? null : t;
       notifyListeners();
       return;
@@ -328,6 +335,16 @@ class NotebookController extends ChangeNotifier {
 
   void setPenSize(int i) {
     penSize = i;
+    notifyListeners();
+  }
+
+  void setHighlightColor(int i) {
+    highlightColor = i;
+    notifyListeners();
+  }
+
+  void setHighlightSize(int i) {
+    highlightSize = i;
     notifyListeners();
   }
 

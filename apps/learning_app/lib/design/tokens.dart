@@ -48,6 +48,12 @@ class Tokens {
   static const penColorHex = ['#1C1C1E', '#0B57D0', '#C5221F']; // on white / paperDark: 17.0 / 14.4, 6.4 / 5.4, 5.8 / 4.9 to 1
   static const penColorNames = ['Black', 'Blue', 'Red'];
   static const penWidths = [1.6, penWidth, 4.0];
+
+  /// Highlighter: three translucent colours and three widths (page units), drawn behind ink.
+  static const List<String> highlightColorHex = ['#FFD60A', '#34C759', '#FF6FAE'];
+  static const List<String> highlightColorNames = ['Yellow', 'Green', 'Pink'];
+  static const List<double> highlightWidths = [10, 16, 24];
+  static const double highlightOpacity = 0.38;
   static const sizeNames = ['Fine', 'Medium', 'Bold'];
 
   // Eraser radius in page units.

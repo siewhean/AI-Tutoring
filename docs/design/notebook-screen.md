@@ -67,7 +67,7 @@ sizes`): the strip grows downward and wraps; it never truncates the tutor's ques
 ```
 Regular width (iPad portrait or landscape, full screen)
 +--------------------------------------------------------------------------+
-| < Notebooks   Linear equations, page 3   Undo Redo |  Pen  Eraser  Lasso |  Hint  Ask  [ Mark ] |
+| < Notebooks   Linear equations, page 3   Undo Redo |  Pen  Highlighter  Eraser  Lasso |  Hint  Ask  [ Mark ] |
 +--------------------------------------------------------------------------+
 |  (o) AI tutor   What made you choose addition here?        [Type reply] [Stop] |   <- caption strip, only while the tutor is active
 +--------------------------------------------------------------------------+

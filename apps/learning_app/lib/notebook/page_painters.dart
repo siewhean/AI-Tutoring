@@ -7,6 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:universal_ink/universal_ink.dart';
 
 import '../design/tokens.dart';
+import 'highlighter.dart';
 import 'stroke_outline.dart';
 
 /// Maps page units to widget pixels: the page is scaled to fit and centred.
@@ -42,6 +43,19 @@ Color strokeColor(String hex) => _colorCache[hex] ??= () {
       final v = hex.length == 7 && hex.startsWith('#') ? int.tryParse(hex.substring(1), radix: 16) : null;
       return v == null ? Tokens.studentInk : Color(0xFF000000 | v);
     }();
+
+/// Draws a highlighter mark (page units) through the page transform.
+void _highlightInPage(Canvas canvas, PageTransform t, List<InkPoint> pts, double width, Color color,
+    {double opacity = Tokens.highlightOpacity, List<double>? m}) {
+  canvas.save();
+  canvas.translate(t.offset.dx, t.offset.dy);
+  canvas.scale(t.scale);
+  if (m != null) {
+    canvas.transform(Float64List.fromList([m[0], m[1], 0, 0, m[2], m[3], 0, 0, 0, 0, 1, 0, m[4], m[5], 0, 1]));
+  }
+  canvas.drawPath(Highlighter.path(pts), Highlighter.paint(color, width, opacity: opacity));
+  canvas.restore();
+}
 
 /// Draws a page-unit path through the page transform.
 void _fillInPage(Canvas canvas, PageTransform t, Path path, Color color, {double opacity = 1, List<double>? m}) {
@@ -134,7 +148,23 @@ class CommittedInkPainter extends CustomPainter {
         );
       }
     }
+    // Highlighter marks first, so the ink sits on top of them.
     for (final s in page.strokes.values) {
+      if (!s.isHighlight) continue;
+      final color = strokeColor(s.color);
+      final pieces = partialPreview[s.strokeId];
+      if (pieces != null) {
+        for (final piece in pieces) {
+          _highlightInPage(canvas, t, piece, s.width, color);
+        }
+        continue;
+      }
+      _highlightInPage(canvas, t, s.points, s.width, color,
+          opacity: pendingErase.contains(s.strokeId) ? 0.12 : Tokens.highlightOpacity,
+          m: selection.contains(s.strokeId) ? selectionMatrix : null);
+    }
+    for (final s in page.strokes.values) {
+      if (s.isHighlight) continue;
       if (!showTutorInk && s.layer != InkLayer.studentInk) continue;
       final color = s.layer == InkLayer.studentInk ? strokeColor(s.color) : Tokens.tutorInk;
       final pieces = partialPreview[s.strokeId];
@@ -253,11 +283,13 @@ class EraserCursorPainter extends CustomPainter {
 }
 
 class LiveStrokePainter extends CustomPainter {
-  LiveStrokePainter(this.live, this.color, {this.width = Tokens.penWidth}) : super(repaint: live);
+  LiveStrokePainter(this.live, this.color, {this.width = Tokens.penWidth, this.highlight = false})
+      : super(repaint: live);
 
   final LiveStroke live;
   final Color color;
   final double width;
+  final bool highlight; // an even, translucent highlighter mark
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -266,12 +298,17 @@ class LiveStrokePainter extends CustomPainter {
     final t = PageTransform.fit(size);
     canvas.save();
     canvas.clipRect(t.pageRect());
-    _fillInPage(canvas, t, StrokeOutline.path(pts, width), color);
+    if (highlight) {
+      _highlightInPage(canvas, t, live.points, width, color);
+    } else {
+      _fillInPage(canvas, t, StrokeOutline.path(pts, width), color);
+    }
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(LiveStrokePainter old) => old.color != color || old.live != live || old.width != width;
+  bool shouldRepaint(LiveStrokePainter old) =>
+      old.color != color || old.live != live || old.width != width || old.highlight != highlight;
 }
 
 /// The selection box in page units (ink bounds plus a margin), after [m] if given.

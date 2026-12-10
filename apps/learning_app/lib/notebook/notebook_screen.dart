@@ -22,6 +22,7 @@ import '../pdf/pdf_importer.dart';
 import 'notebook_controller.dart';
 import 'eraser.dart';
 import 'finger_taps.dart';
+import 'highlighter.dart';
 import 'lasso.dart';
 import 'page_nav.dart';
 import 'page_painters.dart';
@@ -599,6 +600,11 @@ class _Toolbar extends StatelessWidget {
           selected: c.tool == Tool.pen,
           onPressed: () => c.tapTool(Tool.pen)),
       _IconButton(
+          glyph: _HighlighterGlyph(color: strokeColor(Tokens.highlightColorHex[c.highlightColor])),
+          label: 'Highlighter, ${Tokens.highlightColorNames[c.highlightColor]}, ${Tokens.sizeNames[c.highlightSize]}',
+          selected: c.tool == Tool.highlighter,
+          onPressed: () => c.tapTool(Tool.highlighter)),
+      _IconButton(
           glyph: const _EraserGlyph(),
           label: 'Eraser',
           selected: c.tool == Tool.eraser,
@@ -808,6 +814,24 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
 
   bool get _pinching => _touches.length >= 2;
 
+  // Highlighter "hold to straighten": still for a moment with the Pencil down snaps the mark
+  // into a straight line from where it began; moving on swings its end.
+  Timer? _holdTimer;
+  InkPoint _holdAt = const InkPoint(0, 0, 0);
+  bool _straightened = false;
+
+  void _restartHold(InkPoint p) {
+    _holdAt = p;
+    _holdTimer?.cancel();
+    _holdTimer = Timer(Highlighter.hold, () {
+      if (!mounted || _pointer == null || c.tool != Tool.highlighter) return;
+      final pts = _live.points;
+      if (!Highlighter.longEnough(pts)) return;
+      _straightened = true;
+      _live.replace(Highlighter.straight(pts.first, pts.last), const []);
+    });
+  }
+
   // Two-finger tap undoes, three-finger tap redoes; the same fingers otherwise scroll and zoom.
   final FingerTapDetector _taps = FingerTapDetector();
   PageZoom _tapView = PageZoom.fit; // the view when the first finger landed
@@ -959,6 +983,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     _loop.dispose();
     _flingTicker.dispose();
     _tapNoteTimer?.cancel();
+    _holdTimer?.cancel();
     _tapNote.dispose();
     super.dispose();
   }
@@ -1048,6 +1073,11 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     switch (c.tool) {
       case Tool.pen:
         _live.add(_point(e, t));
+      case Tool.highlighter:
+        _straightened = false;
+        final p = _point(e, t);
+        _live.add(p);
+        _restartHold(p);
       case Tool.eraser:
         _erase(e, t);
       case Tool.lasso:
@@ -1068,6 +1098,14 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           _showNative(); // 240 Hz samples already cover this frame
         } else {
           _live.add(_point(e, t));
+        }
+      case Tool.highlighter:
+        final p = _point(e, t);
+        if (_straightened) {
+          _live.replace(Highlighter.straight(_live.points.first, p), const []);
+        } else {
+          _live.add(p);
+          if ((Offset(p.x, p.y) - Offset(_holdAt.x, _holdAt.y)).distance > Highlighter.holdSlop) _restartHold(p);
         }
       case Tool.eraser:
         _erase(e, t);
@@ -1097,6 +1135,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           _native.clear();
         }
         await c.commitStroke(points, tool: _toolKind);
+      case Tool.highlighter:
+        _holdTimer?.cancel();
+        await c.commitStroke(_live.take(), tool: _toolKind, highlight: true);
       case Tool.eraser:
         final ids = Set.of(_pendingErase);
         final partial = _partial;
@@ -1134,6 +1175,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (_navEnd(e)) return;
     if (e.pointer != _pointer) return;
     _pointer = null;
+    _holdTimer?.cancel();
     _live.take(); // a cancelled touch leaves no ink
     _native.clear();
     _pendingErase.clear();
@@ -1314,8 +1356,11 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                   if (c.showTutorInk) AiStageLayer(stage: c.stage),
                   RepaintBoundary(
                       child: CustomPaint(
-                          painter: LiveStrokePainter(_live, strokeColor(Tokens.penColorHex[c.penColor]),
-                              width: Tokens.penWidths[c.penSize]))),
+                          painter: c.tool == Tool.highlighter
+                              ? LiveStrokePainter(_live, strokeColor(Tokens.highlightColorHex[c.highlightColor]),
+                                  width: Tokens.highlightWidths[c.highlightSize], highlight: true)
+                              : LiveStrokePainter(_live, strokeColor(Tokens.penColorHex[c.penColor]),
+                                  width: Tokens.penWidths[c.penSize]))),
                   if (c.tool == Tool.lasso) IgnorePointer(child: CustomPaint(painter: LassoLoopPainter(_loop))),
                   if (c.tool == Tool.eraser)
                     IgnorePointer(
@@ -1496,6 +1541,52 @@ class _PenGlyph extends StatelessWidget {
   }
 }
 
+/// A highlighter tip: a slanted chisel with a band of the current colour under it.
+class _HighlighterGlyph extends StatelessWidget {
+  const _HighlighterGlyph({required this.color});
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = IconTheme.of(context).color ?? CupertinoColors.label.resolveFrom(context);
+    return SizedBox.square(
+      dimension: 24,
+      child: CustomPaint(painter: _HighlighterGlyphPainter(ink, color)),
+    );
+  }
+}
+
+class _HighlighterGlyphPainter extends CustomPainter {
+  _HighlighterGlyphPainter(this.ink, this.band);
+  final Color ink, band;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(1, w * 0.72, w - 2, w * 0.22), const Radius.circular(2)),
+        Paint()..color = band.withAlpha(200));
+    final body = Path()
+      ..moveTo(w * 0.62, w * 0.06)
+      ..lineTo(w * 0.86, w * 0.30)
+      ..lineTo(w * 0.46, w * 0.70)
+      ..lineTo(w * 0.30, w * 0.70)
+      ..lineTo(w * 0.22, w * 0.62)
+      ..lineTo(w * 0.22, w * 0.46)
+      ..close();
+    canvas.drawPath(
+        body,
+        Paint()
+          ..color = ink
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6
+          ..strokeJoin = StrokeJoin.round);
+  }
+
+  @override
+  bool shouldRepaint(_HighlighterGlyphPainter old) => old.ink != ink || old.band != band;
+}
+
 /// Options for the active pen or eraser, opened by tapping it again. Three colours and three
 /// sizes for the pen; mode and three sizes for the eraser. Every choice is a 44 point target
 /// and is named for VoiceOver.
@@ -1574,6 +1665,25 @@ class ToolOptions extends StatelessWidget {
           sizeDots(c.penSize, c.setPenSize,
               diameters: [for (final w in Tokens.penWidths) w * 2.4],
               fill: strokeColor(Tokens.penColorHex[c.penColor])),
+        ]),
+      ];
+    } else if (c.optionsFor == Tool.highlighter) {
+      rows = [
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          for (var i = 0; i < Tokens.highlightColorHex.length; i++)
+            choice(
+              name: Tokens.highlightColorNames[i],
+              selected: c.highlightColor == i,
+              onTap: () => c.setHighlightColor(i),
+              child: Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(Tokens.highlightColorHex[i])),
+              ),
+            ),
+          const SizedBox(width: Tokens.gap),
+          sizeDots(c.highlightSize, c.setHighlightSize,
+              diameters: const [10, 16, 24], fill: strokeColor(Tokens.highlightColorHex[c.highlightColor])),
         ]),
       ];
     } else {
