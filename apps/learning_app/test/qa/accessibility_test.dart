@@ -297,9 +297,10 @@ void main() {
         final g = await tester.startGesture(const Offset(200, 200), kind: PointerDeviceKind.stylus);
         await g.moveTo(const Offset(500, 420));
         await g.up();
-        await Future<void>.delayed(const Duration(milliseconds: 50));
       });
-      await tester.pumpAndSettle();
+      // The region is written to a real file: wait for it rather than a fixed 50 ms, which a
+      // busy CI runner can exceed.
+      await waitFor(tester, () => c.questionRegion != null);
       expect(c.questionRegion, isNotNull);
 
       await tester.tap(find.bySemanticsLabel('More'));
@@ -307,10 +308,18 @@ void main() {
       expect(find.text('Clear Question Selection'), findsOneWidget);
       await tester.runAsync(() async {
         await tester.tap(find.text('Clear Question Selection'));
-        await Future<void>.delayed(const Duration(milliseconds: 50));
       });
-      await tester.pumpAndSettle();
+      await waitFor(tester, () => c.questionRegion == null);
       expect(c.questionRegion, isNull);
     });
   });
+}
+
+/// Alternates real waits and frame pumps until [done] holds (at most about 6 s).
+Future<void> waitFor(WidgetTester tester, bool Function() done) async {
+  for (var i = 0; i < 300 && !done(); i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    await tester.pump(const Duration(milliseconds: 10));
+  }
+  await tester.pumpAndSettle();
 }
