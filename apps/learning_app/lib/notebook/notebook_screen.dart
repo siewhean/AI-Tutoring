@@ -21,6 +21,9 @@ import '../pdf/pdf_crop_sheet.dart';
 import '../pdf/pdf_importer.dart';
 import 'notebook_controller.dart';
 import 'eraser.dart';
+import 'finger_taps.dart';
+import 'highlighter.dart';
+import 'shape_snap.dart';
 import 'lasso.dart';
 import 'page_nav.dart';
 import 'page_painters.dart';
@@ -552,7 +555,7 @@ class _ProbeFooterState extends State<_ProbeFooter> {
   }
 }
 
-/// Toolbar: leading back and title; centre tools, undo and redo; trailing Hint, Ask and the
+/// Toolbar: leading back, title, undo and redo; centre tools; trailing Hint, Ask and the
 /// single prominent Mark. Below 700 points wide the tools move to a second row; nothing is removed.
 class _Toolbar extends StatelessWidget {
   const _Toolbar({
@@ -580,9 +583,15 @@ class _Toolbar extends StatelessWidget {
     final c = controller;
     final textStyle = CupertinoTheme.of(context).textTheme.navTitleTextStyle;
 
+    // Undo and Redo sit on the left, after the title, never in the middle. iPadOS keeps the top
+    // centre of the screen for its own multitasking control and cancels every second quick
+    // tap there (measured on iPad Air 5, 9 Dec: 10 fast taps undid 5 strokes).
     final leading = Row(mainAxisSize: MainAxisSize.min, children: [
       _IconButton(icon: CupertinoIcons.back, label: 'Notebooks', onPressed: () => Navigator.maybePop(context)),
       Flexible(child: Text(title, style: textStyle, overflow: TextOverflow.ellipsis)),
+      const SizedBox(width: Tokens.gap),
+      _IconButton(icon: CupertinoIcons.arrow_uturn_left, label: 'Undo', onPressed: c.canUndo ? c.undo : null),
+      _IconButton(icon: CupertinoIcons.arrow_uturn_right, label: 'Redo', onPressed: c.canRedo ? c.redo : null),
     ]);
 
     final tools = Row(mainAxisSize: MainAxisSize.min, children: [
@@ -591,6 +600,11 @@ class _Toolbar extends StatelessWidget {
           label: 'Pen, ${Tokens.penColorNames[c.penColor]}, ${Tokens.sizeNames[c.penSize]}',
           selected: c.tool == Tool.pen,
           onPressed: () => c.tapTool(Tool.pen)),
+      _IconButton(
+          glyph: _HighlighterGlyph(color: strokeColor(Tokens.highlightColorHex[c.highlightColor])),
+          label: 'Highlighter, ${Tokens.highlightColorNames[c.highlightColor]}, ${Tokens.sizeNames[c.highlightSize]}',
+          selected: c.tool == Tool.highlighter,
+          onPressed: () => c.tapTool(Tool.highlighter)),
       _IconButton(
           glyph: const _EraserGlyph(),
           label: 'Eraser',
@@ -606,9 +620,6 @@ class _Toolbar extends StatelessWidget {
           label: 'Select Question',
           selected: c.tool == Tool.selectQuestion,
           onPressed: () => c.tapTool(Tool.selectQuestion)),
-      const SizedBox(width: Tokens.gapL),
-      _IconButton(icon: CupertinoIcons.arrow_uturn_left, label: 'Undo', onPressed: c.canUndo ? c.undo : null),
-      _IconButton(icon: CupertinoIcons.arrow_uturn_right, label: 'Redo', onPressed: c.canRedo ? c.redo : null),
     ]);
 
     final actions = Row(mainAxisSize: MainAxisSize.min, children: [
@@ -653,7 +664,9 @@ class _Toolbar extends StatelessWidget {
   }
 }
 
-class _IconButton extends StatelessWidget {
+/// A toolbar icon button that reacts the instant a finger touches it: a highlight on touch,
+/// the action on lift, and no fade animation (CupertinoButton's fade made Undo feel late).
+class _IconButton extends StatefulWidget {
   const _IconButton({this.icon, this.glyph, required this.label, this.onPressed, this.selected = false})
       : assert(icon != null || glyph != null);
 
@@ -664,29 +677,49 @@ class _IconButton extends StatelessWidget {
   final bool selected;
 
   @override
+  State<_IconButton> createState() => _IconButtonState();
+}
+
+class _IconButtonState extends State<_IconButton> {
+  bool _down = false;
+
+  void _setDown(bool v) {
+    if (_down != v) setState(() => _down = v);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final enabled = widget.onPressed != null;
     final fill = CupertinoColors.tertiarySystemFill.resolveFrom(context);
+    final pressed = CupertinoColors.systemFill.resolveFrom(context);
     return Semantics(
       button: true,
-      selected: selected,
-      label: label,
+      enabled: enabled,
+      selected: widget.selected,
+      label: widget.label,
       excludeSemantics: true,
-      child: CupertinoButton(
-        minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-        padding: EdgeInsets.zero,
-        onPressed: onPressed,
+      onTap: widget.onPressed,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: enabled ? (_) => _setDown(true) : null,
+        onTapCancel: enabled ? () => _setDown(false) : null,
+        onTapUp: enabled ? (_) => _setDown(false) : null,
+        onTap: widget.onPressed,
         child: Container(
           width: Tokens.minTarget,
           height: Tokens.minTarget,
-          decoration: BoxDecoration(color: selected ? fill : null, borderRadius: BorderRadius.circular(10)),
+          decoration: BoxDecoration(
+            color: _down && enabled ? pressed : (widget.selected ? fill : null),
+            borderRadius: BorderRadius.circular(10),
+          ),
           // Monochrome symbols; indigo is kept for the tutor (toolbars.md).
           child: IconTheme(
             data: IconThemeData(
                 size: 24,
-                color: onPressed == null
-                    ? CupertinoColors.tertiaryLabel.resolveFrom(context)
-                    : CupertinoColors.label.resolveFrom(context)),
-            child: glyph ?? Icon(icon),
+                color: enabled
+                    ? CupertinoColors.label.resolveFrom(context)
+                    : CupertinoColors.tertiaryLabel.resolveFrom(context)),
+            child: widget.glyph ?? Icon(widget.icon),
           ),
         ),
       ),
@@ -782,6 +815,58 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
 
   bool get _pinching => _touches.length >= 2;
 
+  // Highlighter "hold to straighten": still for a moment with the Pencil down snaps the mark
+  // into a straight line from where it began; moving on swings its end.
+  Timer? _holdTimer;
+  InkPoint _holdAt = const InkPoint(0, 0, 0);
+  bool _straightened = false;
+  ShapeSnap? _snap; // the pen stroke in progress became this shape
+
+  void _restartHold(InkPoint p) {
+    _holdAt = p;
+    _holdTimer?.cancel();
+    _holdTimer = Timer(Highlighter.hold, () {
+      if (!mounted || _pointer == null) return;
+      final pts = _live.points;
+      if (c.tool == Tool.highlighter) {
+        if (!Highlighter.longEnough(pts)) return;
+        _straightened = true;
+        _live.replace(Highlighter.straight(pts.first, pts.last), const []);
+      } else if (c.tool == Tool.pen && _snap == null) {
+        // Pen: a line, triangle, rectangle, circle or ellipse snaps clean; writing stays.
+        final snap = ShapeSnap.recognise(pts);
+        if (snap == null) return;
+        _snap = snap;
+        _live.replace(snap.points, const []);
+      }
+    });
+  }
+
+  // Two-finger tap undoes, three-finger tap redoes; the same fingers otherwise scroll and zoom.
+  final FingerTapDetector _taps = FingerTapDetector();
+  PageZoom _tapView = PageZoom.fit; // the view when the first finger landed
+  final ValueNotifier<String?> _tapNote = ValueNotifier(null);
+  Timer? _tapNoteTimer;
+
+  Future<void> _fingerTap(FingerTap tap) async {
+    _stopFling();
+    setState(() => _view = _tapView); // a tap never scrolls, even by a point or two
+    c.closeOptions();
+    final String note;
+    switch (tap) {
+      case FingerTap.undo:
+        note = c.canUndo ? 'Undo' : 'Nothing to undo';
+        if (c.canUndo) await c.undo();
+      case FingerTap.redo:
+        note = c.canRedo ? 'Redo' : 'Nothing to redo';
+        if (c.canRedo) await c.redo();
+    }
+    if (!mounted) return;
+    _tapNote.value = note;
+    _tapNoteTimer?.cancel();
+    _tapNoteTimer = Timer(const Duration(milliseconds: 900), () => _tapNote.value = null);
+  }
+
   // Momentum: after the fingers lift, the page keeps gliding and slows down, as in any iPad
   // scroll view. Any new touch or Pencil-down stops it.
   VelocityTracker _velocity = VelocityTracker.withKind(PointerDeviceKind.touch);
@@ -850,6 +935,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (_pointer != null) return true; // the Pencil is writing: a touch now is the hand
     if (e.radiusMajor > palmRadius) return true;
     _stopFling();
+    if (_touches.isEmpty) _tapView = _view;
+    _taps.down(e.pointer, e.localPosition, e.timeStamp);
     _touches[e.pointer] = e.localPosition;
     _rebaseline();
     _velocity.addPosition(e.timeStamp, _focal);
@@ -859,6 +946,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   bool _navMove(PointerMoveEvent e) {
     if (!_touches.containsKey(e.pointer)) return false;
     _touches[e.pointer] = e.localPosition;
+    _taps.move(e.pointer, e.localPosition);
     final focal = _focal;
     final next = _pinching
         ? PageZoom.pinch(_gestureStart, _focalStart, focal, _spanStart > 0 ? _span / _spanStart : 1)
@@ -872,10 +960,18 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
 
   bool _navEnd(PointerEvent e) {
     if (_touches.remove(e.pointer) == null) return false;
-    if (_touches.isEmpty) {
+    FingerTap? tap;
+    if (e is PointerUpEvent) {
+      tap = _taps.up(e.pointer, e.timeStamp);
+    } else {
+      _taps.cancel(e.pointer);
+    }
+    if (tap != null) {
+      unawaited(_fingerTap(tap));
+    } else if (_touches.isEmpty) {
       final v = _view.snapped(_viewSize, _fittedPage);
       setState(() => _view = v);
-      if (e is PointerUpEvent) _startFling(_velocity.getVelocity());
+      if (e is PointerUpEvent && !_taps.candidate) _startFling(_velocity.getVelocity());
     } else {
       setState(_rebaseline);
     }
@@ -896,6 +992,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     _eraserAt.dispose();
     _loop.dispose();
     _flingTicker.dispose();
+    _tapNoteTimer?.cancel();
+    _holdTimer?.cancel();
+    _tapNote.dispose();
     super.dispose();
   }
 
@@ -916,7 +1015,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           _nativeEnded?.complete();
           _nativeEnded = null;
         }
-        if (_pointer != null && c.tool == Tool.pen && _toolKind == 'stylus') _showNative();
+        if (_pointer != null && c.tool == Tool.pen && _toolKind == 'stylus' && _snap == null) _showNative();
     }
   }
 
@@ -967,7 +1066,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   void _down(PointerDownEvent e, PageTransform t) {
     if (_navDown(e)) return;
     if (_pointer != null || !_accepts(e)) return;
-    if (_touches.isNotEmpty) setState(_touches.clear); // a palm that landed first stops scrolling
+    if (_touches.isNotEmpty) {
+      _taps.reset(); // a palm that landed first stops scrolling and is never a tap
+      setState(_touches.clear);
+    }
     c.closeOptions();
     _pointer = e.pointer;
     _strokeStart = e.timeStamp;
@@ -980,7 +1082,15 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     BakeoffProbe.instance.down(e);
     switch (c.tool) {
       case Tool.pen:
-        _live.add(_point(e, t));
+        _snap = null;
+        final p = _point(e, t);
+        _live.add(p);
+        _restartHold(p);
+      case Tool.highlighter:
+        _straightened = false;
+        final p = _point(e, t);
+        _live.add(p);
+        _restartHold(p);
       case Tool.eraser:
         _erase(e, t);
       case Tool.lasso:
@@ -997,10 +1107,26 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     BakeoffProbe.instance.move(e);
     switch (c.tool) {
       case Tool.pen:
+        final p = _point(e, t);
+        final snap = _snap;
+        if (snap != null) {
+          // A snapped line follows the Pencil's end; other shapes hold still.
+          if (snap.shape == SnapShape.line) _live.replace(ShapeSnap.line(snap.points.first, p), const []);
+          break;
+        }
+        if ((Offset(p.x, p.y) - Offset(_holdAt.x, _holdAt.y)).distance > Highlighter.holdSlop) _restartHold(p);
         if (_toolKind == 'stylus' && !_nativeDone && _native.length >= 2) {
           _showNative(); // 240 Hz samples already cover this frame
         } else {
-          _live.add(_point(e, t));
+          _live.add(p);
+        }
+      case Tool.highlighter:
+        final p = _point(e, t);
+        if (_straightened) {
+          _live.replace(Highlighter.straight(_live.points.first, p), const []);
+        } else {
+          _live.add(p);
+          if ((Offset(p.x, p.y) - Offset(_holdAt.x, _holdAt.y)).distance > Highlighter.holdSlop) _restartHold(p);
         }
       case Tool.eraser:
         _erase(e, t);
@@ -1018,7 +1144,14 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     BakeoffProbe.instance.up();
     switch (c.tool) {
       case Tool.pen:
+        _holdTimer?.cancel();
         var points = _live.take();
+        if (_snap != null) {
+          _snap = null;
+          _native.clear();
+          await c.commitStroke(points, tool: _toolKind);
+          break;
+        }
         if (_toolKind == 'stylus' && _native.isNotEmpty) {
           // The native "ended" batch can land just after Flutter's pointer up.
           if (!_nativeDone) {
@@ -1030,6 +1163,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           _native.clear();
         }
         await c.commitStroke(points, tool: _toolKind);
+      case Tool.highlighter:
+        _holdTimer?.cancel();
+        await c.commitStroke(_live.take(), tool: _toolKind, highlight: true);
       case Tool.eraser:
         final ids = Set.of(_pendingErase);
         final partial = _partial;
@@ -1067,6 +1203,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (_navEnd(e)) return;
     if (e.pointer != _pointer) return;
     _pointer = null;
+    _holdTimer?.cancel();
     _live.take(); // a cancelled touch leaves no ink
     _native.clear();
     _pendingErase.clear();
@@ -1247,8 +1384,11 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                   if (c.showTutorInk) AiStageLayer(stage: c.stage),
                   RepaintBoundary(
                       child: CustomPaint(
-                          painter: LiveStrokePainter(_live, strokeColor(Tokens.penColorHex[c.penColor]),
-                              width: Tokens.penWidths[c.penSize]))),
+                          painter: c.tool == Tool.highlighter
+                              ? LiveStrokePainter(_live, strokeColor(Tokens.highlightColorHex[c.highlightColor]),
+                                  width: Tokens.highlightWidths[c.highlightSize], highlight: true)
+                              : LiveStrokePainter(_live, strokeColor(Tokens.penColorHex[c.penColor]),
+                                  width: Tokens.penWidths[c.penSize]))),
                   if (c.tool == Tool.lasso) IgnorePointer(child: CustomPaint(painter: LassoLoopPainter(_loop))),
                   if (c.tool == Tool.eraser)
                     IgnorePointer(
@@ -1259,6 +1399,18 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
               ),
               if (box != null && _drag == _LassoDrag.none && c.tool == Tool.lasso)
                 _SelectionActions.positioned(controller: c, box: box, t: t, view: size),
+              // Brief confirmation of a two- or three-finger tap.
+              Positioned(
+                top: Tokens.gap,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: ValueListenableBuilder<String?>(
+                    valueListenable: _tapNote,
+                    builder: (context, note, _) => Center(child: _TapNote(note)),
+                  ),
+                ),
+              ),
               // Shown while pinching and whenever the page is not at 100%; tap it to go back.
               if (_pinching || _view.zoom != 1)
                 Positioned(
@@ -1314,6 +1466,38 @@ class _ZoomBadge extends StatelessWidget {
           ),
         ),
       );
+}
+
+/// A small pill that says what a finger tap did ("Undo", "Nothing to redo"), then fades.
+class _TapNote extends StatelessWidget {
+  const _TapNote(this.note);
+  final String? note;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    return AnimatedOpacity(
+      opacity: note == null ? 0 : 1,
+      duration: reduce ? Duration.zero : const Duration(milliseconds: 150),
+      child: note == null
+          ? const SizedBox.shrink()
+          : Semantics(
+              liveRegion: true,
+              label: note,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 8, offset: Offset(0, 2))],
+                ),
+                child: ExcludeSemantics(
+                  child: Text(note!, style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
+                ),
+              ),
+            ),
+    );
+  }
 }
 
 /// A simple eraser symbol drawn in the current icon colour (CupertinoIcons has none).
@@ -1383,6 +1567,52 @@ class _PenGlyph extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// A highlighter tip: a slanted chisel with a band of the current colour under it.
+class _HighlighterGlyph extends StatelessWidget {
+  const _HighlighterGlyph({required this.color});
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = IconTheme.of(context).color ?? CupertinoColors.label.resolveFrom(context);
+    return SizedBox.square(
+      dimension: 24,
+      child: CustomPaint(painter: _HighlighterGlyphPainter(ink, color)),
+    );
+  }
+}
+
+class _HighlighterGlyphPainter extends CustomPainter {
+  _HighlighterGlyphPainter(this.ink, this.band);
+  final Color ink, band;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(1, w * 0.72, w - 2, w * 0.22), const Radius.circular(2)),
+        Paint()..color = band.withAlpha(200));
+    final body = Path()
+      ..moveTo(w * 0.62, w * 0.06)
+      ..lineTo(w * 0.86, w * 0.30)
+      ..lineTo(w * 0.46, w * 0.70)
+      ..lineTo(w * 0.30, w * 0.70)
+      ..lineTo(w * 0.22, w * 0.62)
+      ..lineTo(w * 0.22, w * 0.46)
+      ..close();
+    canvas.drawPath(
+        body,
+        Paint()
+          ..color = ink
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6
+          ..strokeJoin = StrokeJoin.round);
+  }
+
+  @override
+  bool shouldRepaint(_HighlighterGlyphPainter old) => old.ink != ink || old.band != band;
 }
 
 /// Options for the active pen or eraser, opened by tapping it again. Three colours and three
@@ -1463,6 +1693,25 @@ class ToolOptions extends StatelessWidget {
           sizeDots(c.penSize, c.setPenSize,
               diameters: [for (final w in Tokens.penWidths) w * 2.4],
               fill: strokeColor(Tokens.penColorHex[c.penColor])),
+        ]),
+      ];
+    } else if (c.optionsFor == Tool.highlighter) {
+      rows = [
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          for (var i = 0; i < Tokens.highlightColorHex.length; i++)
+            choice(
+              name: Tokens.highlightColorNames[i],
+              selected: c.highlightColor == i,
+              onTap: () => c.setHighlightColor(i),
+              child: Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(Tokens.highlightColorHex[i])),
+              ),
+            ),
+          const SizedBox(width: Tokens.gap),
+          sizeDots(c.highlightSize, c.setHighlightSize,
+              diameters: const [10, 16, 24], fill: strokeColor(Tokens.highlightColorHex[c.highlightColor])),
         ]),
       ];
     } else {

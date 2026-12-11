@@ -43,7 +43,7 @@ int _cmpNum(num a, num b) => a < b ? -1 : (a > b ? 1 : 0);
 List<List<String>> groupLines(Iterable<Stroke> strokes) {
   final items = <_Item>[];
   for (final s in strokes) {
-    if (s.layer != InkLayer.studentInk) continue;
+    if (s.layer != InkLayer.studentInk || s.isHighlight) continue;
     final b = s.bounds;
     items.add(_Item(s.strokeId, b));
   }

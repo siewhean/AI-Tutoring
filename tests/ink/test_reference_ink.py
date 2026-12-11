@@ -204,3 +204,11 @@ def test_crop_fixtures_replay():
             idx.refresh(page)
         got = [plan_crop(idx, page, tuple(r)) for r in d["regions"]]
         assert got == d["expect"], d["name"]
+
+
+def test_highlighter_marks_never_join_a_line():
+    def stroke(sid, brush):
+        return {"stroke_id": sid, "layer": "student_ink", "tool": "stylus", "brush_version": brush,
+                "width": 2.0, "color": "#000000",
+                "points": [{"x": 100, "y": 100, "t_ms": 0}, {"x": 160, "y": 100, "t_ms": 10}]}
+    assert group_lines([stroke("ink", "pen-2"), stroke("hl", "highlighter-1")]) == [["ink"]]
