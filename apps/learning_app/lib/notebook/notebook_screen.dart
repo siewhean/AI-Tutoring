@@ -23,6 +23,7 @@ import 'notebook_controller.dart';
 import 'eraser.dart';
 import 'finger_taps.dart';
 import 'highlighter.dart';
+import 'shape_snap.dart';
 import 'lasso.dart';
 import 'page_nav.dart';
 import 'page_painters.dart';
@@ -819,16 +820,25 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   Timer? _holdTimer;
   InkPoint _holdAt = const InkPoint(0, 0, 0);
   bool _straightened = false;
+  ShapeSnap? _snap; // the pen stroke in progress became this shape
 
   void _restartHold(InkPoint p) {
     _holdAt = p;
     _holdTimer?.cancel();
     _holdTimer = Timer(Highlighter.hold, () {
-      if (!mounted || _pointer == null || c.tool != Tool.highlighter) return;
+      if (!mounted || _pointer == null) return;
       final pts = _live.points;
-      if (!Highlighter.longEnough(pts)) return;
-      _straightened = true;
-      _live.replace(Highlighter.straight(pts.first, pts.last), const []);
+      if (c.tool == Tool.highlighter) {
+        if (!Highlighter.longEnough(pts)) return;
+        _straightened = true;
+        _live.replace(Highlighter.straight(pts.first, pts.last), const []);
+      } else if (c.tool == Tool.pen && _snap == null) {
+        // Pen: a line, triangle, rectangle, circle or ellipse snaps clean; writing stays.
+        final snap = ShapeSnap.recognise(pts);
+        if (snap == null) return;
+        _snap = snap;
+        _live.replace(snap.points, const []);
+      }
     });
   }
 
@@ -1005,7 +1015,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           _nativeEnded?.complete();
           _nativeEnded = null;
         }
-        if (_pointer != null && c.tool == Tool.pen && _toolKind == 'stylus') _showNative();
+        if (_pointer != null && c.tool == Tool.pen && _toolKind == 'stylus' && _snap == null) _showNative();
     }
   }
 
@@ -1072,7 +1082,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     BakeoffProbe.instance.down(e);
     switch (c.tool) {
       case Tool.pen:
-        _live.add(_point(e, t));
+        _snap = null;
+        final p = _point(e, t);
+        _live.add(p);
+        _restartHold(p);
       case Tool.highlighter:
         _straightened = false;
         final p = _point(e, t);
@@ -1094,10 +1107,18 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     BakeoffProbe.instance.move(e);
     switch (c.tool) {
       case Tool.pen:
+        final p = _point(e, t);
+        final snap = _snap;
+        if (snap != null) {
+          // A snapped line follows the Pencil's end; other shapes hold still.
+          if (snap.shape == SnapShape.line) _live.replace(ShapeSnap.line(snap.points.first, p), const []);
+          break;
+        }
+        if ((Offset(p.x, p.y) - Offset(_holdAt.x, _holdAt.y)).distance > Highlighter.holdSlop) _restartHold(p);
         if (_toolKind == 'stylus' && !_nativeDone && _native.length >= 2) {
           _showNative(); // 240 Hz samples already cover this frame
         } else {
-          _live.add(_point(e, t));
+          _live.add(p);
         }
       case Tool.highlighter:
         final p = _point(e, t);
@@ -1123,7 +1144,14 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     BakeoffProbe.instance.up();
     switch (c.tool) {
       case Tool.pen:
+        _holdTimer?.cancel();
         var points = _live.take();
+        if (_snap != null) {
+          _snap = null;
+          _native.clear();
+          await c.commitStroke(points, tool: _toolKind);
+          break;
+        }
         if (_toolKind == 'stylus' && _native.isNotEmpty) {
           // The native "ended" batch can land just after Flutter's pointer up.
           if (!_nativeDone) {
