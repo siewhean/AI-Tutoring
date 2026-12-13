@@ -64,6 +64,7 @@ class NotebookScreen extends StatefulWidget {
 }
 
 class _NotebookScreenState extends State<NotebookScreen> {
+  final Map<Tool, LayerLink> _toolLinks = {for (final t in Tool.values) t: LayerLink()};
   NotebookController get c => widget.controller;
   TutorSession? get tutor => widget.tutor;
   TutorPhase _phase = TutorPhase.idle;
@@ -341,9 +342,8 @@ class _NotebookScreenState extends State<NotebookScreen> {
                 Navigator.pop(ctx);
                 unawaited(_openReview());
               },
-              child: Text(widget.reviewQueue!.due.isEmpty
-                  ? 'Review'
-                  : 'Review (${widget.reviewQueue!.due.length} due)'),
+              child:
+                  Text(widget.reviewQueue!.due.isEmpty ? 'Review' : 'Review (${widget.reviewQueue!.due.length} due)'),
             ),
           if (c.questionRegion != null)
             CupertinoActionSheetAction(
@@ -462,7 +462,9 @@ class _NotebookScreenState extends State<NotebookScreen> {
     // Reduce Motion: groups appear at once, with their captions.
     tutor?.player.reducedMotion = MediaQuery.disableAnimationsOf(context);
     final active = tutor != null &&
-        (tutor!.phase == TutorPhase.reading || tutor!.phase == TutorPhase.checking || tutor!.phase == TutorPhase.speaking);
+        (tutor!.phase == TutorPhase.reading ||
+            tutor!.phase == TutorPhase.checking ||
+            tutor!.phase == TutorPhase.speaking);
     return CupertinoPageScaffold(
       backgroundColor: CupertinoColors.systemGroupedBackground,
       child: SafeArea(
@@ -478,6 +480,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
               tutorActive: active,
               onStop: tutor?.stop ?? () => setState(() => _phase = TutorPhase.idle),
               onMore: _more,
+              links: _toolLinks,
             ),
             if (tutor == null)
               TutorCaption(
@@ -511,8 +514,19 @@ class _NotebookScreenState extends State<NotebookScreen> {
                     right: 0,
                     child: Center(child: PageNavBar(nav: widget.pages!)),
                   ),
+                // Options hang just under their own tool button, never in the top centre.
                 if (c.optionsFor != null)
-                  Positioned(top: Tokens.gap, left: 0, right: 0, child: Center(child: ToolOptions(controller: c))),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    child: CompositedTransformFollower(
+                      link: _toolLinks[c.optionsFor]!,
+                      showWhenUnlinked: false,
+                      targetAnchor: Alignment.bottomLeft,
+                      offset: const Offset(-Tokens.gap, Tokens.gap),
+                      child: ToolOptions(controller: c),
+                    ),
+                  ),
               ]),
             ),
             if (BakeoffProbe.enabled) _ProbeFooter(),
@@ -567,10 +581,19 @@ class _Toolbar extends StatelessWidget {
     required this.tutorActive,
     required this.onStop,
     required this.onMore,
+    required this.links,
   });
+
+  /// The width kept empty at the top centre of the screen. iPadOS keeps that strip for its
+  /// own multitasking control and cancels every second quick tap there (measured on iPad
+  /// Air 5, 9 Dec: 10 fast taps undid 5 strokes), so no button may sit in it.
+  static const double systemStrip = 160;
 
   final String title;
   final NotebookController controller;
+
+  /// One link per tool button, so its options popover can hang under that button.
+  final Map<Tool, LayerLink> links;
   final VoidCallback onMark;
   final VoidCallback onHint;
   final VoidCallback onAsk;
@@ -583,9 +606,6 @@ class _Toolbar extends StatelessWidget {
     final c = controller;
     final textStyle = CupertinoTheme.of(context).textTheme.navTitleTextStyle;
 
-    // Undo and Redo sit on the left, after the title, never in the middle. iPadOS keeps the top
-    // centre of the screen for its own multitasking control and cancels every second quick
-    // tap there (measured on iPad Air 5, 9 Dec: 10 fast taps undid 5 strokes).
     final leading = Row(mainAxisSize: MainAxisSize.min, children: [
       _IconButton(icon: CupertinoIcons.back, label: 'Notebooks', onPressed: () => Navigator.maybePop(context)),
       Flexible(child: Text(title, style: textStyle, overflow: TextOverflow.ellipsis)),
@@ -594,65 +614,78 @@ class _Toolbar extends StatelessWidget {
       _IconButton(icon: CupertinoIcons.arrow_uturn_right, label: 'Redo', onPressed: c.canRedo ? c.redo : null),
     ]);
 
+    Widget tool(Tool t, {required Widget glyph, required String label}) => CompositedTransformTarget(
+          link: links[t]!,
+          child: _IconButton(glyph: glyph, label: label, selected: c.tool == t, onPressed: () => c.tapTool(t)),
+        );
+
     final tools = Row(mainAxisSize: MainAxisSize.min, children: [
-      _IconButton(
+      tool(Tool.pen,
           glyph: _PenGlyph(color: strokeColor(Tokens.penColorHex[c.penColor])),
-          label: 'Pen, ${Tokens.penColorNames[c.penColor]}, ${Tokens.sizeNames[c.penSize]}',
-          selected: c.tool == Tool.pen,
-          onPressed: () => c.tapTool(Tool.pen)),
-      _IconButton(
+          label: 'Pen, ${Tokens.penColorNames[c.penColor]}, ${Tokens.sizeNames[c.penSize]}'),
+      tool(Tool.highlighter,
           glyph: _HighlighterGlyph(color: strokeColor(Tokens.highlightColorHex[c.highlightColor])),
-          label: 'Highlighter, ${Tokens.highlightColorNames[c.highlightColor]}, ${Tokens.sizeNames[c.highlightSize]}',
-          selected: c.tool == Tool.highlighter,
-          onPressed: () => c.tapTool(Tool.highlighter)),
-      _IconButton(
-          glyph: const _EraserGlyph(),
-          label: 'Eraser',
-          selected: c.tool == Tool.eraser,
-          onPressed: () => c.tapTool(Tool.eraser)),
-      _IconButton(
-          glyph: const _LassoGlyph(),
-          label: 'Lasso',
-          selected: c.tool == Tool.lasso,
-          onPressed: () => c.tapTool(Tool.lasso)),
+          label: 'Highlighter, ${Tokens.highlightColorNames[c.highlightColor]}, ${Tokens.sizeNames[c.highlightSize]}'),
+      tool(Tool.eraser, glyph: const _EraserGlyph(), label: 'Eraser'),
+      tool(Tool.lasso, glyph: const _LassoGlyph(), label: 'Lasso'),
     ]);
 
+    final mark = _MarkButton(active: tutorActive, onPressed: tutorActive ? onStop : onMark);
+    final more = _IconButton(icon: CupertinoIcons.ellipsis_circle, label: 'More', onPressed: onMore);
     final actions = Row(mainAxisSize: MainAxisSize.min, children: [
       _TextButton(label: 'Hint', onPressed: onHint),
       _TextButton(label: 'Ask', onPressed: onAsk),
       const SizedBox(width: Tokens.gap),
-      _MarkButton(active: tutorActive, onPressed: tutorActive ? onStop : onMark),
-      _IconButton(icon: CupertinoIcons.ellipsis_circle, label: 'More', onPressed: onMore),
+      mark,
+      more,
     ]);
+
+    // Two halves with the system strip empty between them: everything on the left is pinned
+    // left and everything on the right is pinned right, so nothing drifts into the strip.
+    Widget split(Widget left, Widget right) => Row(children: [
+          Expanded(child: Align(alignment: Alignment.centerLeft, child: left)),
+          const SizedBox(width: systemStrip),
+          Expanded(child: Align(alignment: Alignment.centerRight, child: right)),
+        ]);
 
     return Container(
       color: CupertinoColors.systemBackground.resolveFrom(context),
       padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
       child: LayoutBuilder(builder: (context, box) {
         final scaledBody = MediaQuery.textScalerOf(context).scale(17);
+        // Wide: back, title, Undo, Redo and the tools on the left; Hint, Ask, Mark on the right.
         if (box.maxWidth >= 900 && scaledBody <= 22) {
-          return Row(children: [
-            Expanded(child: leading),
-            tools,
-            const SizedBox(width: Tokens.gap),
-            actions,
-          ]);
-        }
-        return Column(children: [
-          Row(children: [
-            Expanded(child: leading),
-            _MarkButton(active: tutorActive, onPressed: tutorActive ? onStop : onMark),
-          ]),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(children: [
+          return split(
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              Flexible(child: leading),
+              const SizedBox(width: Tokens.gap),
               tools,
-              const SizedBox(width: Tokens.gapL),
-              _TextButton(label: 'Hint', onPressed: onHint),
-              _TextButton(label: 'Ask', onPressed: onAsk),
-              _IconButton(icon: CupertinoIcons.ellipsis_circle, label: 'More', onPressed: onMore),
             ]),
-          ),
+            actions,
+          );
+        }
+        // Narrow: a second row for the tools. When even that does not fit, it scrolls.
+        final second = box.maxWidth >= 600 && scaledBody <= 22
+            ? split(
+                tools,
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  _TextButton(label: 'Hint', onPressed: onHint),
+                  _TextButton(label: 'Ask', onPressed: onAsk),
+                  more,
+                ]))
+            : SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [
+                  tools,
+                  const SizedBox(width: Tokens.gapL),
+                  _TextButton(label: 'Hint', onPressed: onHint),
+                  _TextButton(label: 'Ask', onPressed: onAsk),
+                  more,
+                ]),
+              );
+        return Column(children: [
+          if (box.maxWidth >= 600) split(leading, mark) else Row(children: [Expanded(child: leading), mark]),
+          second,
         ]);
       }),
     );
@@ -1611,8 +1644,7 @@ class _HighlighterGlyphPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
-    canvas.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromLTWH(1, w * 0.72, w - 2, w * 0.22), const Radius.circular(2)),
+    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(1, w * 0.72, w - 2, w * 0.22), const Radius.circular(2)),
         Paint()..color = band.withAlpha(200));
     final body = Path()
       ..moveTo(w * 0.62, w * 0.06)
@@ -1635,7 +1667,8 @@ class _HighlighterGlyphPainter extends CustomPainter {
   bool shouldRepaint(_HighlighterGlyphPainter old) => old.ink != ink || old.band != band;
 }
 
-/// Options for the active pen or eraser, opened by tapping it again. Three colours and three
+/// Options for the active pen, highlighter or eraser, opened by tapping it again (or by a
+/// Pencil double tap set to "Show colour palette"). It hangs just under its own button. Three colours and three
 /// sizes for the pen; mode and three sizes for the eraser. Every choice is a 44 point target
 /// and is named for VoiceOver.
 class ToolOptions extends StatelessWidget {
@@ -1856,7 +1889,8 @@ class _LassoGlyph extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = IconTheme.of(context);
-    return CustomPaint(size: Size.square(theme.size ?? 24), painter: _LassoPainter(theme.color ?? const Color(0xFF000000)));
+    return CustomPaint(
+        size: Size.square(theme.size ?? 24), painter: _LassoPainter(theme.color ?? const Color(0xFF000000)));
   }
 }
 

@@ -1,0 +1,117 @@
+import 'dart:io';
+
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:learning_app/notebook/notebook_controller.dart';
+import 'package:learning_app/notebook/notebook_screen.dart';
+import 'package:learning_app/notebook/pencil_input.dart';
+
+const _buttons = ['Notebooks', 'Undo', 'Redo', 'Eraser', 'Lasso', 'More'];
+
+void main() {
+  late Directory tmp;
+  late NotebookController c;
+
+  setUp(() async {
+    tmp = Directory.systemTemp.createTempSync('toolbar');
+    c = await NotebookController.open(File('${tmp.path}/p1.jsonl'));
+  });
+  tearDown(() async {
+    await c.close();
+    tmp.deleteSync(recursive: true);
+  });
+
+  Future<void> pump(WidgetTester tester, Size size) async {
+    await tester.binding.setSurfaceSize(size);
+    await tester.pumpWidget(CupertinoApp(home: NotebookScreen(controller: c, title: 'Page 1')));
+  }
+
+  Finder pen() => find.bySemanticsLabel(RegExp('^Pen,'));
+  Finder highlighter() => find.bySemanticsLabel(RegExp('^Highlighter,'));
+
+  // iPad Air 5 landscape and portrait, iPad Pro 12.9 landscape and portrait, a split view.
+  for (final size in const [Size(1180, 820), Size(820, 1180), Size(1366, 1024), Size(1024, 1366), Size(694, 820)]) {
+    testWidgets('no toolbar button sits in the top-centre system strip at $size', (tester) async {
+      await pump(tester, size);
+      final mid = size.width / 2;
+      const half = 160 / 2;
+      final all = [
+        for (final l in _buttons) find.bySemanticsLabel(l),
+        pen(),
+        highlighter(),
+        find.text('Hint'),
+        find.text('Ask'),
+      ];
+      for (final f in all) {
+        expect(f, findsOneWidget);
+        final r = tester.getRect(f);
+        if (r.top > 200) continue; // only the toolbar rows matter
+        final overlaps = r.right > mid - half && r.left < mid + half;
+        expect(overlaps, isFalse, reason: '$f at $r is inside the strip ${mid - half}..${mid + half}');
+      }
+    });
+  }
+
+  testWidgets('the options popover hangs under the button that opened it', (tester) async {
+    await pump(tester, const Size(1180, 820));
+    await tester.tap(pen()); // pen is already in hand, so this opens its options
+    await tester.pump();
+    var button = tester.getRect(pen());
+    var popover = tester.getRect(find.byType(ToolOptions));
+    expect(popover.top, greaterThanOrEqualTo(button.bottom));
+    expect(popover.top - button.bottom, lessThan(16));
+    expect(popover.left, closeTo(button.left - 8, 1));
+
+    await tester.tap(highlighter());
+    await tester.pump();
+    await tester.tap(highlighter());
+    await tester.pump();
+    button = tester.getRect(highlighter());
+    popover = tester.getRect(find.byType(ToolOptions));
+    expect(popover.left, closeTo(button.left - 8, 1));
+    expect(find.text('Snap shapes when held'), findsNothing);
+
+    // And its choices still answer taps.
+    await tester.tap(find.bySemanticsLabel('Green'));
+    await tester.pump();
+    expect(c.highlightColor, 1);
+  });
+
+  testWidgets('the popover stays clear of the top centre at every width', (tester) async {
+    for (final size in const [Size(1180, 820), Size(820, 1180)]) {
+      await pump(tester, size);
+      if (c.optionsFor == null) c.tapTool(Tool.pen);
+      await tester.pump();
+      final r = tester.getRect(find.byType(ToolOptions));
+      expect(r.left, greaterThanOrEqualTo(0));
+      expect(r.right, lessThanOrEqualTo(size.width));
+    }
+  });
+
+  group('Pencil double tap', () {
+    test('"show colour palette" opens and closes the options of the tool in hand', () {
+      c.pencilDoubleTap(PencilTapAction.showColorPalette);
+      expect(c.optionsFor, Tool.pen);
+      c.pencilDoubleTap(PencilTapAction.showColorPalette);
+      expect(c.optionsFor, isNull);
+      c.setTool(Tool.highlighter);
+      c.pencilDoubleTap(PencilTapAction.showColorPalette);
+      expect(c.optionsFor, Tool.highlighter);
+    });
+
+    test('the lasso has no options, so "show colour palette" leaves it alone', () {
+      c.setTool(Tool.lasso);
+      c.pencilDoubleTap(PencilTapAction.showColorPalette);
+      expect(c.optionsFor, isNull);
+      expect(c.tool, Tool.lasso);
+    });
+
+    test('switching to the eraser closes an open pen popover', () {
+      c.tapTool(Tool.pen);
+      expect(c.optionsFor, Tool.pen);
+      c.pencilDoubleTap(PencilTapAction.switchEraser);
+      expect(c.tool, Tool.eraser);
+      expect(c.optionsFor, isNull);
+    });
+  });
+}

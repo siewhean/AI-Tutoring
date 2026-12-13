@@ -249,7 +249,10 @@ class NotebookController extends ChangeNotifier {
   Future<void> commitPartialErase(Map<String, List<List<InkPoint>>> result) async {
     if (result.isEmpty) return;
     final group = ++_groups;
-    final gone = [for (final e in result.entries) if (e.value.isEmpty && page.strokes.containsKey(e.key)) e.key];
+    final gone = [
+      for (final e in result.entries)
+        if (e.value.isEmpty && page.strokes.containsKey(e.key)) e.key
+    ];
     if (gone.isNotEmpty) await _append(EraseStrokes(gone), group: group);
     for (final e in result.entries) {
       final orig = page.strokes[e.key];
@@ -441,7 +444,10 @@ class NotebookController extends ChangeNotifier {
 
   /// Recolours the selection (one split per stroke, keeping lineage). One undo step.
   Future<void> recolorSelection(String hex) async {
-    final strokes = [for (final s in selectedStrokes) if (s.color != hex) s];
+    final strokes = [
+      for (final s in selectedStrokes)
+        if (s.color != hex) s
+    ];
     if (strokes.isEmpty) return;
     final group = ++_groups;
     final next = Set.of(selection);
@@ -493,13 +499,19 @@ class NotebookController extends ChangeNotifier {
   void pencilDoubleTap(PencilTapAction action) {
     switch (action) {
       case PencilTapAction.switchEraser:
+        optionsFor = null;
         setTool(tool == Tool.eraser ? (previousTool == Tool.eraser ? Tool.pen : previousTool) : Tool.eraser);
       case PencilTapAction.switchPrevious:
+        optionsFor = null;
         setTool(previousTool);
       case PencilTapAction.showColorPalette:
+        // Opens (or closes) the options of the tool in hand. The lasso has none, so it is left.
+        if (tool == Tool.lasso) break;
+        optionsFor = optionsFor == tool ? null : tool;
       case PencilTapAction.ignore:
-        break; // the colour popover arrives with pen colours and sizes
+        return;
     }
+    notifyListeners();
   }
 
   /// A new region gets a new object ID; line objects do not change (D10).

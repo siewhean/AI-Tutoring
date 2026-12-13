@@ -67,7 +67,7 @@ sizes`): the strip grows downward and wraps; it never truncates the tutor's ques
 ```
 Regular width (iPad portrait or landscape, full screen)
 +--------------------------------------------------------------------------+
-| < Notebooks   Linear equations, page 3   Undo Redo |  Pen  Highlighter  Eraser  Lasso |  Hint  Ask  [ Mark ] |
+| < Notebooks  Linear equations, page 3  Undo Redo  Pen Highlighter Eraser Lasso  |   (empty)   |  Hint  Ask  [ Mark ] ... |
 +--------------------------------------------------------------------------+
 |  (o) AI tutor   What made you choose addition here?        [Type reply] [Stop] |   <- caption strip, only while the tutor is active
 +--------------------------------------------------------------------------+
@@ -84,8 +84,12 @@ Regular width (iPad portrait or landscape, full screen)
 Compact width (Split View or Slide Over)
 +------------------------------------+
 | <  Page 3        Undo Redo  [Mark] |
-| Pen Eraser Lasso    Hint Ask  ...  |   <- second toolbar row; nothing is removed
+| Pen Hl Eraser Lasso    Hint Ask ...|   <- second toolbar row; nothing is removed
 +------------------------------------+
+
+The middle 160 points of every toolbar row stay empty. iPadOS keeps the top centre for its
+multitasking control and cancels every second quick tap there (measured on iPad Air 5, 9 Dec).
+A tool's options popover hangs just under its own button.
 | (o) AI tutor  What made you ...    |
 | [Type reply] [Stop]                |
 +------------------------------------+
