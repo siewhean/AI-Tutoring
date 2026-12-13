@@ -1170,7 +1170,17 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         pressure: pressure, tiltRad: tilt, azimuthRad: azimuth);
   }
 
+  /// The touch that closed the tool options. It only closes them: it draws, erases, selects
+  /// and scrolls nothing until it lifts (sh, 13 Dec).
+  int? _dismissing;
+
   void _down(PointerDownEvent e, PageTransform t) {
+    if (c.optionsFor != null && _pointer == null) {
+      c.closeOptions();
+      _dismissing = e.pointer;
+      return;
+    }
+    if (e.pointer == _dismissing) return;
     if (_navDown(e)) return;
     if (_pointer != null || !_accepts(e)) return;
     // With finger drawing on, a resting palm still never draws.
@@ -1215,6 +1225,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   }
 
   void _move(PointerMoveEvent e, PageTransform t) {
+    if (e.pointer == _dismissing) return;
     if (_navMove(e)) return;
     if (e.pointer != _pointer) return;
     BakeoffProbe.instance.move(e);
@@ -1251,6 +1262,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   }
 
   Future<void> _up(PointerEvent e) async {
+    if (e.pointer == _dismissing) {
+      _dismissing = null;
+      return;
+    }
     if (_navEnd(e)) return;
     if (e.pointer != _pointer) return;
     _pointer = null;
@@ -1305,6 +1320,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   }
 
   void _cancel(PointerCancelEvent e) {
+    if (e.pointer == _dismissing) {
+      _dismissing = null;
+      return;
+    }
     if (_navEnd(e)) return;
     if (e.pointer != _pointer) return;
     _pointer = null;

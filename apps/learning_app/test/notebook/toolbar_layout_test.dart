@@ -1,11 +1,14 @@
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:learning_app/notebook/notebook_controller.dart';
 import 'package:learning_app/notebook/notebook_screen.dart';
 import 'package:learning_app/notebook/pencil_input.dart';
 import 'package:learning_app/notebook/tool_glyphs.dart';
+
+import 'settle.dart';
 
 const _buttons = ['Notebooks', 'Undo', 'Redo', 'Eraser', 'Lasso', 'More'];
 
@@ -100,6 +103,31 @@ void main() {
       expect(r.left, greaterThanOrEqualTo(0));
       expect(r.right, lessThanOrEqualTo(size.width));
     }
+  });
+
+  testWidgets('the touch that closes the tool options draws nothing; the next one draws', (tester) async {
+    await pump(tester, const Size(1180, 820));
+    c.tapTool(Tool.pen);
+    await tester.pump();
+    expect(find.byType(ToolOptions), findsOneWidget);
+    final canvas = tester.getRect(find.byType(Listener).last);
+    final at = canvas.center + const Offset(0, 150);
+
+    final g = await tester.createGesture(kind: PointerDeviceKind.stylus);
+    await g.down(at);
+    await g.moveBy(const Offset(40, 0));
+    await g.moveBy(const Offset(40, 0));
+    await g.up();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byType(ToolOptions), findsNothing);
+    expect(c.page.strokes, isEmpty, reason: 'the closing touch only closes the options');
+
+    final g2 = await tester.createGesture(kind: PointerDeviceKind.stylus);
+    await g2.down(at);
+    await g2.moveBy(const Offset(40, 0));
+    await g2.moveBy(const Offset(40, 0));
+    await liftAndSettle(tester, g2.up, () => c.page.strokes.length == 1, c: c);
+    expect(c.page.strokes, hasLength(1));
   });
 
   group('Pencil double tap', () {
