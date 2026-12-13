@@ -15,6 +15,8 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 ///   differs, so none of them looks bigger or heavier than the others.
 /// - Each tip is filled: with the current ink for the pen and highlighter (so the colour shows
 ///   without opening the options), and with a light tint for the eraser's rubber.
+/// - Text is a "T" in a rounded square on the square keyline (18 points), drawn with the same
+///   stroke, so its outline carries as much ink as the tool bodies.
 /// - The lasso is a dashed loop. A dashed line carries less ink than a solid one, so the loop
 ///   takes the full 21 point width (the wide keyline) instead of a smaller circle.
 class ToolGlyph extends StatelessWidget {
@@ -25,6 +27,9 @@ class ToolGlyph extends StatelessWidget {
         ink = null;
   const ToolGlyph.lasso({super.key})
       : kind = ToolGlyphKind.lasso,
+        ink = null;
+  const ToolGlyph.text({super.key})
+      : kind = ToolGlyphKind.text,
         ink = null;
 
   final ToolGlyphKind kind;
@@ -42,7 +47,7 @@ class ToolGlyph extends StatelessWidget {
   }
 }
 
-enum ToolGlyphKind { pen, highlighter, eraser, lasso }
+enum ToolGlyphKind { pen, highlighter, eraser, lasso, text }
 
 class ToolGlyphPainter extends CustomPainter {
   ToolGlyphPainter(this.kind, this.line, this.ink);
@@ -65,6 +70,12 @@ class ToolGlyphPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round;
     if (kind == ToolGlyphKind.lasso) {
       _lasso(canvas, outline);
+      return;
+    }
+    if (kind == ToolGlyphKind.text) {
+      canvas.drawRRect(RRect.fromLTRBR(3, 3, 21, 21, const Radius.circular(4)), outline);
+      canvas.drawLine(const Offset(8, 8.5), const Offset(16, 8.5), outline);
+      canvas.drawLine(const Offset(12, 8.5), const Offset(12, 16.5), outline);
       return;
     }
     // The body lies along x, tip at -x, then turns 45 degrees so the tip points lower left.
@@ -119,6 +130,7 @@ class ToolGlyphPainter extends CustomPainter {
         canvas.drawRRect(RRect.fromLTRBR(-l, -h, l, h, const Radius.circular(2)), outline);
         canvas.drawLine(const Offset(band, -h), const Offset(band, h), outline);
       case ToolGlyphKind.lasso:
+      case ToolGlyphKind.text:
         break;
     }
   }

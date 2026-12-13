@@ -59,7 +59,7 @@ void main() {
   testWidgets('every tool symbol is drawn at 24 points, centred in its button', (tester) async {
     await pump(tester, const Size(1180, 820));
     final glyphs = find.byType(ToolGlyph);
-    expect(glyphs, findsNWidgets(4));
+    expect(glyphs, findsNWidgets(5));
     for (final e in glyphs.evaluate()) {
       final r = tester.getRect(find.byWidget(e.widget));
       expect(r.size, const Size(24, 24));

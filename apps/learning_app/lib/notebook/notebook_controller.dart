@@ -11,28 +11,34 @@ import '../design/tokens.dart';
 import 'eraser.dart';
 import 'lasso.dart';
 import 'paper.dart';
+import 'text_layer.dart';
 import 'pencil_input.dart';
 
 /// Pen, eraser and lasso. The lasso picks ink to move, resize, delete, duplicate, recolour,
 /// or set as the question for Mark (it replaced the rectangle "Select Question" tool).
-enum Tool { pen, highlighter, eraser, lasso }
+enum Tool { pen, highlighter, eraser, lasso, text }
 
 /// Owns one page through its [SemanticNotebook]: the operation log on disk, the
 /// live strokes, the line objects and the question region. Every change goes
 /// through [SemanticNotebook.apply], so the rules in packages/universal_ink
 /// (rising revision, no reused IDs, AI never touching student ink) always hold.
 class NotebookController extends ChangeNotifier {
-  NotebookController._(this.notebook, [this._bgFile]);
+  NotebookController._(this.notebook, this.text, [this._bgFile]);
 
   static Future<NotebookController> open(File file, {String pageId = 'p1'}) async {
     final nb = await SemanticNotebook.open(file, pageId: pageId, width: Tokens.pageWidth, height: Tokens.pageHeight);
     final bgFile = File('${OpStore.basePath(file)}.bg.png');
-    final c = NotebookController._(nb, bgFile);
+    final text = await TextLayer.open(File('${OpStore.basePath(file)}.text.json'));
+    final c = NotebookController._(nb, text, bgFile);
     await c._loadBackgroundFromDisk();
     return c;
   }
 
   final SemanticNotebook notebook;
+
+  /// Typed notes on this page, saved beside the ink. Undo and Redo take back text and ink
+  /// steps in the order they happened.
+  final TextLayer text;
   final File? _bgFile;
   ui.Image? backgroundImage;
   int backgroundVersion = 0;
@@ -176,6 +182,12 @@ class NotebookController extends ChangeNotifier {
         _ => null,
       };
 
+  // Every step on this page gets the next number, so Undo can tell whether the newest step
+  // was ink or text. Ink loaded from disk has none and counts as older than anything new.
+  int _seq = 0;
+  int _fresh = 0; // the number of the newest new step (not an undo or redo)
+  final Map<String, int> _opSeq = {};
+
   Future<String> _append(OpPayload payload, {int? group, String? label}) async {
     final op = NotebookOp(
       opId: newId('op'),
@@ -187,6 +199,11 @@ class NotebookController extends ChangeNotifier {
     // The page changes before the first await inside apply; only the disk write is pending.
     final write = notebook.apply(op);
     if (group != null) _opGroup[op.opId] = group;
+    _opSeq[op.opId] = ++_seq;
+    if (payload is! Undo && payload is! Redo) {
+      _fresh = _seq;
+      text.clearRedo(); // a new step ends what Redo could bring back
+    }
     final words = switch (payload) {
       Undo(:final targetOpId) || Redo(:final targetOpId) => _opLabel[targetOpId],
       _ => label ?? _labelOf(payload),
@@ -305,11 +322,49 @@ class NotebookController extends ChangeNotifier {
     }
   }
 
-  bool get canUndo => page.undoCandidate(InkAuthor.student) != null;
-  bool get canRedo => page.redoCandidate(InkAuthor.student) != null;
+  bool get canUndo => page.undoCandidate(InkAuthor.student) != null || text.undoSeq != null;
+  bool get canRedo => _inkRedo != null || text.redoSeq != null;
+
+  /// The ink Redo would bring back, unless a newer step (such as typing) came after it.
+  String? get _inkRedo {
+    final t = page.redoCandidate(InkAuthor.student);
+    return t == null || (_opSeq[t] ?? 0) < _fresh ? null : t;
+  }
+
+  /// Whether Undo takes back typing (newer than the ink it would otherwise undo).
+  bool get _undoesText {
+    final textSeq = text.undoSeq;
+    if (textSeq == null) return false;
+    final t = page.undoCandidate(InkAuthor.student);
+    return t == null || textSeq > (_opSeq[t] ?? 0);
+  }
+
+  /// Whether Redo brings back typing (undone after the ink it would otherwise redo).
+  bool get _redoesText {
+    final textSeq = text.redoSeq;
+    if (textSeq == null) return false;
+    final t = _inkRedo;
+    return t == null || textSeq > (_opSeq[t] ?? 0);
+  }
+
+  /// Adds, changes or (with empty text) removes a typed note. One undo step.
+  Future<void> putText(TextBox box) async {
+    _fresh = ++_seq;
+    await text.put(box, _seq);
+    onStudentEdit?.call(page.revision, false);
+    notifyListeners();
+  }
+
+  Future<void> removeText(String id) async {
+    _fresh = ++_seq;
+    await text.remove(id, _seq);
+    onStudentEdit?.call(page.revision, false);
+    notifyListeners();
+  }
 
   /// The note a two-finger tap shows before undoing: "Undo Erase", or "Nothing to undo".
   String get undoNote {
+    if (_undoesText) return 'Undo Typing';
     final t = page.undoCandidate(InkAuthor.student);
     if (t == null) return 'Nothing to undo';
     final words = _opLabel[t];
@@ -318,13 +373,19 @@ class NotebookController extends ChangeNotifier {
 
   /// The note a three-finger tap shows before redoing: "Redo Move", or "Nothing to redo".
   String get redoNote {
-    final t = page.redoCandidate(InkAuthor.student);
+    if (_redoesText) return 'Redo Typing';
+    final t = _inkRedo;
     if (t == null) return 'Nothing to redo';
     final words = _opLabel[t];
     return words == null ? 'Redo' : 'Redo $words';
   }
 
   Future<void> undo() async {
+    if (_undoesText) {
+      await text.undo(++_seq);
+      notifyListeners();
+      return;
+    }
     var t = page.undoCandidate(InkAuthor.student);
     final g = t == null ? null : _opGroup[t];
     while (t != null) {
@@ -335,7 +396,12 @@ class NotebookController extends ChangeNotifier {
   }
 
   Future<void> redo() async {
-    var t = page.redoCandidate(InkAuthor.student);
+    if (_redoesText) {
+      await text.redo(++_seq);
+      notifyListeners();
+      return;
+    }
+    var t = _inkRedo;
     final g = t == null ? null : _opGroup[t];
     while (t != null) {
       await _append(Redo(t), group: g);
@@ -650,8 +716,8 @@ class NotebookController extends ChangeNotifier {
         optionsFor = null;
         setTool(previousTool);
       case PencilTapAction.showColorPalette:
-        // Opens (or closes) the options of the tool in hand. The lasso has none, so it is left.
-        if (tool == Tool.lasso) break;
+        // Opens (or closes) the options of the tool in hand. The lasso and text have none.
+        if (tool == Tool.lasso || tool == Tool.text) break;
         optionsFor = optionsFor == tool ? null : tool;
       case PencilTapAction.ignore:
         return;

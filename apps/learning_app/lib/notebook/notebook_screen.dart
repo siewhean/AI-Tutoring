@@ -39,6 +39,8 @@ import 'page_zoom.dart';
 import 'paper.dart';
 import 'pencil_input.dart';
 import 'shape_snap.dart';
+import 'text_boxes.dart';
+import 'text_layer.dart';
 import 'tool_glyphs.dart';
 import 'tutor_caption.dart';
 
@@ -904,6 +906,7 @@ class _Toolbar extends StatelessWidget {
           label: 'Highlighter, ${Tokens.highlightColorNames[c.highlightColor]}, ${Tokens.sizeNames[c.highlightSize]}'),
       tool(Tool.eraser, glyph: const ToolGlyph.eraser(), label: 'Eraser'),
       tool(Tool.lasso, glyph: const ToolGlyph.lasso(), label: 'Lasso'),
+      tool(Tool.text, glyph: const ToolGlyph.text(), label: 'Text'),
     ]);
 
     final mark = _MarkButton(active: tutorActive, onPressed: tutorActive ? onStop : onMark);
@@ -1229,6 +1232,99 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   AlignTargets? _targets;
   final ValueNotifier<List<Guide>> _guides = ValueNotifier(const []);
 
+  // ---- Text tool: a tap places or edits a typed note; the Pencil drags one to move it.
+  TextBox? _editing; // the note being typed in
+  final TextEditingController _typing = TextEditingController();
+  final FocusNode _typingFocus = FocusNode(debugLabel: 'text box');
+  String? _textMoving; // the note under the Pencil
+  Offset _textFrom = Offset.zero, _textMoveBy = Offset.zero; // page units
+  bool _textDragged = false;
+  int? _textTouch; // a finger that may be a tap to place a note
+  Offset _textTouchAt = Offset.zero;
+
+  /// The editor's area on screen (local), so touches inside it go to the text field.
+  Rect? _editorRect(PageTransform t) {
+    final b = _editing;
+    if (b == null) return null;
+    final r = TextBoxes.rectOf(b.copyWith(text: _typing.text));
+    return Rect.fromPoints(t.toScreen(r.left, r.top), t.toScreen(r.right, r.bottom)).inflate(8);
+  }
+
+  void _textDown(Offset p) {
+    final hit = TextBoxes.hit(c.text.boxes, p);
+    _textFrom = p;
+    _textDragged = false;
+    _textMoving = hit?.id;
+    _textMoveBy = Offset.zero;
+  }
+
+  void _textMove(Offset p) {
+    if (_textMoving == null) return;
+    final d = p - _textFrom;
+    final screen = (_t?.scale ?? 1) * (widget.embedded?.zoom ?? 1);
+    if (!_textDragged && d.distance * screen < 8) return;
+    _textDragged = true;
+    setState(() => _textMoveBy = d);
+  }
+
+  Future<void> _textUp(Offset p) async {
+    final id = _textMoving;
+    _textMoving = null;
+    final moved = c.text.byId(id ?? '');
+    if (moved != null && _textDragged) {
+      final r = TextBoxes.rectOf(moved);
+      final at = Offset(
+        (moved.at.dx + _textMoveBy.dx).clamp(0.0, Tokens.pageWidth - r.width).toDouble(),
+        (moved.at.dy + _textMoveBy.dy).clamp(0.0, Tokens.pageHeight - r.height).toDouble(),
+      );
+      setState(() => _textMoveBy = Offset.zero);
+      await c.putText(moved.copyWith(at: at));
+      return;
+    }
+    await _textTap(p, hit: moved);
+  }
+
+  /// A tap with the text tool: edit the note under it, or start a new one there.
+  Future<void> _textTap(Offset p, {TextBox? hit}) async {
+    hit ??= TextBoxes.hit(c.text.boxes, p);
+    if (hit != null && hit.id == _editing?.id) return;
+    await _commitTyping();
+    if (!mounted) return;
+    final fresh = hit == null;
+    var box = hit ??
+        TextBox(
+          id: c.newId('t'),
+          at: Offset.zero,
+          text: '',
+          color: Tokens.penColorHex[c.penColor],
+        );
+    if (fresh) {
+      // The tap marks where the first line sits; the note fits inside the page.
+      final width = math.min(TextBox.defaultWidth, math.max(160.0, Tokens.pageWidth - p.dx - 16));
+      final x = p.dx.clamp(0.0, Tokens.pageWidth - width).toDouble();
+      final y = (p.dy - box.size * TextBoxes.lineHeight / 2).clamp(0.0, Tokens.pageHeight - 40).toDouble();
+      box = box.copyWith(at: Offset(x, y), width: width);
+    }
+    setState(() {
+      _editing = box;
+      _typing.text = box.text;
+    });
+    _typingFocus.requestFocus();
+  }
+
+  /// Saves the note being typed (an emptied note is removed) and stops editing.
+  Future<void> _commitTyping() async {
+    final b = _editing;
+    if (b == null) return;
+    final text = _typing.text;
+    if (mounted) setState(() => _editing = null);
+    if (_typingFocus.hasFocus) _typingFocus.unfocus();
+    final had = c.text.byId(b.id);
+    if (had == null && text.trim().isEmpty) return; // a new note left empty
+    if (had != null && had.text == text) return;
+    await c.putText(b.copyWith(text: text));
+  }
+
   /// Four screen points, in page units at the current zoom.
   double get _alignTol => AlignTargets.screenTolerance / ((_t?.scale ?? 1) * (widget.embedded?.zoom ?? 1));
 
@@ -1482,11 +1578,16 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   void initState() {
     super.initState();
     if (PencilInput.hiResEnabled) _pencilSub = PencilInput.instance.events.listen(_onPencil);
+    _typingFocus.addListener(() {
+      if (!_typingFocus.hasFocus) unawaited(_commitTyping());
+    });
   }
 
   @override
   void dispose() {
     _pencilSub?.cancel();
+    _typing.dispose();
+    _typingFocus.dispose();
     _eraserAt.dispose();
     _loop.dispose();
     _flingTicker.dispose();
@@ -1579,6 +1680,11 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       return;
     }
     if (e.pointer == _dismissing) return;
+    if (_editorRect(t)?.contains(e.localPosition) ?? false) return; // the text field's own touch
+    if (c.tool == Tool.text && e.kind == PointerDeviceKind.touch && _pointer == null) {
+      _textTouch = e.pointer; // a finger tap places a note; a drag still scrolls
+      _textTouchAt = e.localPosition;
+    }
     if (_navDown(e)) return;
     if (_pointer != null || !_accepts(e)) return;
     // With finger drawing on, a resting palm still never draws.
@@ -1628,6 +1734,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         _erase(e, t);
       case Tool.lasso:
         _lassoDown(e, t);
+      case Tool.text:
+        _textDown(t.toPage(e.localPosition));
     }
   }
 
@@ -1670,6 +1778,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         _erase(e, t);
       case Tool.lasso:
         _lassoMove(e, t);
+      case Tool.text:
+        _textMove(t.toPage(e.localPosition));
     }
   }
 
@@ -1677,6 +1787,13 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (e.pointer == _dismissing) {
       _dismissing = null;
       return;
+    }
+    if (e.pointer == _textTouch) {
+      _textTouch = null;
+      final t = _t;
+      if (t != null && (e.localPosition - _textTouchAt).distance < kTouchSlop && c.tool == Tool.text) {
+        unawaited(_textTap(t.toPage(e.localPosition)));
+      }
     }
     if (_navEnd(e)) return;
     if (e.pointer != _pointer) return;
@@ -1740,6 +1857,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         });
       case Tool.lasso:
         await _lassoUp();
+      case Tool.text:
+        final t = _t;
+        if (t != null) await _textUp(t.toPage(e.localPosition));
     }
   }
 
@@ -1747,6 +1867,11 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (e.pointer == _dismissing) {
       _dismissing = null;
       return;
+    }
+    if (e.pointer == _textTouch) _textTouch = null;
+    if (e.pointer == _pointer && _textMoving != null) {
+      _textMoving = null;
+      _textMoveBy = Offset.zero;
     }
     if (_navEnd(e)) return;
     if (e.pointer != _pointer) return;
@@ -1932,6 +2057,31 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     });
   }
 
+  /// The text field for the note being typed, in fitted page coordinates.
+  Widget _editor(TextBox b, PageTransform fitted) {
+    final o = fitted.toScreen(b.at.dx, b.at.dy);
+    final blue = CupertinoColors.systemBlue.resolveFrom(context);
+    return Positioned(
+      left: o.dx,
+      top: o.dy,
+      width: b.width * fitted.scale,
+      child: CupertinoTextField(
+        controller: _typing,
+        focusNode: _typingFocus,
+        style: TextBoxes.style(b, fitted.scale),
+        cursorColor: blue,
+        padding: EdgeInsets.zero,
+        maxLines: null,
+        keyboardType: TextInputType.multiline,
+        placeholder: 'Type here',
+        decoration: BoxDecoration(
+          border: Border.all(color: blue.withAlpha(110)),
+          borderRadius: BorderRadius.circular(3),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, constraints) {
@@ -1940,6 +2090,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       _viewSize = size;
       _fittedPage = fitted.pageRect();
       final t = _t = _view.compose(fitted);
+      if (c.tool != Tool.text && _editing != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_commitTyping()));
+      }
       final selected = c.selection;
       final box = selectionBox(c.page, selected, _dragMatrix);
       final region = c.questionRegion;
@@ -1986,6 +2139,17 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                                   width: c.highlightWidth, highlight: true)
                               : LiveStrokePainter(_live, strokeColor(Tokens.penColorHex[c.penColor]),
                                   width: c.penWidth))),
+                  ListenableBuilder(
+                    listenable: c.text,
+                    builder: (context, _) => TextBoxesLayer(
+                      boxes: c.text.boxes,
+                      fitted: fitted,
+                      hidden: _editing?.id,
+                      moving: _textMoving,
+                      moveBy: _textMoveBy,
+                    ),
+                  ),
+                  if (_editing != null) _editor(_editing!, fitted),
                   if (c.tool == Tool.lasso) IgnorePointer(child: CustomPaint(painter: LassoLoopPainter(_loop))),
                   IgnorePointer(
                       child: CustomPaint(

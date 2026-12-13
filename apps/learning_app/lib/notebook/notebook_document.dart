@@ -126,6 +126,7 @@ class NotebookDocumentController extends ChangeNotifier {
     c.copyToolSettingsFrom(activeController);
     c.paper = paper;
     await c.copyInk(src.page.strokes.values);
+    await c.text.seed(src.text.boxes);
     await src.copyBackgroundTo(c);
     _attach(c);
     _pages.insert(index + 1, c);
