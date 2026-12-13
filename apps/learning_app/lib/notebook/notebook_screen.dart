@@ -32,6 +32,7 @@ import 'highlighter.dart';
 import 'lasso.dart';
 import 'notebook_controller.dart';
 import 'notebook_document.dart';
+import 'page_export.dart';
 import 'page_manager.dart';
 import 'page_nav.dart';
 import 'page_painters.dart';
@@ -64,6 +65,7 @@ class NotebookScreen extends StatefulWidget {
     this.pages,
     this.pdfImporter,
     this.photoPicker,
+    this.pdfOutput = const SystemPdfOutput(),
   })  : _controller = controller,
         document = null,
         tutorForPage = null,
@@ -79,6 +81,7 @@ class NotebookScreen extends StatefulWidget {
     this.reviewBank,
     this.pdfImporter,
     this.photoPicker,
+    this.pdfOutput = const SystemPdfOutput(),
   })  : _controller = null,
         tutor = null,
         pages = null;
@@ -101,6 +104,9 @@ class NotebookScreen extends StatefulWidget {
 
   /// Photos from the library or camera; the iPad's own picker when null on iOS.
   final PhotoPicker? photoPicker;
+
+  /// Where an exported PDF goes: the share sheet or the print dialog.
+  final PdfOutput pdfOutput;
 
   @override
   State<NotebookScreen> createState() => _NotebookScreenState();
@@ -468,6 +474,58 @@ class _NotebookScreenState extends State<NotebookScreen> {
     }
   }
 
+  bool _exporting = false;
+
+  /// This page or the whole notebook as a PDF, to the share sheet ([print] false) or the
+  /// print dialog. A notebook of more than one page asks which.
+  Future<void> _exportPdf({required bool print}) async {
+    if (_exporting) return;
+    c.closeOptions();
+    final doc = widget.document;
+    var pages = [c];
+    if (doc != null && doc.pageCount > 1) {
+      final all = await showCupertinoModalPopup<bool>(
+        context: context,
+        builder: (ctx) => CupertinoActionSheet(
+          title: Text(print ? 'Print' : 'Export PDF'),
+          actions: [
+            CupertinoActionSheetAction(onPressed: () => Navigator.pop(ctx, false), child: const Text('This Page')),
+            CupertinoActionSheetAction(
+                onPressed: () => Navigator.pop(ctx, true), child: Text('All ${doc.pageCount} Pages')),
+          ],
+          cancelButton: CupertinoActionSheetAction(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        ),
+      );
+      if (all == null || !mounted) return;
+      if (all) pages = List.of(doc.pages);
+    }
+    final title = widget.title;
+    final size = MediaQuery.sizeOf(context);
+    final from = Rect.fromLTWH(size.width - 60, MediaQuery.paddingOf(context).top + 4, 44, 44);
+    _exporting = true;
+    try {
+      final bytes = await PageExport.pdf(pages, title: title);
+      if (!mounted) return;
+      if (print) {
+        await widget.pdfOutput.print(bytes, title);
+      } else {
+        await widget.pdfOutput.share(bytes, PageExport.fileName(title), from: from);
+      }
+    } on Object {
+      if (!mounted) return;
+      await showCupertinoDialog<void>(
+        context: context,
+        builder: (d) => CupertinoAlertDialog(
+          title: Text(print ? 'Could Not Print' : 'Could Not Export'),
+          content: const Text('The PDF could not be made. Try again.'),
+          actions: [CupertinoDialogAction(onPressed: () => Navigator.pop(d), child: const Text('OK'))],
+        ),
+      );
+    } finally {
+      _exporting = false;
+    }
+  }
+
   /// Every page at a glance: open, reorder, duplicate, delete (with Undo) or add.
   Future<void> _openPages() async {
     final doc = widget.document;
@@ -558,6 +616,20 @@ class _NotebookScreenState extends State<NotebookScreen> {
               unawaited(_choosePaper());
             },
             child: const Text('Paper'),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(ctx);
+              unawaited(_exportPdf(print: false));
+            },
+            child: const Text('Export PDF'),
+          ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(ctx);
+              unawaited(_exportPdf(print: true));
+            },
+            child: const Text('Print'),
           ),
           if (_photoPicker != null) ...[
             CupertinoActionSheetAction(
