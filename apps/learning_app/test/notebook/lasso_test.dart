@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:learning_app/design/tokens.dart';
 import 'package:learning_app/notebook/lasso.dart';
@@ -160,6 +161,57 @@ void main() {
       await liftAndSettle(tester, drag.up, () => c.selectedStrokes.first.points.first.y > 200, c: c);
       expect(c.selectedStrokes.single.points.first.y, closeTo(250, 0.5));
       expect(find.text('Set as Question'), findsOneWidget);
+    });
+
+    testWidgets('a dragged selection locks onto a nearby edge with a guide and a tick', (tester) async {
+      final haptics = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'HapticFeedback.vibrate') haptics.add(call.arguments as String);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await tester.binding.setSurfaceSize(const Size(1024, 1366));
+      // A long line at y 150 to line up with, and a short one below it to move.
+      await tester.runAsync(() async {
+        await c.commitStroke(hLine(100, 400, 150), tool: 'stylus');
+        await c.commitStroke(hLine(500, 600, 300), tool: 'stylus');
+      });
+      await tester.pumpWidget(CupertinoApp(home: NotebookScreen(controller: c, title: 'Page 1')));
+      c.setTool(Tool.lasso);
+      await tester.pump();
+
+      final area = tester.getRect(find.byType(ClipRect).last);
+      final t = PageTransform.fit(area.size);
+      Offset screen(double x, double y) => area.topLeft + t.toScreen(x, y);
+
+      final loop = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: 70);
+      await loop.down(screen(490, 280));
+      for (final p in [
+        const Offset(610, 280),
+        const Offset(610, 320),
+        const Offset(490, 320),
+        const Offset(490, 281)
+      ]) {
+        await loop.moveTo(screen(p.dx, p.dy));
+      }
+      await loop.up();
+      await tester.pump();
+      expect(c.selection, hasLength(1));
+
+      // Drag up to 2 page units below the line (under 4 screen points): it locks onto y 150.
+      final drag = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: 71);
+      await drag.down(screen(550, 300));
+      await drag.moveTo(screen(550, 200));
+      await drag.moveTo(screen(550, 152));
+      await tester.pump();
+      final guides = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is GuidePainter);
+      expect(guides, findsOneWidget);
+      expect((tester.widget<CustomPaint>(guides).painter! as GuidePainter).guides.value, isNotEmpty);
+      expect(haptics, ['HapticFeedbackType.selectionClick']);
+      await liftAndSettle(tester, drag.up, () => c.selectedStrokes.first.points.first.y < 200, c: c);
+      expect(c.selectedStrokes.single.points.first.y, closeTo(150, 1e-6));
+      expect((tester.widget<CustomPaint>(guides).painter! as GuidePainter).guides.value, isEmpty,
+          reason: 'the guide goes when the Pencil lifts');
     });
   });
 }

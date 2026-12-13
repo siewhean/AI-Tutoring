@@ -7,6 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:universal_ink/universal_ink.dart';
 
 import '../design/tokens.dart';
+import 'align_guides.dart';
 import 'highlighter.dart';
 import 'stroke_outline.dart';
 
@@ -414,4 +415,35 @@ class SnapPulsePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(SnapPulsePainter old) => old.shape != shape || old.color != color;
+}
+
+/// Alignment guides: thin lines (one screen point at any zoom) across things that line up.
+class GuidePainter extends CustomPainter {
+  GuidePainter(this.guides, this.color, {this.zoom = 1}) : super(repaint: guides);
+
+  final ValueNotifier<List<Guide>> guides; // page units
+  final Color color;
+  final double zoom; // how much the canvas is magnified, so the line stays one point wide
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final gs = guides.value;
+    if (gs.isEmpty) return;
+    final t = PageTransform.fit(size);
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1 / zoom
+      ..style = PaintingStyle.stroke;
+    // Overhang so a guide reads as a line, not an edge, even between two things that touch.
+    final over = 12 / zoom;
+    for (final g in gs) {
+      final a = t.toScreen(g.from.dx, g.from.dy), b = t.toScreen(g.to.dx, g.to.dy);
+      final d = b - a;
+      final dir = d.distance == 0 ? Offset.zero : d / d.distance;
+      canvas.drawLine(a - dir * over, b + dir * over, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(GuidePainter old) => old.guides != guides || old.color != color || old.zoom != zoom;
 }

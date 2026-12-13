@@ -160,6 +160,79 @@ void main() {
     expect(longer.points.last.y, closeTo(100, 0.5));
   });
 
+  test('a shaft with a barb back at its tip becomes a clean arrow, angle snapped', () {
+    final s = ShapeSnap.recognise(wobbly([
+      [100, 200],
+      [300, 203], // shaft, about 1 degree off level
+      [285, 190], // one barb back towards the shaft
+    ], wobble: 0.5))!;
+    expect(s.shape, SnapShape.arrow);
+    expect(s.corners.last.dy, closeTo(s.corners.first.dy, 0.01), reason: 'level');
+    // The head: points beyond the shaft line on both sides, back from the tip.
+    final tip = s.corners.last;
+    final off = s.points.where((p) => (p.y - tip.dy).abs() > 3).toList();
+    expect(off.any((p) => p.y < tip.dy) && off.any((p) => p.y > tip.dy), isTrue, reason: 'two wings');
+    expect(off.every((p) => p.x < tip.dx), isTrue, reason: 'wings point back');
+  });
+
+  test('a held arrow follows the Pencil: its tip moves and the head is redrawn there', () {
+    final s = ShapeSnap.recognise(wobbly([
+      [100, 200],
+      [300, 200],
+      [285, 188],
+    ], wobble: 0.5))!;
+    final moved = s.follow(const Offset(285, 188), const Offset(385, 188));
+    expect(moved.shape, SnapShape.arrow);
+    expect(moved.corners.last.dx, closeTo(400, 2));
+    expect(moved.points.map((p) => p.x).reduce(math.max), closeTo(moved.corners.last.dx, 0.01));
+  });
+
+  test('a scribble is not an arrow; a triangle is still a triangle', () {
+    expect(
+        ShapeSnap.recognise(wobbly([
+          [100, 100],
+          [300, 100],
+          [200, 260],
+        ], close: true))!
+            .shape,
+        SnapShape.triangle);
+    final zigzag = ShapeSnap.recognise(wobbly([
+      [100, 100],
+      [160, 160],
+      [220, 100],
+      [280, 160],
+    ]));
+    expect(zigzag?.shape, isNot(SnapShape.arrow));
+  });
+
+  test('on ruled paper a level line near a rule sits on it; elsewhere it stays put', () {
+    final near = ShapeSnap.recognise(
+        wobbly([
+          [100, 163],
+          [300, 163]
+        ], wobble: 0.3),
+        ruleSpacing: 32,
+        pageHeight: 1024)!;
+    expect(near.corners.first.dy, 160);
+    expect(near.points.every((p) => (p.y - 160).abs() < 1e-9), isTrue);
+    final between = ShapeSnap.recognise(
+        wobbly([
+          [100, 176],
+          [300, 176]
+        ], wobble: 0.3),
+        ruleSpacing: 32,
+        pageHeight: 1024)!;
+    expect(between.corners.first.dy, closeTo(176, 1), reason: 'half way between rules');
+    final above = ShapeSnap.recognise(
+        wobbly([
+          [100, 66],
+          [300, 66]
+        ], wobble: 0.3),
+        ruleSpacing: 32,
+        pageHeight: 1024)!;
+    expect(above.corners.first.dy, closeTo(66, 1), reason: 'no rules above the third');
+  });
+
   test('a held letter stays as written', () {
     // A "0" one rule tall, and a "1".
     expect(ShapeSnap.recognise(wobblyCircle(200, 200, 10, 14)), isNull);
@@ -232,6 +305,28 @@ void main() {
       // 150 screen points drawn, 60 more dragged: the box is wider than drawn.
       final fitted = PageTransform.fit(area.size);
       expect(width * fitted.scale, greaterThan(190));
+    });
+
+    testWidgets("a held line's end locks onto another line's end as it follows the Pencil", (tester) async {
+      await tester.runAsync(() => c.commitStroke(
+          [for (var x = 100.0; x <= 400; x += 10) InkPoint(x, 600, x.round(), pressure: 0.5)],
+          tool: 'stylus'));
+      final area = await open(tester);
+      final t = PageTransform.fit(area.size);
+      Offset screen(double x, double y) => area.topLeft + t.toScreen(x, y);
+      final g = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: 32);
+      await g.down(screen(100, 300));
+      for (var x = 120.0; x <= 300; x += 20) {
+        await g.moveTo(screen(x, 300));
+      }
+      await tester.pump(const Duration(milliseconds: 800)); // hold: snaps to a line
+      await g.moveTo(screen(402, 301)); // 2 page units past the other line's end
+      await tester.pump();
+      final before = c.revision;
+      await liftAndSettle(tester, g.up, () => c.revision > before, c: c);
+      final drawn = c.page.strokes.values.last.points;
+      expect(drawn.last.x, closeTo(400, 1e-6), reason: 'locked onto the end at x 400');
+      expect(drawn.last.y, closeTo(300, 1e-6), reason: 'still level');
     });
 
     testWidgets('the shape switch off: a held box stays as drawn', (tester) async {

@@ -7,6 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart' show FrictionSimulation;
 import 'package:flutter/scheduler.dart' show Ticker;
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:universal_ink/universal_ink.dart';
 
 import '../ai_writing/ai_stage_layer.dart';
@@ -24,6 +25,7 @@ import '../pdf/pdf_crop_sheet.dart';
 import '../pdf/pdf_importer.dart';
 import '../tutor_session/tutor_session.dart';
 import '../tutor_session/tutor_setup.dart';
+import 'align_guides.dart';
 import 'eraser.dart';
 import 'finger_taps.dart';
 import 'highlighter.dart';
@@ -1147,6 +1149,33 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   ShapeSnap? _snap, _snapBase;
   Offset _snapFrom = Offset.zero;
   final ValueNotifier<List<InkPoint>?> _pulse = ValueNotifier(null); // the shape that just snapped
+
+  // Alignment guides while a selection moves or resizes, or a snapped shape follows the
+  // Pencil: what can be lined up with (gathered when the drag starts) and the guides showing.
+  AlignTargets? _targets;
+  final ValueNotifier<List<Guide>> _guides = ValueNotifier(const []);
+
+  /// Four screen points, in page units at the current zoom.
+  double get _alignTol => AlignTargets.screenTolerance / ((_t?.scale ?? 1) * (widget.embedded?.zoom ?? 1));
+
+  void _startGuides({Set<String> skip = const {}}) =>
+      _targets = AlignTargets.of(c.page.strokes.values, skip: skip, pageW: Tokens.pageWidth, pageH: Tokens.pageHeight);
+
+  /// Shows [a]'s guides, with a light tick each time something new lines up.
+  void _showGuides(AlignSnap a) {
+    final was = _guides.value;
+    if (a.aligned && !_sameGuides(was, a.guides)) HapticFeedback.selectionClick();
+    if (a.guides.isEmpty && was.isEmpty) return;
+    _guides.value = a.guides;
+  }
+
+  static bool _sameGuides(List<Guide> a, List<Guide> b) => a.length == b.length && a.every(b.contains);
+
+  void _endGuides() {
+    _targets = null;
+    _guides.value = const [];
+  }
+
   Timer? _pulseTimer;
 
   /// The tool the current stroke started with: a double tap or toolbar tap while the Pencil
@@ -1169,17 +1198,50 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       if (_strokeTool == Tool.highlighter) {
         if (!Highlighter.longEnough(pts)) return;
         _straightened = true;
+        HapticFeedback.selectionClick();
         _live.replace(Highlighter.straight(pts.first, last), const []);
       } else if (_strokeTool == Tool.pen && _snap == null && c.snapShapes) {
         // Pen: a line, triangle, rectangle, circle or ellipse snaps clean; writing stays.
-        final snap = ShapeSnap.recognise(pts);
+        final snap = ShapeSnap.recognise(pts, ruleSpacing: Tokens.ruleSpacing, pageHeight: Tokens.pageHeight);
         if (snap == null) return;
+        HapticFeedback.selectionClick();
         _snap = _snapBase = snap;
         _snapFrom = Offset(last.x, last.y);
+        _startGuides();
         _live.replace(snap.points, const []);
         _flash(snap.points);
       }
     });
+  }
+
+  /// [base] following the Pencil to [to], then nudged onto any alignment guide: a line's or
+  /// arrow's free end or a box's moving corner locks onto a mark; anything else grows or
+  /// shrinks until an edge meets one. A level line only slides along itself, so it stays level.
+  ShapeSnap _alignedFollow(ShapeSnap base, Offset to) {
+    var s = base.follow(_snapFrom, to);
+    final targets = _targets;
+    if (targets == null) return s;
+    final tol = _alignTol;
+    final h = base.handle(_snapFrom, to);
+    var a = AlignSnap.none;
+    if ((s.shape == SnapShape.line || s.shape == SnapShape.arrow) && h != null) {
+      final d = h - s.corners.first;
+      final level = d.dy.abs() < 0.01, upright = d.dx.abs() < 0.01;
+      final diagonal = !level && !upright && (d.dx.abs() - d.dy.abs()).abs() < 0.01;
+      if (!diagonal) {
+        a = targets.point(h, tol, x: !upright, y: !level);
+        if (a.aligned) s = s.lineTo(h + a.delta);
+      }
+    } else if (h != null) {
+      a = targets.point(h, tol);
+      if (a.aligned) s = base.follow(_snapFrom, to + a.delta);
+    } else if (s.points.length > 1) {
+      final pivot = base.pivot;
+      a = targets.scaled(AlignTargets.boundsOf(s.points), pivot, tol);
+      if (a.aligned) s = base.follow(_snapFrom, pivot + (to - pivot) * a.scale);
+    }
+    _showGuides(a);
+    return s;
   }
 
   /// A brief outline over a shape that just snapped, so the change is noticed. None with
@@ -1346,6 +1408,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     _holdTimer?.cancel();
     _pulseTimer?.cancel();
     _pulse.dispose();
+    _guides.dispose();
     _tapNote.dispose();
     super.dispose();
   }
@@ -1489,7 +1552,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         if (base != null) {
           // Until the Pencil lifts, the snapped shape follows it: a line's end, a box's corner,
           // or the size and turn of anything else.
-          final s = _snap = base.follow(_snapFrom, Offset(p.x, p.y));
+          final s = _snap = _alignedFollow(base, Offset(p.x, p.y));
           _live.replace(s.points, const []);
           break;
         }
@@ -1523,6 +1586,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (e.pointer != _pointer) return;
     _pointer = null;
     widget.embedded?.onWriting(false);
+    _endGuides();
     BakeoffProbe.instance.up();
     final tool = _strokeTool ?? c.tool;
     _strokeTool = null;
@@ -1582,6 +1646,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (e.pointer != _pointer) return;
     _pointer = null;
     widget.embedded?.onWriting(false);
+    _endGuides();
     _strokeTool = null;
     _holdTimer?.cancel();
     _holdTimer = null;
@@ -1610,6 +1675,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       final handle = t.toScreen(box.right, box.bottom);
       if ((handle - e.localPosition).distance <= 22) {
         final pts = Lasso.pointBounds(c.selectedStrokes)!;
+        _startGuides(skip: c.selection);
         setState(() {
           _drag = _LassoDrag.resize;
           _anchor = pts.topLeft;
@@ -1618,6 +1684,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         return;
       }
       if (box.contains(p)) {
+        _startGuides(skip: c.selection);
         setState(() {
           _drag = _LassoDrag.move;
           _dragFrom = p;
@@ -1638,7 +1705,13 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       case _LassoDrag.move:
         final pts = Lasso.pointBounds(c.selectedStrokes);
         if (pts == null) return;
-        final d = Lasso.clampMove(pts, p - _dragFrom, Tokens.pageWidth, Tokens.pageHeight);
+        var d = Lasso.clampMove(pts, p - _dragFrom, Tokens.pageWidth, Tokens.pageHeight);
+        final targets = _targets;
+        if (targets != null) {
+          final a = targets.box(pts.shift(d), _alignTol);
+          _showGuides(a);
+          d = Lasso.clampMove(pts, d + a.delta, Tokens.pageWidth, Tokens.pageHeight);
+        }
         setState(() {
           _dragMatrix = Lasso.translate(d);
           _selVersion++;
@@ -1650,7 +1723,14 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         final len2 = from.dx * from.dx + from.dy * from.dy;
         if (len2 < 1) return;
         final scale = (now.dx * from.dx + now.dy * from.dy) / len2;
-        final sc = Lasso.clampScale(pts, _anchor, scale, Tokens.pageWidth, Tokens.pageHeight);
+        var sc = Lasso.clampScale(pts, _anchor, scale, Tokens.pageWidth, Tokens.pageHeight);
+        final targets = _targets;
+        if (targets != null) {
+          Offset grow(Offset q) => _anchor + (q - _anchor) * sc;
+          final a = targets.scaled(Rect.fromPoints(grow(pts.topLeft), grow(pts.bottomRight)), _anchor, _alignTol);
+          _showGuides(a);
+          if (a.aligned) sc = Lasso.clampScale(pts, _anchor, sc * a.scale, Tokens.pageWidth, Tokens.pageHeight);
+        }
         setState(() {
           _dragMatrix = Lasso.scaleAbout(_anchor, sc);
           _selVersion++;
@@ -1767,6 +1847,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                   IgnorePointer(
                       child: CustomPaint(
                           painter: SnapPulsePainter(_pulse, CupertinoColors.systemBlue.resolveFrom(context)))),
+                  IgnorePointer(
+                      child: CustomPaint(
+                          painter: GuidePainter(_guides, CupertinoColors.systemBlue.resolveFrom(context),
+                              zoom: _view.zoom * (widget.embedded?.zoom ?? 1)))),
                   if (c.tool == Tool.eraser)
                     IgnorePointer(
                         child: CustomPaint(
