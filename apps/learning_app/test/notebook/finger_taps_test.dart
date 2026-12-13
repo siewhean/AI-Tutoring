@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:learning_app/design/tokens.dart';
 import 'package:learning_app/notebook/finger_taps.dart';
 import 'package:learning_app/notebook/notebook_controller.dart';
 import 'package:learning_app/notebook/notebook_screen.dart';
@@ -110,12 +111,39 @@ void main() {
 
       await fingers(tester, area.center, 2, 30);
       expect(c.page.strokes, hasLength(1));
-      expect(find.text('Undo'), findsWidgets);
+      expect(find.text('Undo Drawing'), findsOneWidget, reason: 'the note names what was undone');
 
       await fingers(tester, area.center, 3, 40);
       expect(c.page.strokes, hasLength(2));
-      expect(find.text('Redo'), findsWidgets);
+      expect(find.text('Redo Drawing'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
+    });
+
+    test('the Undo and Redo notes name the action', () async {
+      expect(c.undoNote, 'Nothing to undo');
+      await c.commitStroke(const [InkPoint(100, 100, 0), InkPoint(160, 100, 16)], tool: 'stylus');
+      expect(c.undoNote, 'Undo Drawing');
+      c.setTool(Tool.highlighter);
+      await c.commitStroke(const [InkPoint(100, 200, 0), InkPoint(160, 200, 16)], tool: 'stylus', highlight: true);
+      expect(c.undoNote, 'Undo Highlight');
+      await c.eraseStrokes({c.page.strokes.keys.first});
+      expect(c.undoNote, 'Undo Erase');
+      await c.undo();
+      expect(c.redoNote, 'Redo Erase');
+      expect(c.undoNote, 'Undo Highlight');
+      c.setTool(Tool.lasso);
+      c.select({c.page.strokes.keys.first});
+      await c.moveSelection(const Offset(0, 40));
+      expect(c.undoNote, 'Undo Move');
+      await c.scaleSelection(const Offset(100, 140), 2);
+      expect(c.undoNote, 'Undo Resize');
+      await c.duplicateSelection();
+      expect(c.undoNote, 'Undo Duplicate');
+      await c.recolorSelection(Tokens.penColorHex[2]);
+      expect(c.undoNote, 'Undo Colour Change');
+      await c.deleteSelection();
+      expect(c.undoNote, 'Undo Delete');
+      expect(c.redoNote, 'Nothing to redo');
     });
 
     test('quick Undo taps in a row each count and are all saved', () async {

@@ -229,10 +229,10 @@ class _DocumentCanvasState extends State<DocumentCanvas> with SingleTickerProvid
     final String note;
     switch (tap) {
       case FingerTap.undo:
-        note = c.canUndo ? 'Undo' : 'Nothing to undo';
+        note = c.undoNote;
         if (c.canUndo) await c.undo();
       case FingerTap.redo:
-        note = c.canRedo ? 'Redo' : 'Nothing to redo';
+        note = c.redoNote;
         if (c.canRedo) await c.redo();
     }
     _tapNoteTimer?.cancel();

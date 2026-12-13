@@ -149,20 +149,29 @@ class CommittedInkPainter extends CustomPainter {
         );
       }
     }
-    // Highlighter marks first, so the ink sits on top of them.
+    // Highlighter marks first, so the ink sits on top of them. Marks of one colour share a
+    // layer that is made see-through once, so where they overlap the colour does not build up.
+    final marks = <(Color, double), List<(List<InkPoint>, double, List<double>?)>>{};
     for (final s in page.strokes.values) {
       if (!s.isHighlight) continue;
       final color = strokeColor(s.color);
       final pieces = partialPreview[s.strokeId];
       if (pieces != null) {
         for (final piece in pieces) {
-          _highlightInPage(canvas, t, piece, s.width, color);
+          (marks[(color, Tokens.highlightOpacity)] ??= []).add((piece, s.width, null));
         }
         continue;
       }
-      _highlightInPage(canvas, t, s.points, s.width, color,
-          opacity: pendingErase.contains(s.strokeId) ? 0.12 : Tokens.highlightOpacity,
-          m: selection.contains(s.strokeId) ? selectionMatrix : null);
+      final opacity = pendingErase.contains(s.strokeId) ? 0.12 : Tokens.highlightOpacity;
+      (marks[(color, opacity)] ??= [])
+          .add((s.points, s.width, selection.contains(s.strokeId) ? selectionMatrix : null));
+    }
+    for (final MapEntry(key: (color, opacity), value: group) in marks.entries) {
+      canvas.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, opacity));
+      for (final (pts, width, m) in group) {
+        _highlightInPage(canvas, t, pts, width, color, opacity: 1, m: m);
+      }
+      canvas.restore();
     }
     for (final s in page.strokes.values) {
       if (s.isHighlight) continue;
@@ -325,7 +334,10 @@ Rect? selectionBox(PageLog page, Set<String> ids, List<double>? m) {
   if (r == null) return null;
   if (m != null) {
     Offset map(Offset p) => Offset(m[0] * p.dx + m[2] * p.dy + m[4], m[1] * p.dx + m[3] * p.dy + m[5]);
-    r = Rect.fromPoints(map(r.topLeft), map(r.bottomRight));
+    // All four corners, so a turned selection is still inside its box.
+    final cs = [map(r.topLeft), map(r.topRight), map(r.bottomRight), map(r.bottomLeft)];
+    r = Rect.fromLTRB(cs.map((c) => c.dx).reduce(math.min), cs.map((c) => c.dy).reduce(math.min),
+        cs.map((c) => c.dx).reduce(math.max), cs.map((c) => c.dy).reduce(math.max));
   }
   return r.inflate(SelectionStyle.margin);
 }
@@ -334,6 +346,11 @@ Rect? selectionBox(PageLog page, Set<String> ids, List<double>? m) {
 class SelectionStyle {
   static const double margin = 6; // page units around the ink
   static const double handleRadius = 7; // screen points
+  static const double rotateReach = 26; // screen points from the box's top edge to the turn handle
+
+  /// Where the turn handle sits on screen for a box whose top edge runs [topLeft] to [topRight].
+  static Offset rotateHandle(Offset topLeft, Offset topRight) =>
+      Offset((topLeft.dx + topRight.dx) / 2, topLeft.dy - rotateReach);
   static const Color color = Color(0xFF0A84FF);
 }
 
@@ -357,6 +374,11 @@ void _paintSelection(Canvas canvas, PageTransform t, Rect box) {
   dashed(r.bottomLeft, r.topLeft);
   canvas.drawCircle(r.bottomRight, SelectionStyle.handleRadius, Paint()..color = const Color(0xFFFFFFFF));
   canvas.drawCircle(r.bottomRight, SelectionStyle.handleRadius, dash);
+  // The turn handle: a short stalk up from the top edge to a round knob.
+  final knob = SelectionStyle.rotateHandle(r.topLeft, r.topRight);
+  canvas.drawLine(Offset(knob.dx, r.top), knob + const Offset(0, SelectionStyle.handleRadius), dash);
+  canvas.drawCircle(knob, SelectionStyle.handleRadius, Paint()..color = const Color(0xFFFFFFFF));
+  canvas.drawCircle(knob, SelectionStyle.handleRadius, dash);
 }
 
 /// The lasso loop while it is being drawn.

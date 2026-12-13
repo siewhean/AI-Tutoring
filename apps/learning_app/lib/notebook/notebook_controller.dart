@@ -154,7 +154,18 @@ class NotebookController extends ChangeNotifier {
   /// True when no operation is being written to disk.
   bool get isIdle => _inflight.isEmpty;
 
-  Future<String> _append(OpPayload payload, {int? group}) async {
+  /// What each op did, in words for the Undo and Redo notes ("Undo Erase"). Undo and Redo
+  /// ops carry the words of the op they target. Ops loaded from disk have none.
+  final Map<String, String> _opLabel = {};
+
+  static String? _labelOf(OpPayload p) => switch (p) {
+        AddStroke(:final stroke) => stroke.isHighlight ? 'Highlight' : 'Drawing',
+        EraseStrokes() || SplitStroke() => 'Erase',
+        TransformStrokes() => 'Move',
+        _ => null,
+      };
+
+  Future<String> _append(OpPayload payload, {int? group, String? label}) async {
     final op = NotebookOp(
       opId: newId('op'),
       pageId: page.pageId,
@@ -165,6 +176,11 @@ class NotebookController extends ChangeNotifier {
     // The page changes before the first await inside apply; only the disk write is pending.
     final write = notebook.apply(op);
     if (group != null) _opGroup[op.opId] = group;
+    final words = switch (payload) {
+      Undo(:final targetOpId) || Redo(:final targetOpId) => _opLabel[targetOpId],
+      _ => label ?? _labelOf(payload),
+    };
+    if (words != null) _opLabel[op.opId] = words;
     notifyListeners(); // repaint now, so quick taps each show at once
     _inflight.add(write);
     try {
@@ -280,6 +296,22 @@ class NotebookController extends ChangeNotifier {
 
   bool get canUndo => page.undoCandidate(InkAuthor.student) != null;
   bool get canRedo => page.redoCandidate(InkAuthor.student) != null;
+
+  /// The note a two-finger tap shows before undoing: "Undo Erase", or "Nothing to undo".
+  String get undoNote {
+    final t = page.undoCandidate(InkAuthor.student);
+    if (t == null) return 'Nothing to undo';
+    final words = _opLabel[t];
+    return words == null ? 'Undo' : 'Undo $words';
+  }
+
+  /// The note a three-finger tap shows before redoing: "Redo Move", or "Nothing to redo".
+  String get redoNote {
+    final t = page.redoCandidate(InkAuthor.student);
+    if (t == null) return 'Nothing to redo';
+    final words = _opLabel[t];
+    return words == null ? 'Redo' : 'Redo $words';
+  }
 
   Future<void> undo() async {
     var t = page.undoCandidate(InkAuthor.student);
@@ -455,6 +487,16 @@ class NotebookController extends ChangeNotifier {
     await _append(TransformStrokes(ids, Lasso.translate(d)));
   }
 
+  /// Turns the selection by [angle] radians about [anchor]; nothing happens if any ink would
+  /// leave the page. One undo step.
+  Future<void> rotateSelection(Offset anchor, double angle) async {
+    final ids = selection.toList();
+    if (ids.isEmpty || angle.abs() < 0.001) return;
+    final m = Lasso.rotateAbout(anchor, angle);
+    if (!Lasso.fitsPage(selectedStrokes, m, Tokens.pageWidth, Tokens.pageHeight)) return;
+    await _append(TransformStrokes(ids, m), label: 'Rotate');
+  }
+
   /// Scales the selection about [anchor], kept inside the page. One undo step.
   Future<void> scaleSelection(Offset anchor, double scale) async {
     final ids = selection.toList();
@@ -462,14 +504,14 @@ class NotebookController extends ChangeNotifier {
     if (ids.isEmpty || pts == null) return;
     final s = Lasso.clampScale(pts, anchor, scale, Tokens.pageWidth, Tokens.pageHeight);
     if ((s - 1).abs() < 0.005) return;
-    await _append(TransformStrokes(ids, Lasso.scaleAbout(anchor, s)));
+    await _append(TransformStrokes(ids, Lasso.scaleAbout(anchor, s)), label: 'Resize');
   }
 
   Future<void> deleteSelection() async {
     final ids = selection.toList();
     if (ids.isEmpty) return;
     _selection = {};
-    await _append(EraseStrokes(ids));
+    await _append(EraseStrokes(ids), label: 'Delete');
   }
 
   /// Copies the selection a little down and right; the copies become the selection.
@@ -493,16 +535,23 @@ class NotebookController extends ChangeNotifier {
             color: s.color,
             points: [for (final p in s.points) p.moved(p.x + d.dx, p.y + d.dy)],
           )),
-          group: group);
+          group: group,
+          label: 'Duplicate');
     }
     select(copies);
   }
 
-  /// Recolours the selection (one split per stroke, keeping lineage). One undo step.
+  /// Whether everything selected is highlighter (so recolouring offers highlighter colours).
+  bool get selectionIsHighlight => selection.isNotEmpty && selectedStrokes.every((s) => s.isHighlight);
+
+  /// Recolours the selection (one split per stroke, keeping lineage). One undo step. A pen
+  /// colour changes the ink and leaves highlighter marks as they are; when only highlighter
+  /// is selected, [hex] is a highlighter colour and changes the marks.
   Future<void> recolorSelection(String hex) async {
+    final highlights = selectionIsHighlight;
     final strokes = [
       for (final s in selectedStrokes)
-        if (s.color != hex) s
+        if (s.color != hex && s.isHighlight == highlights) s
     ];
     if (strokes.isEmpty) return;
     final group = ++_groups;
@@ -522,7 +571,8 @@ class NotebookController extends ChangeNotifier {
               parentStrokeIds: [s.strokeId],
             ),
           ]),
-          group: group);
+          group: group,
+          label: 'Colour Change');
       next
         ..remove(s.strokeId)
         ..add(id);

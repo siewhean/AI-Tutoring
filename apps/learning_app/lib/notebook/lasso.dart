@@ -30,6 +30,55 @@ class Lasso {
     return out;
   }
 
+  /// A loop shorter than this (page units, end to end along the path) is a tap.
+  static bool isTap(List<Offset> loop, double tapSlop) {
+    var len = 0.0;
+    for (var i = 1; i < loop.length; i++) {
+      len += (loop[i] - loop[i - 1]).distance;
+      if (len > tapSlop) return false;
+    }
+    return true;
+  }
+
+  /// The student stroke a tap at [p] lands on: the nearest whose ink is within [reach] page
+  /// units, ink before highlighter (it sits on top), the newest on a tie. Null for none.
+  static String? hit(Iterable<Stroke> strokes, Offset p, double reach) {
+    String? best;
+    var bestD = double.infinity;
+    var bestMark = true;
+    for (final s in strokes) {
+      if (s.layer != InkLayer.studentInk) continue;
+      final b = s.bounds;
+      final pad = reach + s.width / 2;
+      if (p.dx < b.x0 - pad || p.dx > b.x1 + pad || p.dy < b.y0 - pad || p.dy > b.y1 + pad) continue;
+      var d = double.infinity;
+      final pts = s.points;
+      for (var i = 0; i < pts.length; i++) {
+        final a = Offset(pts[i].x, pts[i].y);
+        final c = i + 1 < pts.length ? Offset(pts[i + 1].x, pts[i + 1].y) : a;
+        d = math.min(d, _toSegment(p, a, c));
+      }
+      d = math.max(0, d - s.width / 2);
+      if (d > reach) continue;
+      final mark = s.isHighlight;
+      // Ink beats a highlighter mark under it; otherwise nearer wins, and later on a tie.
+      if (best == null || (bestMark && !mark) || (mark == bestMark && d <= bestD)) {
+        best = s.strokeId;
+        bestD = d;
+        bestMark = mark;
+      }
+    }
+    return best;
+  }
+
+  static double _toSegment(Offset p, Offset a, Offset b) {
+    final ab = b - a;
+    final len2 = ab.dx * ab.dx + ab.dy * ab.dy;
+    if (len2 == 0) return (p - a).distance;
+    final t = (((p - a).dx * ab.dx + (p - a).dy * ab.dy) / len2).clamp(0.0, 1.0);
+    return (p - (a + ab * t)).distance;
+  }
+
   /// Even-odd point in polygon; the polygon closes itself.
   static bool contains(List<Offset> poly, Offset p) {
     var inside = false;
@@ -90,6 +139,31 @@ class Lasso {
 
   /// Affine matrix [a, b, c, d, tx, ty] (schema 2.1 transform).
   static List<double> translate(Offset d) => [1, 0, 0, 1, d.dx, d.dy];
+
+  /// Turning by [angle] radians (clockwise on the page) about [anchor].
+  static List<double> rotateAbout(Offset anchor, double angle) {
+    final c = math.cos(angle), s = math.sin(angle);
+    return [c, s, -s, c, anchor.dx - (c * anchor.dx - s * anchor.dy), anchor.dy - (s * anchor.dx + c * anchor.dy)];
+  }
+
+  /// [angle] pulled to the nearest quarter or eighth turn when within 4 degrees, so a
+  /// selection squares up easily; otherwise as given.
+  static double snapTurn(double angle) {
+    const step = math.pi / 4, near = 4 * math.pi / 180;
+    final stepped = (angle / step).round() * step;
+    return (angle - stepped).abs() <= near ? stepped : angle;
+  }
+
+  /// Whether every point of [strokes] moved by matrix [m] stays on the page.
+  static bool fitsPage(Iterable<Stroke> strokes, List<double> m, double pageW, double pageH) {
+    for (final s in strokes) {
+      for (final p in s.points) {
+        final x = m[0] * p.x + m[2] * p.y + m[4], y = m[1] * p.x + m[3] * p.y + m[5];
+        if (x < 0 || x > pageW || y < 0 || y > pageH) return false;
+      }
+    }
+    return true;
+  }
 
   static List<double> scaleAbout(Offset anchor, double s) =>
       [s, 0, 0, s, anchor.dx - s * anchor.dx, anchor.dy - s * anchor.dy];

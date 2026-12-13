@@ -1266,10 +1266,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     final String note;
     switch (tap) {
       case FingerTap.undo:
-        note = c.canUndo ? 'Undo' : 'Nothing to undo';
+        note = c.undoNote;
         if (c.canUndo) await c.undo();
       case FingerTap.redo:
-        note = c.canRedo ? 'Redo' : 'Nothing to redo';
+        note = c.redoNote;
         if (c.canRedo) await c.redo();
     }
     if (!mounted) return;
@@ -1430,7 +1430,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           _nativeEnded?.complete();
           _nativeEnded = null;
         }
-        if (_pointer != null && _strokeTool == Tool.pen && _toolKind == 'stylus' && _snap == null) _showNative();
+        final follows =
+            (_strokeTool == Tool.pen && _snap == null) || (_strokeTool == Tool.highlighter && !_straightened);
+        if (_pointer != null && follows && _toolKind == 'stylus') _showNative();
     }
   }
 
@@ -1567,7 +1569,12 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         if (_straightened) {
           _live.replace(Highlighter.straight(_live.points.first, p), const []);
         } else {
-          _live.add(p);
+          // The highlighter uses the Pencil's 240 Hz samples too, so fast marks stay smooth.
+          if (_toolKind == 'stylus' && !_nativeDone && _native.length >= 2) {
+            _showNative();
+          } else {
+            _live.add(p);
+          }
           _held(e.localPosition, p);
         }
       case Tool.eraser:
@@ -1614,7 +1621,17 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         }
         await c.commitStroke(points, tool: kind);
       case Tool.highlighter:
-        await c.commitStroke(_live.take(), tool: kind, highlight: true);
+        var points = _live.take();
+        final native = _native, start = _strokeStart;
+        if (!_straightened && kind == 'stylus' && native.isNotEmpty) {
+          if (!_nativeDone) {
+            final done = _nativeEnded ??= Completer<void>();
+            await done.future.timeout(const Duration(milliseconds: 60), onTimeout: () {});
+          }
+          final hi = _nativePoints(native, start);
+          if (hi != null && hi.length >= points.length) points = hi;
+        }
+        await c.commitStroke(points, tool: kind, highlight: true);
       case Tool.eraser:
         final ids = Set.of(_pendingErase);
         final partial = _partial;
@@ -1672,6 +1689,16 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     final p = t.toPage(e.localPosition);
     final box = selectionBox(c.page, c.selection, null);
     if (box != null) {
+      final knob = SelectionStyle.rotateHandle(t.toScreen(box.left, box.top), t.toScreen(box.right, box.top));
+      if ((knob - e.localPosition).distance <= 22) {
+        final pts = Lasso.pointBounds(c.selectedStrokes)!;
+        setState(() {
+          _drag = _LassoDrag.rotate;
+          _anchor = pts.center;
+          _dragFrom = p;
+        });
+        return;
+      }
       final handle = t.toScreen(box.right, box.bottom);
       if ((handle - e.localPosition).distance <= 22) {
         final pts = Lasso.pointBounds(c.selectedStrokes)!;
@@ -1735,10 +1762,26 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           _dragMatrix = Lasso.scaleAbout(_anchor, sc);
           _selVersion++;
         });
+      case _LassoDrag.rotate:
+        final from = _dragFrom - _anchor, now = p - _anchor;
+        if (now.distance < 4) return;
+        final turn = Lasso.snapTurn(_wrap(math.atan2(now.dy, now.dx) - math.atan2(from.dy, from.dx)));
+        final m = Lasso.rotateAbout(_anchor, turn);
+        // Held where it is if any ink would leave the page.
+        if (!Lasso.fitsPage(c.selectedStrokes, m, Tokens.pageWidth, Tokens.pageHeight)) return;
+        setState(() {
+          _turn = turn;
+          _dragMatrix = m;
+          _selVersion++;
+        });
       case _LassoDrag.none:
         break;
     }
   }
+
+  double _turn = 0; // radians, while the turn handle is dragged
+
+  static double _wrap(double a) => math.atan2(math.sin(a), math.cos(a));
 
   Future<void> _lassoUp() async {
     final drag = _drag, m = _dragMatrix;
@@ -1747,11 +1790,21 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       case _LassoDrag.loop:
         final loop = _loop.value;
         _loop.value = const [];
-        c.select(Lasso.pick(c.page.strokes.values, loop));
+        // A tap (no loop drawn) picks the one stroke under it.
+        final screenPt = 1 / ((_t?.scale ?? 1) * (widget.embedded?.zoom ?? 1));
+        if (loop.isNotEmpty && Lasso.isTap(loop, 10 * screenPt)) {
+          final id = Lasso.hit(c.page.strokes.values, loop.first, 12 * screenPt);
+          c.select(id == null ? const {} : {id});
+        } else {
+          c.select(Lasso.pick(c.page.strokes.values, loop));
+        }
       case _LassoDrag.move:
         if (m != null) await c.moveSelection(Offset(m[4], m[5]));
       case _LassoDrag.resize:
         if (m != null) await c.scaleSelection(_anchor, m[0]);
+      case _LassoDrag.rotate:
+        if (m != null) await c.rotateSelection(_anchor, _turn);
+        _turn = 0;
       case _LassoDrag.none:
         break;
     }
@@ -1966,7 +2019,7 @@ class _TapNote extends StatelessWidget {
 /// Pencil double tap set to "Show colour palette"). It hangs just under its own button. Three colours and three
 /// sizes for the pen; mode and three sizes for the eraser. Every choice is a 44 point target
 /// and is named for VoiceOver.
-enum _LassoDrag { none, loop, move, resize }
+enum _LassoDrag { none, loop, move, resize, rotate }
 
 /// Actions for the lasso selection, floating just above it (or below when there is no room).
 class _SelectionActions extends StatelessWidget {
@@ -1979,7 +2032,8 @@ class _SelectionActions extends StatelessWidget {
       {required NotebookController controller, required Rect box, required PageTransform t, required Size view}) {
     final top = t.toScreen(box.left, box.top), bottom = t.toScreen(box.right, box.bottom);
     final left = ((top.dx + bottom.dx) / 2 - width / 2).clamp(8.0, math.max(8.0, view.width - width - 8)).toDouble();
-    var y = top.dy - height - 10;
+    // Above the turn handle, or below the box when there is no room above.
+    var y = top.dy - height - 10 - SelectionStyle.rotateReach - SelectionStyle.handleRadius;
     if (y < 8) y = math.min(bottom.dy + 10, view.height - height - 8);
     return Positioned(left: left, top: y, child: _SelectionActions(controller: controller));
   }
@@ -1988,6 +2042,10 @@ class _SelectionActions extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = controller;
     final label = CupertinoColors.label.resolveFrom(context);
+    // Highlighter alone gets highlighter colours; any ink gets pen colours (marks keep theirs).
+    final marks = c.selectionIsHighlight;
+    final hexes = marks ? Tokens.highlightColorHex : Tokens.penColorHex;
+    final names = marks ? Tokens.highlightColorNames : Tokens.penColorNames;
     Widget action(String name, IconData icon, Future<void> Function() run) => Semantics(
           button: true,
           label: name,
@@ -2015,13 +2073,13 @@ class _SelectionActions extends StatelessWidget {
         ),
         action('Duplicate', CupertinoIcons.plus_square_on_square, c.duplicateSelection),
         action('Delete', CupertinoIcons.trash, c.deleteSelection),
-        for (var i = 0; i < Tokens.penColorHex.length; i++)
+        for (var i = 0; i < hexes.length; i++)
           Semantics(
             button: true,
-            label: 'Make ${Tokens.penColorNames[i]}',
+            label: 'Make ${names[i]}',
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () => c.recolorSelection(Tokens.penColorHex[i]),
+              onTap: () => c.recolorSelection(hexes[i]),
               child: SizedBox(
                 width: 36,
                 height: Tokens.minTarget,
@@ -2029,7 +2087,7 @@ class _SelectionActions extends StatelessWidget {
                   child: Container(
                     width: 20,
                     height: 20,
-                    decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(Tokens.penColorHex[i])),
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(hexes[i])),
                   ),
                 ),
               ),
