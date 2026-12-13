@@ -19,6 +19,7 @@ dependencies:
     path: ../../packages/universal_ink
   handwriting_renderer:
     path: ../../packages/handwriting_renderer
+  image_picker: ^1.2.4
 
 dev_dependencies:
   flutter_test:

@@ -37,6 +37,8 @@ import 'page_nav.dart';
 import 'page_painters.dart';
 import 'page_zoom.dart';
 import 'paper.dart';
+import 'photo_picker.dart';
+import 'photos.dart';
 import 'pencil_input.dart';
 import 'shape_snap.dart';
 import 'text_boxes.dart';
@@ -61,6 +63,7 @@ class NotebookScreen extends StatefulWidget {
     this.reviewBank,
     this.pages,
     this.pdfImporter,
+    this.photoPicker,
   })  : _controller = controller,
         document = null,
         tutorForPage = null,
@@ -75,6 +78,7 @@ class NotebookScreen extends StatefulWidget {
     this.reviewQueue,
     this.reviewBank,
     this.pdfImporter,
+    this.photoPicker,
   })  : _controller = null,
         tutor = null,
         pages = null;
@@ -94,6 +98,9 @@ class NotebookScreen extends StatefulWidget {
   final ReviewQueueController? reviewQueue;
   final ReviewBank? reviewBank;
   final PdfImporter? pdfImporter;
+
+  /// Photos from the library or camera; the iPad's own picker when null on iOS.
+  final PhotoPicker? photoPicker;
 
   @override
   State<NotebookScreen> createState() => _NotebookScreenState();
@@ -431,6 +438,36 @@ class _NotebookScreenState extends State<NotebookScreen> {
     }
   }
 
+  PhotoPicker? get _photoPicker => widget.photoPicker ?? (Platform.isIOS ? DevicePhotoPicker() : null);
+
+  /// A photo from the library or the camera, placed in the middle of what is on screen and
+  /// picked with the lasso so it can be moved, resized or cropped straight away.
+  Future<void> _insertPhoto({required bool camera}) async {
+    final picker = _photoPicker;
+    if (picker == null) return;
+    c.closeOptions();
+    final page = c;
+    final doc = widget.document;
+    try {
+      final bytes = await picker.pick(camera: camera);
+      if (bytes == null || !mounted) return;
+      final area = doc == null ? null : _docCanvasController.visiblePageRect(doc.pages.indexOf(page));
+      await page.insertPhoto(bytes, area: area);
+    } on Object {
+      if (!mounted) return;
+      await showCupertinoDialog<void>(
+        context: context,
+        builder: (d) => CupertinoAlertDialog(
+          title: Text(camera ? 'Camera Not Available' : 'Photo Could Not Be Added'),
+          content: Text(camera
+              ? 'Allow camera access for this app in Settings, then try again.'
+              : 'Allow photo access for this app in Settings, or choose another photo.'),
+          actions: [CupertinoDialogAction(onPressed: () => Navigator.pop(d), child: const Text('OK'))],
+        ),
+      );
+    }
+  }
+
   /// Every page at a glance: open, reorder, duplicate, delete (with Undo) or add.
   Future<void> _openPages() async {
     final doc = widget.document;
@@ -522,6 +559,22 @@ class _NotebookScreenState extends State<NotebookScreen> {
             },
             child: const Text('Paper'),
           ),
+          if (_photoPicker != null) ...[
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.pop(ctx);
+                unawaited(_insertPhoto(camera: false));
+              },
+              child: const Text('Insert Photo'),
+            ),
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.pop(ctx);
+                unawaited(_insertPhoto(camera: true));
+              },
+              child: const Text('Take Photo'),
+            ),
+          ],
           CupertinoActionSheetAction(
             onPressed: () {
               c.fingerDraws = !c.fingerDraws;
@@ -1188,6 +1241,13 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   List<double>? _dragMatrix;
   int _selVersion = 0;
   String _toolKind = 'stylus';
+  // A picked photo being moved, resized or cropped: how it looks now, before it is saved.
+  PagePhoto? _photoLive;
+  PhotoHandle _photoGrab = PhotoHandle.none;
+  Offset _photoFrom = Offset.zero; // page units
+
+  /// One screen point, in page units, at the zoom the page is shown.
+  double get _screenPt => 1 / ((_t?.scale ?? 1) * (widget.embedded?.zoom ?? 1));
 
   // Full-rate Pencil samples from iOS (pencil_input.dart) for the stroke in progress.
   StreamSubscription<PencilEvent>? _pencilSub;
@@ -1893,6 +1953,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     setState(() {
       _drag = _LassoDrag.none;
       _dragMatrix = null;
+      _photoLive = null;
+      _photoGrab = PhotoHandle.none;
       _selVersion++;
     });
   }
@@ -1901,6 +1963,20 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
 
   void _lassoDown(PointerEvent e, PageTransform t) {
     final p = t.toPage(e.localPosition);
+    final picked = c.selectedPhoto == null ? null : c.photos.byId(c.selectedPhoto!);
+    if (picked != null) {
+      final grab = PhotoGeometry.handleAt(picked.frame, p, 22 * _screenPt, cropping: c.croppingPhoto);
+      if (grab != PhotoHandle.none) {
+        if (grab == PhotoHandle.inside) _startGuides();
+        setState(() {
+          _drag = _LassoDrag.photo;
+          _photoGrab = grab;
+          _photoFrom = p;
+          _photoLive = picked;
+        });
+        return;
+      }
+    }
     final box = selectionBox(c.page, c.selection, null);
     if (box != null) {
       final knob = SelectionStyle.rotateHandle(t.toScreen(box.left, box.top), t.toScreen(box.right, box.top));
@@ -1976,6 +2052,29 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           _dragMatrix = Lasso.scaleAbout(_anchor, sc);
           _selVersion++;
         });
+      case _LassoDrag.photo:
+        final base = c.selectedPhoto == null ? null : c.photos.byId(c.selectedPhoto!);
+        if (base == null) return;
+        const page = Rect.fromLTWH(0, 0, Tokens.pageWidth, Tokens.pageHeight);
+        final PagePhoto next;
+        switch (_photoGrab) {
+          case PhotoHandle.inside:
+            var frame = PhotoGeometry.move(base.frame, p - _photoFrom, page);
+            final targets = _targets;
+            if (targets != null) {
+              final a = targets.box(frame, _alignTol);
+              _showGuides(a);
+              frame = PhotoGeometry.move(base.frame, frame.topLeft - base.frame.topLeft + a.delta, page);
+            }
+            next = base.copyWith(frame: frame);
+          case PhotoHandle.topLeft || PhotoHandle.topRight || PhotoHandle.bottomRight || PhotoHandle.bottomLeft:
+            next = base.copyWith(frame: PhotoGeometry.resize(base.frame, _photoGrab, p, page));
+          case PhotoHandle.left || PhotoHandle.top || PhotoHandle.right || PhotoHandle.bottom:
+            next = PhotoGeometry.crop(base, _photoGrab, p, page);
+          case PhotoHandle.none:
+            return;
+        }
+        setState(() => _photoLive = next);
       case _LassoDrag.rotate:
         final from = _dragFrom - _anchor, now = p - _anchor;
         if (now.distance < 4) return;
@@ -2004,11 +2103,16 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       case _LassoDrag.loop:
         final loop = _loop.value;
         _loop.value = const [];
-        // A tap (no loop drawn) picks the one stroke under it.
-        final screenPt = 1 / ((_t?.scale ?? 1) * (widget.embedded?.zoom ?? 1));
+        // A tap (no loop drawn) picks the one stroke under it, or else the photo under it.
+        final screenPt = _screenPt;
         if (loop.isNotEmpty && Lasso.isTap(loop, 10 * screenPt)) {
           final id = Lasso.hit(c.page.strokes.values, loop.first, 12 * screenPt);
-          c.select(id == null ? const {} : {id});
+          final photo = id == null ? PhotoGeometry.hit(c.photos.photos, loop.first) : null;
+          if (photo != null) {
+            c.selectPhoto(photo);
+          } else {
+            c.select(id == null ? const {} : {id});
+          }
         } else {
           c.select(Lasso.pick(c.page.strokes.values, loop));
         }
@@ -2019,6 +2123,11 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       case _LassoDrag.rotate:
         if (m != null) await c.rotateSelection(_anchor, _turn);
         _turn = 0;
+      case _LassoDrag.photo:
+        final live = _photoLive;
+        if (live != null && live != c.photos.byId(live.id)) await c.putPhoto(live);
+        _photoLive = null;
+        _photoGrab = PhotoHandle.none;
       case _LassoDrag.none:
         break;
     }
@@ -2095,6 +2204,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       }
       final selected = c.selection;
       final box = selectionBox(c.page, selected, _dragMatrix);
+      final pickedId = c.tool == Tool.lasso ? c.selectedPhoto : null;
+      final picked = pickedId == null ? null : (_photoLive ?? c.photos.byId(pickedId));
       final region = c.questionRegion;
       return Semantics(
         label: 'Notebook page. ${c.page.strokes.length} strokes. ${c.lines.liveLines().length} lines.',
@@ -2128,6 +2239,12 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                         selection: selected,
                         selectionMatrix: _dragMatrix,
                         selectionVersion: _selVersion + c.revision,
+                        photos: [
+                          for (final ph in c.photos.photos) ph.id == _photoLive?.id ? _photoLive! : ph,
+                        ],
+                        photoImage: c.photos.image,
+                        photoVersion: Object.hash(c.photos.version, c.photos.loaded, _photoLive),
+                        cropping: picked != null && c.croppingPhoto ? picked.id : null,
                       ),
                     ),
                   ),
@@ -2151,6 +2268,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                   ),
                   if (_editing != null) _editor(_editing!, fitted),
                   if (c.tool == Tool.lasso) IgnorePointer(child: CustomPaint(painter: LassoLoopPainter(_loop))),
+                  if (picked != null)
+                    IgnorePointer(
+                        child: CustomPaint(
+                            painter: PhotoSelectionPainter(frame: picked.frame, cropping: c.croppingPhoto))),
                   IgnorePointer(
                       child: CustomPaint(
                           painter: SnapPulsePainter(_pulse, CupertinoColors.systemBlue.resolveFrom(context)))),
@@ -2167,6 +2288,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
               ),
               if (box != null && _drag == _LassoDrag.none && c.tool == Tool.lasso)
                 _SelectionActions.positioned(controller: c, box: box, t: t, view: size),
+              if (picked != null && _drag == _LassoDrag.none)
+                _PhotoActions.positioned(controller: c, frame: picked.frame, t: t, view: size),
               // Brief confirmation of a two- or three-finger tap.
               if (widget.embedded == null)
                 Positioned(
@@ -2269,11 +2392,64 @@ class _TapNote extends StatelessWidget {
   }
 }
 
+/// Actions for a picked photo: crop it (then Done), or delete it.
+class _PhotoActions extends StatelessWidget {
+  const _PhotoActions({required this.controller});
+  final NotebookController controller;
+
+  static const double width = 200, height = 52;
+
+  static Widget positioned(
+      {required NotebookController controller, required Rect frame, required PageTransform t, required Size view}) {
+    final top = t.toScreen(frame.left, frame.top), bottom = t.toScreen(frame.right, frame.bottom);
+    final left = ((top.dx + bottom.dx) / 2 - width / 2).clamp(8.0, math.max(8.0, view.width - width - 8)).toDouble();
+    // Above the photo's handles, or below it when there is no room above.
+    var y = top.dy - height - 10 - SelectionStyle.handleRadius;
+    if (y < 8) y = math.min(bottom.dy + 10 + SelectionStyle.handleRadius, view.height - height - 8);
+    return Positioned(left: left, top: y, child: _PhotoActions(controller: controller));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final label = CupertinoColors.label.resolveFrom(context);
+    final blue = CupertinoColors.systemBlue.resolveFrom(context);
+    return Container(
+      height: height,
+      decoration: BoxDecoration(
+        color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 4))],
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        CupertinoButton(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+          onPressed: () => c.setCropping(!c.croppingPhoto),
+          child: Text(c.croppingPhoto ? 'Done' : 'Crop',
+              style: TextStyle(color: blue, fontWeight: c.croppingPhoto ? FontWeight.w600 : FontWeight.w400)),
+        ),
+        Semantics(
+          button: true,
+          label: 'Delete Photo',
+          child: CupertinoButton(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+            onPressed: c.deleteSelectedPhoto,
+            child: ExcludeSemantics(child: Icon(CupertinoIcons.trash, color: label, size: 22)),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
 /// Options for the active pen, highlighter or eraser, opened by tapping it again (or by a
 /// Pencil double tap set to "Show colour palette"). It hangs just under its own button. Three colours and three
 /// sizes for the pen; mode and three sizes for the eraser. Every choice is a 44 point target
 /// and is named for VoiceOver.
-enum _LassoDrag { none, loop, move, resize, rotate }
+enum _LassoDrag { none, loop, move, resize, rotate, photo }
 
 /// Actions for the lasso selection, floating just above it (or below when there is no room).
 class _SelectionActions extends StatelessWidget {

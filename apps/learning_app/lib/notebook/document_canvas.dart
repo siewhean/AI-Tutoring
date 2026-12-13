@@ -5,6 +5,9 @@ class DocumentCanvasController {
   _DocumentCanvasState? _state;
 
   void scrollToPage(int index) => _state?.scrollToPage(index);
+
+  /// The part of page [index] that is on screen, in page units (may reach past the page).
+  Rect? visiblePageRect(int index) => _state?.visiblePageRect(index);
 }
 
 /// All the pages of a notebook in one continuous vertical scroll.
@@ -124,6 +127,14 @@ class _DocumentCanvasState extends State<DocumentCanvas> with SingleTickerProvid
     if (_viewSize.isEmpty) return;
     final mid = _pageIndexAtScreenY(_viewSize.height / 2);
     if (mid != doc.activePageIndex) doc.setActivePage(mid);
+  }
+
+  Rect? visiblePageRect(int i) {
+    if (_viewSize.isEmpty) return null;
+    final s = _fittedBase.scale, z = _view.zoom, pan = _view.pan;
+    final fx = _fittedBase.offset.dx, fy = _fittedBase.offset.dy + i * _pitch;
+    Offset toPage(Offset at) => Offset(((at.dx - pan.dx) / z - fx) / s, ((at.dy - pan.dy) / z - fy) / s);
+    return Rect.fromPoints(toPage(Offset.zero), toPage(Offset(_viewSize.width, _viewSize.height)));
   }
 
   void scrollToPage(int index) {

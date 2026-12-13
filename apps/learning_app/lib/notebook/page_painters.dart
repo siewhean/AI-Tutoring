@@ -10,6 +10,7 @@ import '../design/tokens.dart';
 import 'align_guides.dart';
 import 'highlighter.dart';
 import 'paper.dart';
+import 'photos.dart';
 import 'stroke_outline.dart';
 
 /// Maps page units to widget pixels: the page is scaled to fit and centred.
@@ -97,6 +98,10 @@ class CommittedInkPainter extends CustomPainter {
     this.showTutorInk = true,
     this.backgroundImage,
     this.backgroundVersion = 0,
+    this.photos = const [],
+    this.photoImage,
+    this.photoVersion = 0,
+    this.cropping,
   });
 
   final PageLog page;
@@ -114,6 +119,14 @@ class CommittedInkPainter extends CustomPainter {
   final bool showTutorInk;
   final ui.Image? backgroundImage;
   final int backgroundVersion;
+
+  /// Photos, under all ink, oldest first; [photoImage] gives each one's decoded picture.
+  /// [photoVersion] bumps whenever they or a move in progress change. The photo being
+  /// [cropping] also shows the rest of its picture, faint, so the student sees what is cut.
+  final List<PagePhoto> photos;
+  final ui.Image? Function(String id)? photoImage;
+  final int photoVersion;
+  final String? cropping;
 
   /// Lasso-selected strokes, drawn inside a dashed box; [selectionMatrix] is a move or resize
   /// in progress, shown before it is committed.
@@ -145,6 +158,9 @@ class CommittedInkPainter extends CustomPainter {
           Paint()..filterQuality = FilterQuality.medium,
         );
       }
+    }
+    for (final ph in photos) {
+      _paintPhoto(canvas, t, ph);
     }
     // Highlighter marks first, so the ink sits on top of them. Marks of one colour share a
     // layer that is made see-through once, so where they overlap the colour does not build up.
@@ -230,7 +246,76 @@ class CommittedInkPainter extends CustomPainter {
       old.region != region ||
       old.selectionVersion != selectionVersion ||
       old.showTutorInk != showTutorInk ||
-      old.backgroundVersion != backgroundVersion;
+      old.backgroundVersion != backgroundVersion ||
+      old.photoVersion != photoVersion ||
+      old.cropping != cropping;
+
+  void _paintPhoto(Canvas canvas, PageTransform t, PagePhoto ph) {
+    Rect screen(Rect r) => Rect.fromPoints(t.toScreen(r.left, r.top), t.toScreen(r.right, r.bottom));
+    final dst = screen(ph.frame);
+    final img = photoImage?.call(ph.id);
+    if (img == null) {
+      // Still loading, or the picture is missing: a quiet placeholder of the right size.
+      canvas.drawRect(dst, Paint()..color = const Color(0x14000000));
+      return;
+    }
+    final w = img.width.toDouble(), h = img.height.toDouble();
+    final paint = Paint()..filterQuality = FilterQuality.medium;
+    if (cropping == ph.id) {
+      canvas.drawImageRect(
+          img,
+          Rect.fromLTWH(0, 0, w, h),
+          screen(ph.uncropped),
+          Paint()
+            ..filterQuality = FilterQuality.low
+            ..color = const Color(0x40000000));
+    }
+    final src = Rect.fromLTRB(ph.crop.left * w, ph.crop.top * h, ph.crop.right * w, ph.crop.bottom * h);
+    canvas.drawImageRect(img, src, dst, paint);
+  }
+}
+
+/// The frame and handles of a selected photo: round corners to resize, or, while cropping,
+/// bars on each edge.
+class PhotoSelectionPainter extends CustomPainter {
+  PhotoSelectionPainter({required this.frame, required this.cropping});
+  final Rect frame; // page units
+  final bool cropping;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = PageTransform.fit(size);
+    final r = Rect.fromPoints(t.toScreen(frame.left, frame.top), t.toScreen(frame.right, frame.bottom));
+    final line = Paint()
+      ..color = SelectionStyle.color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    final fill = Paint()..color = const Color(0xFFFFFFFF);
+    canvas.drawRect(r, line);
+    if (cropping) {
+      const half = 14.0, thick = 5.0;
+      for (final (c, across) in [
+        (r.centerLeft, false),
+        (r.centerRight, false),
+        (r.topCenter, true),
+        (r.bottomCenter, true)
+      ]) {
+        final bar = across
+            ? Rect.fromCenter(center: c, width: half * 2, height: thick)
+            : Rect.fromCenter(center: c, width: thick, height: half * 2);
+        final rr = RRect.fromRectAndRadius(bar, const Radius.circular(2.5));
+        canvas.drawRRect(rr, Paint()..color = SelectionStyle.color);
+      }
+      return;
+    }
+    for (final c in [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft]) {
+      canvas.drawCircle(c, SelectionStyle.handleRadius, fill);
+      canvas.drawCircle(c, SelectionStyle.handleRadius, line);
+    }
+  }
+
+  @override
+  bool shouldRepaint(PhotoSelectionPainter old) => old.frame != frame || old.cropping != cropping;
 }
 
 /// Only the stroke being drawn right now. Repaints on every pointer move, alone.

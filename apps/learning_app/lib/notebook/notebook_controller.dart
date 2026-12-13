@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'dart:math';
-import 'dart:ui' show Offset;
+import 'dart:ui' show Offset, Rect;
 import 'dart:ui' as ui show Codec, FrameInfo, Image, instantiateImageCodec;
 
 import 'package:flutter/foundation.dart';
@@ -10,7 +10,9 @@ import '../ai_writing/ink_stage.dart';
 import '../design/tokens.dart';
 import 'eraser.dart';
 import 'lasso.dart';
+import 'item_layer.dart';
 import 'paper.dart';
+import 'photos.dart';
 import 'text_layer.dart';
 import 'pencil_input.dart';
 
@@ -23,13 +25,14 @@ enum Tool { pen, highlighter, eraser, lasso, text }
 /// through [SemanticNotebook.apply], so the rules in packages/universal_ink
 /// (rising revision, no reused IDs, AI never touching student ink) always hold.
 class NotebookController extends ChangeNotifier {
-  NotebookController._(this.notebook, this.text, [this._bgFile]);
+  NotebookController._(this.notebook, this.text, this.photos, [this._bgFile]);
 
   static Future<NotebookController> open(File file, {String pageId = 'p1'}) async {
     final nb = await SemanticNotebook.open(file, pageId: pageId, width: Tokens.pageWidth, height: Tokens.pageHeight);
     final bgFile = File('${OpStore.basePath(file)}.bg.png');
     final text = await TextLayer.open(File('${OpStore.basePath(file)}.text.json'));
-    final c = NotebookController._(nb, text, bgFile);
+    final photos = await PhotoLayer.open(OpStore.basePath(file));
+    final c = NotebookController._(nb, text, photos, bgFile);
     await c._loadBackgroundFromDisk();
     return c;
   }
@@ -39,6 +42,9 @@ class NotebookController extends ChangeNotifier {
   /// Typed notes on this page, saved beside the ink. Undo and Redo take back text and ink
   /// steps in the order they happened.
   final TextLayer text;
+
+  /// Photos on this page, under the ink. Undo and Redo take them back in turn with the rest.
+  final PhotoLayer photos;
   final File? _bgFile;
   ui.Image? backgroundImage;
   int backgroundVersion = 0;
@@ -202,7 +208,9 @@ class NotebookController extends ChangeNotifier {
     _opSeq[op.opId] = ++_seq;
     if (payload is! Undo && payload is! Redo) {
       _fresh = _seq;
-      text.clearRedo(); // a new step ends what Redo could bring back
+      for (final (layer, _) in _sides) {
+        layer.clearRedo(); // a new step ends what Redo could bring back
+      }
     }
     final words = switch (payload) {
       Undo(:final targetOpId) || Redo(:final targetOpId) => _opLabel[targetOpId],
@@ -322,8 +330,11 @@ class NotebookController extends ChangeNotifier {
     }
   }
 
-  bool get canUndo => page.undoCandidate(InkAuthor.student) != null || text.undoSeq != null;
-  bool get canRedo => _inkRedo != null || text.redoSeq != null;
+  bool get canUndo => page.undoCandidate(InkAuthor.student) != null || _sides.any((s) => s.$1.undoSeq != null);
+  bool get canRedo => _inkRedo != null || _sides.any((s) => s.$1.redoSeq != null);
+
+  /// What sits beside the ink, each with the word its Undo note uses.
+  List<(ItemLayer<Object>, String)> get _sides => [(text, 'Typing'), (photos, 'Photo')];
 
   /// The ink Redo would bring back, unless a newer step (such as typing) came after it.
   String? get _inkRedo {
@@ -331,40 +342,47 @@ class NotebookController extends ChangeNotifier {
     return t == null || (_opSeq[t] ?? 0) < _fresh ? null : t;
   }
 
-  /// Whether Undo takes back typing (newer than the ink it would otherwise undo).
-  bool get _undoesText {
-    final textSeq = text.undoSeq;
-    if (textSeq == null) return false;
-    final t = page.undoCandidate(InkAuthor.student);
-    return t == null || textSeq > (_opSeq[t] ?? 0);
+  /// The layer whose step Undo takes back, when it is newer than the ink it would otherwise
+  /// undo; null to undo ink.
+  (ItemLayer<Object>, String)? get _undoSide => _newest(page.undoCandidate(InkAuthor.student), (l) => l.undoSeq);
+
+  /// The layer whose step Redo brings back, when it was undone after the ink; null for ink.
+  (ItemLayer<Object>, String)? get _redoSide => _newest(_inkRedo, (l) => l.redoSeq);
+
+  (ItemLayer<Object>, String)? _newest(String? inkOp, int? Function(ItemLayer<Object>) seqOf) {
+    var best = inkOp == null ? 0 : (_opSeq[inkOp] ?? 0);
+    (ItemLayer<Object>, String)? pick;
+    for (final side in _sides) {
+      final q = seqOf(side.$1);
+      if (q != null && q > best) {
+        best = q;
+        pick = side;
+      }
+    }
+    return pick;
   }
 
-  /// Whether Redo brings back typing (undone after the ink it would otherwise redo).
-  bool get _redoesText {
-    final textSeq = text.redoSeq;
-    if (textSeq == null) return false;
-    final t = _inkRedo;
-    return t == null || textSeq > (_opSeq[t] ?? 0);
+  Future<void> _sideStep(Future<void> Function(int seq) step) async {
+    _fresh = ++_seq;
+    await step(_seq);
+    onStudentEdit?.call(page.revision, false);
+    notifyListeners();
   }
 
   /// Adds, changes or (with empty text) removes a typed note. One undo step.
-  Future<void> putText(TextBox box) async {
-    _fresh = ++_seq;
-    await text.put(box, _seq);
-    onStudentEdit?.call(page.revision, false);
-    notifyListeners();
-  }
+  Future<void> putText(TextBox box) => _sideStep((seq) => text.put(box, seq));
 
-  Future<void> removeText(String id) async {
-    _fresh = ++_seq;
-    await text.remove(id, _seq);
-    onStudentEdit?.call(page.revision, false);
-    notifyListeners();
-  }
+  Future<void> removeText(String id) => _sideStep((seq) => text.remove(id, seq));
+
+  /// Saves a photo that was moved, resized or cropped. One undo step.
+  Future<void> putPhoto(PagePhoto photo) => _sideStep((seq) => photos.putItem(photo, seq));
+
+  Future<void> removePhoto(String id) => _sideStep((seq) => photos.remove(id, seq));
 
   /// The note a two-finger tap shows before undoing: "Undo Erase", or "Nothing to undo".
   String get undoNote {
-    if (_undoesText) return 'Undo Typing';
+    final side = _undoSide;
+    if (side != null) return 'Undo ${side.$2}';
     final t = page.undoCandidate(InkAuthor.student);
     if (t == null) return 'Nothing to undo';
     final words = _opLabel[t];
@@ -373,7 +391,8 @@ class NotebookController extends ChangeNotifier {
 
   /// The note a three-finger tap shows before redoing: "Redo Move", or "Nothing to redo".
   String get redoNote {
-    if (_redoesText) return 'Redo Typing';
+    final side = _redoSide;
+    if (side != null) return 'Redo ${side.$2}';
     final t = _inkRedo;
     if (t == null) return 'Nothing to redo';
     final words = _opLabel[t];
@@ -381,8 +400,9 @@ class NotebookController extends ChangeNotifier {
   }
 
   Future<void> undo() async {
-    if (_undoesText) {
-      await text.undo(++_seq);
+    final side = _undoSide;
+    if (side != null) {
+      await side.$1.undo(++_seq);
       notifyListeners();
       return;
     }
@@ -396,8 +416,9 @@ class NotebookController extends ChangeNotifier {
   }
 
   Future<void> redo() async {
-    if (_redoesText) {
-      await text.redo(++_seq);
+    final side = _redoSide;
+    if (side != null) {
+      await side.$1.redo(++_seq);
       notifyListeners();
       return;
     }
@@ -545,13 +566,59 @@ class NotebookController extends ChangeNotifier {
 
   void select(Set<String> ids) {
     _selection = Set.of(ids);
+    selectedPhoto = null;
+    croppingPhoto = false;
     notifyListeners();
   }
 
   void clearSelection() {
-    if (_selection.isEmpty) return;
+    if (_selection.isEmpty && selectedPhoto == null) return;
     _selection = {};
+    selectedPhoto = null;
+    croppingPhoto = false;
     notifyListeners();
+  }
+
+  /// The photo the lasso has picked (a tap on it), if any, and whether its edges are being
+  /// cropped rather than its corners resizing it.
+  String? selectedPhoto;
+  bool croppingPhoto = false;
+
+  void selectPhoto(String? id) {
+    _selection = {};
+    selectedPhoto = id;
+    croppingPhoto = false;
+    notifyListeners();
+  }
+
+  void setCropping(bool on) {
+    if (selectedPhoto == null || croppingPhoto == on) return;
+    croppingPhoto = on;
+    notifyListeners();
+  }
+
+  /// Puts the picture in [bytes] on the page, as large as fits in [area] (page units; the
+  /// part of the page in view), and picks it with the lasso so it can be moved straight away.
+  Future<PagePhoto> insertPhoto(Uint8List bytes, {Rect? area}) async {
+    final img = await PhotoLayer.decode(bytes);
+    const page = Rect.fromLTWH(0, 0, Tokens.pageWidth, Tokens.pageHeight);
+    final room = area?.intersect(page);
+    final frame =
+        PhotoGeometry.place(img.width.toDouble(), img.height.toDouble(), room == null || room.isEmpty ? page : room);
+    final photo = PagePhoto(id: newId('ph'), frame: frame);
+    await _sideStep((seq) => photos.add(photo, bytes, seq, image: img));
+    setTool(Tool.lasso);
+    selectPhoto(photo.id);
+    return photo;
+  }
+
+  Future<void> deleteSelectedPhoto() async {
+    final id = selectedPhoto;
+    if (id == null) return;
+    selectedPhoto = null;
+    croppingPhoto = false;
+    notifyListeners(); // the handles go at once, before the save
+    await removePhoto(id);
   }
 
   /// Moves the selection by [delta] page units, kept inside the page. One undo step.
@@ -700,7 +767,11 @@ class NotebookController extends ChangeNotifier {
 
   void setTool(Tool t) {
     if (t == tool) return;
-    if (t != Tool.lasso) _selection = {};
+    if (t != Tool.lasso) {
+      _selection = {};
+      selectedPhoto = null;
+      croppingPhoto = false;
+    }
     previousTool = tool;
     tool = t;
     notifyListeners();
@@ -761,6 +832,7 @@ class NotebookController extends ChangeNotifier {
     backgroundImage = null;
     stage.removeListener(notifyListeners);
     stage.dispose();
+    photos.dispose();
     super.dispose();
   }
 }

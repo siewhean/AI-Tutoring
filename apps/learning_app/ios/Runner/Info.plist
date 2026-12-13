@@ -33,6 +33,10 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Lets you put a photo, such as a worksheet or a diagram, on a notebook page.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Lets you take a photo, such as of a worksheet, and put it on a notebook page.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connects to your local tutor server on this Wi-Fi network.</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
