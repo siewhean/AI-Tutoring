@@ -49,6 +49,43 @@ void main() {
     await reopened.close();
   });
 
+  test('loose pages written after the library existed become a notebook, never lost', () async {
+    // Celeste's iPad, 13 Dec: an earlier build made the library (nb-default/p1), then an
+    // older build saved today's page as a loose notebooks/p1.jsonl.
+    final root = Directory('${tmp.path}/notebooks')..createSync(recursive: true);
+    await NotebookLibraryStore.open(tmp);
+    File('${root.path}/nb-default/p1.jsonl').writeAsStringSync('{"older":true}\n');
+    File('${root.path}/p1.jsonl').writeAsStringSync('{"today":true}\n');
+    File('${root.path}/p1.bg.png').writeAsBytesSync([1, 2, 3]);
+
+    final store = await NotebookLibraryStore.open(tmp);
+    expect(store.notebooks, hasLength(2));
+    final recovered = store.notebooks.first;
+    expect(recovered.title, NotebookLibraryStore.recoveredTitle);
+    expect(recovered.pageIds, ['p1']);
+    expect(store.pageFile(recovered.id, 'p1').readAsStringSync(), '{"today":true}\n');
+    expect(File('${root.path}/${recovered.id}/p1.bg.png').readAsBytesSync(), [1, 2, 3]);
+    expect(store.pageFile('nb-default', 'p1').readAsStringSync(), '{"older":true}\n');
+    expect(File('${root.path}/p1.jsonl').existsSync(), isFalse);
+
+    // Opening again finds nothing loose and keeps both notebooks.
+    final again = await NotebookLibraryStore.open(tmp);
+    expect([for (final nb in again.notebooks) nb.id], [recovered.id, 'nb-default']);
+  });
+
+  test('a lost index never lets loose pages overwrite an old notebook folder', () async {
+    final root = Directory('${tmp.path}/notebooks')..createSync(recursive: true);
+    Directory('${root.path}/nb-default').createSync();
+    File('${root.path}/nb-default/p1.jsonl').writeAsStringSync('{"older":true}\n');
+    File('${root.path}/p1.jsonl').writeAsStringSync('{"today":true}\n');
+
+    final store = await NotebookLibraryStore.open(tmp);
+    final nb = store.notebooks.single;
+    expect(nb.id, isNot('nb-default'));
+    expect(store.pageFile(nb.id, 'p1').readAsStringSync(), '{"today":true}\n');
+    expect(store.pageFile('nb-default', 'p1').readAsStringSync(), '{"older":true}\n');
+  });
+
   test('create, rename, addPage, and delete notebooks persist on disk', () async {
     final store = await NotebookLibraryStore.open(tmp);
     final created = await store.createNotebook(title: 'Quadratics');

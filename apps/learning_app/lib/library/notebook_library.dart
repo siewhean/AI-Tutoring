@@ -111,10 +111,31 @@ class NotebookLibraryStore extends ChangeNotifier {
       return store;
     }
 
-    return NotebookLibraryStore._(root, notebooks, now);
+    // Pages written by an older build after the library existed (it still saved flat
+    // p*.jsonl files) are never dropped: they become a notebook of their own.
+    final recovered =
+        await _migrateLegacyPages(root, now(), id: _freeId(root, notebooks, now()), title: recoveredTitle);
+    final store = NotebookLibraryStore._(root, recovered == null ? notebooks : [recovered, ...notebooks], now);
+    if (recovered != null) await store._save();
+    return store;
   }
 
-  static Future<NotebookMeta?> _migrateLegacyPages(Directory root, DateTime ts) async {
+  /// The title of a notebook made from loose pages found after the library existed.
+  static const String recoveredTitle = 'Recovered pages';
+
+  static String _freeId(Directory root, List<NotebookMeta> notebooks, DateTime ts) {
+    final base = 'nb-recovered-${ts.microsecondsSinceEpoch.toRadixString(36)}';
+    var id = base;
+    for (var i = 2; notebooks.any((nb) => nb.id == id) || Directory('${root.path}/$id').existsSync(); i++) {
+      id = '$base-$i';
+    }
+    return id;
+  }
+
+  /// Moves loose `p*.jsonl` pages (and their regions and backgrounds) in [root] into a new
+  /// notebook folder [id]. Returns null when there are none. Never overwrites a file.
+  static Future<NotebookMeta?> _migrateLegacyPages(Directory root, DateTime ts,
+      {String id = 'nb-default', String title = 'Linear Equations'}) async {
     final legacy = <int, File>{};
     final rx = RegExp(r'^p(\d+)\.jsonl$');
     await for (final entity in root.list()) {
@@ -126,8 +147,12 @@ class NotebookLibraryStore extends ChangeNotifier {
       }
     }
     if (legacy.isEmpty) return null;
+    // A folder left from an earlier library (its index lost) is never written into.
+    if (id == 'nb-default' && await _hasPages(Directory('${root.path}/nb-default'))) {
+      id = _freeId(root, const [], ts);
+    }
 
-    final targetDir = await Directory('${root.path}/nb-default').create(recursive: true);
+    final targetDir = await Directory('${root.path}/$id').create(recursive: true);
     final sortedNums = legacy.keys.toList()..sort();
     final pageIds = <String>[];
     for (final n in sortedNums) {
@@ -139,13 +164,21 @@ class NotebookLibraryStore extends ChangeNotifier {
     }
 
     return NotebookMeta(
-      id: 'nb-default',
-      title: 'Linear Equations',
+      id: id,
+      title: title,
       coverColorHex: Tokens.notebookCoverHex.first,
       pageIds: pageIds,
       createdAt: ts,
       updatedAt: ts,
     );
+  }
+
+  static Future<bool> _hasPages(Directory dir) async {
+    if (!await dir.exists()) return false;
+    await for (final e in dir.list()) {
+      if (e is File && e.path.endsWith('.jsonl')) return true;
+    }
+    return false;
   }
 
   static Future<void> _moveIfExists(File src, File dst) async {
