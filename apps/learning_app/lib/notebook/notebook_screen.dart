@@ -32,6 +32,7 @@ import 'highlighter.dart';
 import 'lasso.dart';
 import 'notebook_controller.dart';
 import 'notebook_document.dart';
+import 'page_manager.dart';
 import 'page_nav.dart';
 import 'page_painters.dart';
 import 'page_zoom.dart';
@@ -428,6 +429,22 @@ class _NotebookScreenState extends State<NotebookScreen> {
     }
   }
 
+  /// Every page at a glance: open, reorder, duplicate, delete (with Undo) or add.
+  Future<void> _openPages() async {
+    final doc = widget.document;
+    if (doc == null) return;
+    c.closeOptions();
+    var open = -1;
+    await Navigator.of(context).push(CupertinoPageRoute<void>(
+      fullscreenDialog: true,
+      builder: (_) => PageManagerScreen(document: doc, onOpenPage: (i) => open = i),
+    ));
+    if (!mounted) return;
+    final to = open >= 0 ? open : doc.activePageIndex;
+    doc.setActivePage(to);
+    _docCanvasController.scrollToPage(to);
+  }
+
   /// Paper for this page (blank, ruled, grid or dots), or the same for every page.
   Future<void> _choosePaper() async {
     final doc = widget.document;
@@ -487,6 +504,14 @@ class _NotebookScreenState extends State<NotebookScreen> {
                 await c.setQuestionRegion(null);
               },
               child: const Text('Clear Question Selection'),
+            ),
+          if (widget.document != null)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.pop(ctx);
+                unawaited(_openPages());
+              },
+              child: const Text('Pages'),
             ),
           CupertinoActionSheetAction(
             onPressed: () {
@@ -622,6 +647,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
               await doc.addPage();
               _docCanvasController.scrollToPage(doc.pageCount - 1);
             }()),
+            onPages: () => unawaited(_openPages()),
           )
         : widget.pages;
 

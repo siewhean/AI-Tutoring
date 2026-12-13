@@ -552,6 +552,34 @@ class NotebookController extends ChangeNotifier {
     select(copies);
   }
 
+  /// Copies [strokes] (another page's student ink) onto this page as they are, as one undo
+  /// step. Used to duplicate a page.
+  Future<void> copyInk(Iterable<Stroke> strokes) async {
+    final group = ++_groups;
+    for (final s in strokes) {
+      if (s.layer != InkLayer.studentInk) continue;
+      await _append(
+          AddStroke(Stroke(
+            strokeId: newId('s'),
+            layer: s.layer,
+            tool: s.tool,
+            brushVersion: s.brushVersion,
+            width: s.width,
+            color: s.color,
+            points: s.points,
+          )),
+          group: group,
+          label: 'Duplicate Page');
+    }
+  }
+
+  /// Copies this page's worksheet background, if it has one, to [other].
+  Future<void> copyBackgroundTo(NotebookController other) async {
+    final f = _bgFile;
+    if (f == null || !await f.exists()) return;
+    await other.setBackgroundPng(await f.readAsBytes());
+  }
+
   /// Whether everything selected is highlighter (so recolouring offers highlighter colours).
   bool get selectionIsHighlight => selection.isNotEmpty && selectedStrokes.every((s) => s.isHighlight);
 

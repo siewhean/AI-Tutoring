@@ -10,6 +10,7 @@ import 'learning_progress/review_bank.dart';
 import 'learning_progress/review_queue.dart';
 import 'library/notebook_library.dart';
 import 'library/notebooks_library_screen.dart';
+import 'notebook/notebook_controller.dart';
 import 'notebook/notebook_document.dart';
 import 'notebook/notebook_screen.dart';
 import 'tutor_session/tutor_session.dart';
@@ -133,8 +134,9 @@ class _NotebookWorkspaceRoute extends StatefulWidget {
 class _NotebookWorkspaceRouteState extends State<_NotebookWorkspaceRoute> {
   NotebookDocumentController? _doc;
   final ConversationLog _conversation = ConversationLog();
-  final Map<int, TutorSession?> _tutors = {};
-  final Set<int> _openingTutors = {};
+  // One tutor per page, kept by the page itself so reordering pages keeps each page's tutor.
+  final Map<NotebookController, TutorSession?> _tutors = {};
+  final Set<NotebookController> _openingTutors = {};
   EvidenceStore? _evidenceStore;
   ReviewQueueController? _cachedQueue;
   int _lastActiveIdx = -1;
@@ -149,10 +151,11 @@ class _NotebookWorkspaceRouteState extends State<_NotebookWorkspaceRoute> {
   Future<void> _ensureTutorForPage(int index) async {
     final doc = _doc;
     if (doc == null || index < 0 || index >= doc.pageCount) return;
-    if (_tutors.containsKey(index) || !_openingTutors.add(index)) return;
+    final page = doc.pages[index];
+    if (_tutors.containsKey(page) || !_openingTutors.add(page)) return;
     try {
       final session = await TutorSetup.open(
-        doc.pages[index],
+        page,
         widget.docs,
         evidenceStore: _evidenceStore,
         reviewQueue: _cachedQueue ?? widget.reviewQueue,
@@ -160,12 +163,12 @@ class _NotebookWorkspaceRouteState extends State<_NotebookWorkspaceRoute> {
         pageNumber: index + 1,
       );
       if (mounted) {
-        setState(() => _tutors[index] = session);
+        setState(() => _tutors[page] = session);
       } else {
         session?.dispose();
       }
     } finally {
-      _openingTutors.remove(index);
+      _openingTutors.remove(page);
     }
   }
 
@@ -179,8 +182,9 @@ class _NotebookWorkspaceRouteState extends State<_NotebookWorkspaceRoute> {
       _doc = opened;
       _lastActiveIdx = opened.activePageIndex;
       await _ensureTutorForPage(0);
-      if (widget.initialReview != null && _tutors[0] != null) {
-        _tutors[0]!.startReviewItem(
+      final first = _tutors[opened.pages.first];
+      if (widget.initialReview != null && first != null) {
+        first.startReviewItem(
           equation: widget.initialReview!.equation,
           prompt: widget.initialReview!.prompt,
         );
@@ -202,8 +206,18 @@ class _NotebookWorkspaceRouteState extends State<_NotebookWorkspaceRoute> {
   void _onDocChanged() {
     final doc = _doc;
     if (doc == null) return;
+    // A deleted page's tutor stops with it.
+    final gone = [
+      for (final c in _tutors.keys)
+        if (!doc.pages.contains(c)) c
+    ];
+    for (final c in gone) {
+      _tutors.remove(c)
+        ?..stop()
+        ..dispose();
+    }
     final idx = doc.activePageIndex;
-    if (idx != _lastActiveIdx) {
+    if (idx != _lastActiveIdx || !_tutors.containsKey(doc.activeController)) {
       _lastActiveIdx = idx;
       unawaited(_ensureTutorForPage(idx));
     }
@@ -250,7 +264,7 @@ class _NotebookWorkspaceRouteState extends State<_NotebookWorkspaceRoute> {
     return NotebookScreen.document(
       document: doc,
       title: '${freshMeta.title}, page ${doc.activePageIndex + 1}',
-      tutorForPage: (idx) => _tutors[idx],
+      tutorForPage: (idx) => idx < doc.pageCount ? _tutors[doc.pages[idx]] : null,
       conversationLog: _conversation,
       reviewQueue: widget.reviewQueue,
       reviewBank: widget.reviewBank,

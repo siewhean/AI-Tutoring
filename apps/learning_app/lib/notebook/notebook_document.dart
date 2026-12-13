@@ -82,6 +82,70 @@ class NotebookDocumentController extends ChangeNotifier {
     return c;
   }
 
+  /// Takes the page at [index] out (a notebook keeps at least one). Its ink is kept on disk;
+  /// pass the result to [restorePage] to undo.
+  Future<DeletedPage> deletePage(int index) async {
+    if (_pages.length == 1) throw StateError('A notebook keeps at least one page');
+    final c = _pages.removeAt(index);
+    if (_activePageIndex > index) _activePageIndex--;
+    _activePageIndex = _activePageIndex.clamp(0, _pages.length - 1);
+    notifyListeners(); // its tutor stops first, while the page is still open
+    await c.close(); // then nothing more is written to its files before they are set aside
+    final deleted = await store.deletePage(_meta.id, c.page.pageId);
+    _meta = store.byId(_meta.id) ?? _meta;
+    c.dispose();
+    notifyListeners();
+    return deleted;
+  }
+
+  /// Puts a deleted page back where it was and makes it active.
+  Future<void> restorePage(DeletedPage d) async {
+    await store.restorePage(d);
+    _meta = store.byId(_meta.id) ?? _meta;
+    final c = await NotebookController.open(store.pageFile(_meta.id, d.pageId), pageId: d.pageId);
+    c.copyToolSettingsFrom(activeController);
+    c.paper = _meta.paperOf(d.pageId);
+    _attach(c);
+    final at = d.index.clamp(0, _pages.length);
+    _pages.insert(at, c);
+    _activePageIndex = at;
+    notifyListeners();
+  }
+
+  /// A copy of the page at [index] (its ink, worksheet and paper) right after it, made active.
+  Future<NotebookController> duplicatePage(int index) async {
+    final src = _pages[index];
+    final id = await store.addPage(_meta.id, at: index + 1);
+    final paper = _meta.paperOf(src.page.pageId);
+    _meta = store.byId(_meta.id) ?? _meta;
+    if (paper != _meta.paper) {
+      await store.setPaper(_meta.id, paper, pageId: id);
+      _meta = store.byId(_meta.id) ?? _meta;
+    }
+    final c = await NotebookController.open(store.pageFile(_meta.id, id), pageId: id);
+    c.copyToolSettingsFrom(activeController);
+    c.paper = paper;
+    await c.copyInk(src.page.strokes.values);
+    await src.copyBackgroundTo(c);
+    _attach(c);
+    _pages.insert(index + 1, c);
+    _activePageIndex = index + 1;
+    notifyListeners();
+    return c;
+  }
+
+  /// Moves the page at [from] to [to]; the active page stays the same page.
+  Future<void> movePage(int from, int to) async {
+    if (from == to) return;
+    final active = activeController;
+    final c = _pages.removeAt(from);
+    _pages.insert(to.clamp(0, _pages.length), c);
+    _activePageIndex = _pages.indexOf(active);
+    notifyListeners();
+    await store.movePage(_meta.id, from, to);
+    _meta = store.byId(_meta.id) ?? _meta;
+  }
+
   /// Puts the active page, or with [allPages] the whole notebook (and its new pages), on
   /// [style] paper. Saved in the notebook index.
   Future<void> setPaper(PaperStyle style, {bool allPages = false}) async {

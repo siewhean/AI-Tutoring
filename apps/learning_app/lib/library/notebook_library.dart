@@ -81,6 +81,15 @@ class NotebookMeta {
       );
 }
 
+/// A page taken out of a notebook, kept on disk so it can be put back.
+class DeletedPage {
+  const DeletedPage(this.notebookId, this.pageId, this.index, this.stamp, this.paper);
+  final String notebookId, pageId;
+  final int index; // where it was
+  final String stamp; // prefix of its kept files
+  final PaperStyle? paper; // its own paper, when it had one
+}
+
 /// Manages multiple notebooks under `<docs>/notebooks/index.json` and
 /// `<docs>/notebooks/<notebookId>/p*.jsonl`, automatically migrating legacy
 /// flat `p*.jsonl` files into a default notebook with zero data loss.
@@ -299,22 +308,109 @@ class NotebookLibraryStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<String> addPage(String notebookId) async {
+  /// Adds a blank page at the end, or at [at], and returns its id. Ids never reuse a deleted
+  /// page's, so its kept ink is never picked up again.
+  Future<String> addPage(String notebookId, {int? at}) async {
     final nb = byId(notebookId);
     if (nb == null) throw ArgumentError('Unknown notebook $notebookId');
-    var maxNum = 0;
-    for (final pid in nb.pageIds) {
-      final n = int.tryParse(pid.replaceFirst('p', '')) ?? 0;
-      if (n > maxNum) maxNum = n;
-    }
-    final nextId = 'p${maxNum + 1}';
-    _replace(
-      notebookId,
-      (cur) => cur.copyWith(pageIds: [...cur.pageIds, nextId], updatedAt: _clock()),
-    );
+    final nextId = _freePageId(nb);
+    _replace(notebookId, (cur) {
+      final ids = [...cur.pageIds];
+      ids.insert((at ?? ids.length).clamp(0, ids.length), nextId);
+      return cur.copyWith(pageIds: ids, updatedAt: _clock());
+    });
     await _save();
     notifyListeners();
     return nextId;
+  }
+
+  String _freePageId(NotebookMeta nb) {
+    var maxNum = 0;
+    void see(String pid) {
+      final m = RegExp(r'^p(\d+)$').firstMatch(pid);
+      final n = m == null ? 0 : int.parse(m.group(1)!);
+      if (n > maxNum) maxNum = n;
+    }
+
+    nb.pageIds.forEach(see);
+    final dir = Directory('${rootDir.path}/${nb.id}');
+    if (dir.existsSync()) {
+      for (final e in dir.listSync()) {
+        final name = e.uri.pathSegments.last;
+        final m = RegExp(r'p(\d+)\.').firstMatch(name);
+        if (m != null) see('p${m.group(1)}');
+      }
+    }
+    return 'p${maxNum + 1}';
+  }
+
+  /// Takes page [pageId] out of the notebook. Its files are kept, renamed aside, so
+  /// [restorePage] can put it back; nothing a student wrote is destroyed.
+  Future<DeletedPage> deletePage(String notebookId, String pageId) async {
+    final nb = byId(notebookId);
+    if (nb == null) throw ArgumentError('Unknown notebook $notebookId');
+    final index = nb.pageIds.indexOf(pageId);
+    if (index < 0) throw ArgumentError('Unknown page $pageId');
+    if (nb.pageIds.length == 1) throw StateError('A notebook keeps at least one page');
+    final stamp = 'deleted-${_clock().microsecondsSinceEpoch.toRadixString(36)}';
+    final dir = Directory('${rootDir.path}/$notebookId');
+    for (final f in _pageFiles(dir, pageId)) {
+      await f.rename('${dir.path}/$stamp-${f.uri.pathSegments.last}');
+    }
+    final paper = nb.pagePaper[pageId];
+    _replace(
+        notebookId,
+        (cur) => cur.copyWith(
+              pageIds: [
+                for (final p in cur.pageIds)
+                  if (p != pageId) p
+              ],
+              pagePaper: {...cur.pagePaper}..remove(pageId),
+              updatedAt: _clock(),
+            ));
+    await _save();
+    notifyListeners();
+    return DeletedPage(notebookId, pageId, index, stamp, paper);
+  }
+
+  /// Puts a deleted page back where it was, with its ink and paper.
+  Future<void> restorePage(DeletedPage d) async {
+    final dir = Directory('${rootDir.path}/${d.notebookId}');
+    if (dir.existsSync()) {
+      for (final e in dir.listSync()) {
+        final name = e.uri.pathSegments.last;
+        if (e is File && name.startsWith('${d.stamp}-${d.pageId}.')) {
+          await e.rename('${dir.path}/${name.substring(d.stamp.length + 1)}');
+        }
+      }
+    }
+    _replace(d.notebookId, (cur) {
+      final ids = [...cur.pageIds]..insert(d.index.clamp(0, cur.pageIds.length), d.pageId);
+      final paper = d.paper;
+      return cur.copyWith(
+          pageIds: ids, pagePaper: paper == null ? null : {...cur.pagePaper, d.pageId: paper}, updatedAt: _clock());
+    });
+    await _save();
+    notifyListeners();
+  }
+
+  /// Moves the page at [from] to [to] (indexes in the page order after removing it).
+  Future<void> movePage(String notebookId, int from, int to) async {
+    _replace(notebookId, (cur) {
+      final ids = [...cur.pageIds];
+      final p = ids.removeAt(from);
+      ids.insert(to.clamp(0, ids.length), p);
+      return cur.copyWith(pageIds: ids, updatedAt: _clock());
+    });
+    await _save();
+    notifyListeners();
+  }
+
+  static Iterable<File> _pageFiles(Directory dir, String pageId) sync* {
+    if (!dir.existsSync()) return;
+    for (final e in dir.listSync()) {
+      if (e is File && e.uri.pathSegments.last.startsWith('$pageId.')) yield e;
+    }
   }
 
   Future<void> touchNotebook(String notebookId) async {
