@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:learning_app/notebook/notebook_controller.dart';
 import 'package:learning_app/notebook/notebook_screen.dart';
 import 'package:learning_app/notebook/pencil_input.dart';
+import 'package:learning_app/notebook/tool_glyphs.dart';
 
 const _buttons = ['Notebooks', 'Undo', 'Redo', 'Eraser', 'Lasso', 'More'];
 
@@ -51,6 +52,19 @@ void main() {
       }
     });
   }
+
+  testWidgets('every tool symbol is drawn at 24 points, centred in its button', (tester) async {
+    await pump(tester, const Size(1180, 820));
+    final glyphs = find.byType(ToolGlyph);
+    expect(glyphs, findsNWidgets(4));
+    for (final e in glyphs.evaluate()) {
+      final r = tester.getRect(find.byWidget(e.widget));
+      expect(r.size, const Size(24, 24));
+      final button = tester.getRect(find.ancestor(of: find.byWidget(e.widget), matching: find.byType(Container)).first);
+      expect(r.center.dx, closeTo(button.center.dx, 0.01));
+      expect(r.center.dy, closeTo(button.center.dy, 0.01));
+    }
+  });
 
   testWidgets('the options popover hangs under the button that opened it', (tester) async {
     await pump(tester, const Size(1180, 820));

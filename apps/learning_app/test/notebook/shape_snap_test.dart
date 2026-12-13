@@ -38,45 +38,94 @@ List<InkPoint> wobblyCircle(double cx, double cy, double rx, double ry) => [
 
 void main() {
   test('a wobbly straight stroke becomes a line', () {
-    final s = ShapeSnap.recognise(wobbly([[100, 100], [300, 140]]))!;
+    final s = ShapeSnap.recognise(wobbly([
+      [100, 100],
+      [300, 140]
+    ]))!;
     expect(s.shape, SnapShape.line);
     expect(s.points.first.x, closeTo(100, 3));
     expect(s.points.last.x, closeTo(300, 3));
   });
 
   test('closed shapes are recognised', () {
-    expect(ShapeSnap.recognise(wobbly([[100, 100], [300, 100], [300, 220], [100, 220]], close: true))!.shape,
+    expect(
+        ShapeSnap.recognise(wobbly([
+          [100, 100],
+          [300, 100],
+          [300, 220],
+          [100, 220]
+        ], close: true))!
+            .shape,
         SnapShape.rectangle);
-    expect(ShapeSnap.recognise(wobbly([[200, 100], [300, 260], [100, 260]], close: true))!.shape, SnapShape.triangle);
+    expect(
+        ShapeSnap.recognise(wobbly([
+          [200, 100],
+          [300, 260],
+          [100, 260]
+        ], close: true))!
+            .shape,
+        SnapShape.triangle);
     expect(ShapeSnap.recognise(wobblyCircle(200, 200, 80, 80))!.shape, SnapShape.circle);
     expect(ShapeSnap.recognise(wobblyCircle(200, 200, 120, 60))!.shape, SnapShape.ellipse);
   });
 
   test('a level rectangle snaps square to the page', () {
-    final s = ShapeSnap.recognise(wobbly([[100, 100], [300, 104], [298, 220], [102, 218]], close: true))!;
+    final s = ShapeSnap.recognise(wobbly([
+      [100, 100],
+      [300, 104],
+      [298, 220],
+      [102, 218]
+    ], close: true))!;
     expect(s.shape, SnapShape.rectangle);
     final ys = s.points.map((p) => p.y).toSet();
     expect(ys.where((y) => (y - s.points.first.y).abs() < 0.01).length, greaterThan(0));
   });
 
   test('handwriting and small marks stay as drawn', () {
-    expect(ShapeSnap.recognise(wobbly([[100, 100], [110, 108]])), isNull); // too small
+    expect(
+        ShapeSnap.recognise(wobbly([
+          [100, 100],
+          [110, 108]
+        ])),
+        isNull); // too small
     // An open zigzag (like a "z" or "w") is neither a line nor closed.
-    expect(ShapeSnap.recognise(wobbly([[100, 100], [200, 100], [100, 200], [200, 200]])), isNull);
+    expect(
+        ShapeSnap.recognise(wobbly([
+          [100, 100],
+          [200, 100],
+          [100, 200],
+          [200, 200]
+        ])),
+        isNull);
   });
 
-  test('lines snap to level, upright and 45 degrees, but not far off them', () {
-    final level = ShapeSnap.recognise(wobbly([[100, 100], [300, 106]], wobble: 0.5))!; // about 1.7 degrees
+  test('lines snap only to level, upright and 45 degrees', () {
+    final level = ShapeSnap.recognise(wobbly([
+      [100, 100],
+      [300, 106]
+    ], wobble: 0.5))!; // about 1.7 degrees
     expect(level.points.last.y, closeTo(level.points.first.y, 0.01));
-    final thirty = ShapeSnap.snapAngle(Offset.zero, Offset(math.cos(0.55), math.sin(0.55)) * 100); // 31.5 degrees
-    expect(math.atan2(thirty.dy, thirty.dx), closeTo(math.pi / 6, 1e-9));
-    final off = ShapeSnap.snapAngle(Offset.zero, Offset(math.cos(0.65), math.sin(0.65)) * 100); // 37 degrees
-    expect(math.atan2(off.dy, off.dx), closeTo(0.65, 1e-9));
+    final diagonal = ShapeSnap.snapAngle(Offset.zero, Offset(math.cos(0.75), math.sin(0.75)) * 100); // 43 degrees
+    expect(math.atan2(diagonal.dy, diagonal.dx), closeTo(math.pi / 4, 1e-9));
+    final upright = ShapeSnap.snapAngle(Offset.zero, Offset(math.cos(1.53), math.sin(1.53)) * 100); // 87.7 degrees
+    expect(math.atan2(upright.dy, upright.dx), closeTo(math.pi / 2, 1e-9));
+    final steep = ShapeSnap.snapAngle(Offset.zero, Offset(math.cos(-2.37), math.sin(-2.37)) * 100); // -135.8 degrees
+    expect(math.atan2(steep.dy, steep.dx), closeTo(-3 * math.pi / 4, 1e-9));
+    // 30 and 60 degrees are left as drawn: only level, upright and 45 degrees snap.
+    for (final a in const [math.pi / 6, math.pi / 3, 0.65]) {
+      final kept = ShapeSnap.snapAngle(Offset.zero, Offset(math.cos(a), math.sin(a)) * 100);
+      expect(math.atan2(kept.dy, kept.dx), closeTo(a, 1e-9));
+    }
   });
 
   test('a snapped shape follows the Pencil before lifting', () {
     // A box: the corner under the Pencil moves, the opposite corner stays.
-    final box = ShapeSnap.recognise(wobbly([[100, 100], [300, 100], [300, 220], [100, 220]], close: true))!;
+    final box = ShapeSnap.recognise(wobbly([
+      [100, 100],
+      [300, 100],
+      [300, 220],
+      [100, 220]
+    ], close: true))!;
     final grown = box.follow(const Offset(100, 100), const Offset(60, 40));
     final xs = grown.points.map((p) => p.x), ys = grown.points.map((p) => p.y);
     expect(xs.reduce(math.min), closeTo(60, 3));
@@ -91,14 +140,21 @@ void main() {
     expect(bigger.centre, circle.centre);
 
     // A triangle turns about its centre.
-    final tri = ShapeSnap.recognise(wobbly([[200, 100], [300, 260], [100, 260]], close: true))!;
+    final tri = ShapeSnap.recognise(wobbly([
+      [200, 100],
+      [300, 260],
+      [100, 260]
+    ], close: true))!;
     final c = tri.corners.reduce((a, b) => a + b) / 3;
     final from = tri.corners.first, to = c + Offset(-(from - c).dy, (from - c).dx); // a quarter turn
     final turned = tri.follow(from, to);
     expect((turned.corners.first - to).distance, lessThan(1));
 
     // A line's end follows, snapping level.
-    final line = ShapeSnap.recognise(wobbly([[100, 100], [300, 100]], wobble: 0.5))!;
+    final line = ShapeSnap.recognise(wobbly([
+      [100, 100],
+      [300, 100]
+    ], wobble: 0.5))!;
     final longer = line.follow(const Offset(300, 100), const Offset(400, 103));
     expect(longer.points.last.x, closeTo(400, 0.5));
     expect(longer.points.last.y, closeTo(100, 0.5));
@@ -107,7 +163,12 @@ void main() {
   test('a held letter stays as written', () {
     // A "0" one rule tall, and a "1".
     expect(ShapeSnap.recognise(wobblyCircle(200, 200, 10, 14)), isNull);
-    expect(ShapeSnap.recognise(wobbly([[200, 100], [202, 130]], wobble: 0.3)), isNull);
+    expect(
+        ShapeSnap.recognise(wobbly([
+          [200, 100],
+          [202, 130]
+        ], wobble: 0.3)),
+        isNull);
   });
 
   test('snapped points draw at an even pen width', () {

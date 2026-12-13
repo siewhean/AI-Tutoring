@@ -8,7 +8,8 @@ enum SnapShape { line, triangle, rectangle, quadrilateral, ellipse, circle }
 
 /// A recognised shape: its kind and clean points (page units) to replace the drawn stroke.
 class ShapeSnap {
-  const ShapeSnap(this.shape, this.points, {this.corners = const [], this.centre = Offset.zero, this.rx = 0, this.ry = 0, this.turn = 0, this.t0 = 0});
+  const ShapeSnap(this.shape, this.points,
+      {this.corners = const [], this.centre = Offset.zero, this.rx = 0, this.ry = 0, this.turn = 0, this.t0 = 0});
   final SnapShape shape;
   final List<InkPoint> points;
 
@@ -26,11 +27,12 @@ class ShapeSnap {
   /// Shortest line that snaps: longer than a "1" or an "l".
   static const double minLine = 44;
 
-  /// Lines snap to every 15 degrees when within this of one.
-  static const double angleStep = math.pi / 12, angleSnap = 4 * math.pi / 180;
+  /// Lines snap only to level, upright and 45 degrees (sh, 13 Dec: "not more than that"),
+  /// when within [angleSnap] of one.
+  static const double angleStep = math.pi / 4, angleSnap = 4 * math.pi / 180;
 
-  /// [b] moved so the line from [a] lies on the nearest 15 degree step when it is within
-  /// 4 degrees of it; otherwise [b] as given.
+  /// [b] moved so the line from [a] is level, upright or at 45 degrees when it is within
+  /// 4 degrees of one of them; otherwise [b] as given.
   static Offset snapAngle(Offset a, Offset b) {
     final d = b - a;
     final len = d.distance;

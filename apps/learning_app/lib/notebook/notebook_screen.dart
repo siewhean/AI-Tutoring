@@ -24,6 +24,7 @@ import 'eraser.dart';
 import 'finger_taps.dart';
 import 'highlighter.dart';
 import 'shape_snap.dart';
+import 'tool_glyphs.dart';
 import 'lasso.dart';
 import 'page_nav.dart';
 import 'page_painters.dart';
@@ -621,13 +622,13 @@ class _Toolbar extends StatelessWidget {
 
     final tools = Row(mainAxisSize: MainAxisSize.min, children: [
       tool(Tool.pen,
-          glyph: _PenGlyph(color: strokeColor(Tokens.penColorHex[c.penColor])),
+          glyph: ToolGlyph.pen(ink: strokeColor(Tokens.penColorHex[c.penColor])),
           label: 'Pen, ${Tokens.penColorNames[c.penColor]}, ${Tokens.sizeNames[c.penSize]}'),
       tool(Tool.highlighter,
-          glyph: _HighlighterGlyph(color: strokeColor(Tokens.highlightColorHex[c.highlightColor])),
+          glyph: ToolGlyph.highlighter(ink: strokeColor(Tokens.highlightColorHex[c.highlightColor])),
           label: 'Highlighter, ${Tokens.highlightColorNames[c.highlightColor]}, ${Tokens.sizeNames[c.highlightSize]}'),
-      tool(Tool.eraser, glyph: const _EraserGlyph(), label: 'Eraser'),
-      tool(Tool.lasso, glyph: const _LassoGlyph(), label: 'Lasso'),
+      tool(Tool.eraser, glyph: const ToolGlyph.eraser(), label: 'Eraser'),
+      tool(Tool.lasso, glyph: const ToolGlyph.lasso(), label: 'Lasso'),
     ]);
 
     final mark = _MarkButton(active: tutorActive, onPressed: tutorActive ? onStop : onMark);
@@ -710,9 +711,55 @@ class _IconButton extends StatefulWidget {
 
 class _IconButtonState extends State<_IconButton> {
   bool _down = false;
+  int? _pointer;
+  Offset _from = Offset.zero;
+  Duration _at = Duration.zero;
+  bool _moved = false;
+
+  /// A press that moves further than this is a drag, not a tap.
+  static const double _slop = 18;
+
+  /// iPadOS takes back every second quick tap along the top of the screen while it checks for
+  /// its own swipe (measured on iPad Air 5: a PointerCancel about 70 ms after the touch, at the
+  /// centre on 9 Dec and again at the left on 13 Dec). A press that was cancelled this soon,
+  /// without moving, was a tap the system kept, so it still counts.
+  static const Duration cancelledTap = Duration(milliseconds: 300);
 
   void _setDown(bool v) {
     if (_down != v) setState(() => _down = v);
+  }
+
+  void _onDown(PointerDownEvent e) {
+    if (_pointer != null) return;
+    _pointer = e.pointer;
+    _from = e.position;
+    _at = e.timeStamp;
+    _moved = false;
+    _setDown(true);
+  }
+
+  void _onMove(PointerMoveEvent e) {
+    if (e.pointer != _pointer || _moved) return;
+    if ((e.position - _from).distance > _slop) {
+      _moved = true;
+      _setDown(false);
+    }
+  }
+
+  void _onUp(PointerUpEvent e) {
+    if (e.pointer != _pointer) return;
+    _pointer = null;
+    _setDown(false);
+    final box = context.findRenderObject() as RenderBox?;
+    final inside = box != null && (Offset.zero & box.size).contains(box.globalToLocal(e.position));
+    if (!_moved && inside) widget.onPressed?.call();
+  }
+
+  void _onCancel(PointerCancelEvent e) {
+    if (e.pointer != _pointer) return;
+    _pointer = null;
+    _setDown(false);
+    if (!_moved && e.timeStamp - _at <= cancelledTap) widget.onPressed?.call();
   }
 
   @override
@@ -727,12 +774,14 @@ class _IconButtonState extends State<_IconButton> {
       label: widget.label,
       excludeSemantics: true,
       onTap: widget.onPressed,
-      child: GestureDetector(
+      // A raw Listener, not a tap recogniser: it acts on lift with no gesture arena wait, and it
+      // can count a tap the system cancelled (see cancelledTap).
+      child: Listener(
         behavior: HitTestBehavior.opaque,
-        onTapDown: enabled ? (_) => _setDown(true) : null,
-        onTapCancel: enabled ? () => _setDown(false) : null,
-        onTapUp: enabled ? (_) => _setDown(false) : null,
-        onTap: widget.onPressed,
+        onPointerDown: enabled ? _onDown : null,
+        onPointerMove: enabled ? _onMove : null,
+        onPointerUp: enabled ? _onUp : null,
+        onPointerCancel: enabled ? _onCancel : null,
         child: Container(
           width: Tokens.minTarget,
           height: Tokens.minTarget,
@@ -747,7 +796,8 @@ class _IconButtonState extends State<_IconButton> {
                 color: enabled
                     ? CupertinoColors.label.resolveFrom(context)
                     : CupertinoColors.tertiaryLabel.resolveFrom(context)),
-            child: widget.glyph ?? Icon(widget.icon),
+            // Centred at its own 24 points, never stretched to the 44 point button.
+            child: Center(child: widget.glyph ?? Icon(widget.icon)),
           ),
         ),
       ),
@@ -1553,120 +1603,6 @@ class _TapNote extends StatelessWidget {
   }
 }
 
-/// A simple eraser symbol drawn in the current icon colour (CupertinoIcons has none).
-class _EraserGlyph extends StatelessWidget {
-  const _EraserGlyph();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = IconTheme.of(context);
-    return CustomPaint(
-        size: Size.square(theme.size ?? 24), painter: _EraserPainter(theme.color ?? const Color(0xFF000000)));
-  }
-}
-
-class _EraserPainter extends CustomPainter {
-  _EraserPainter(this.color);
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final s = size.width / 24;
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.8 * s
-      ..strokeJoin = StrokeJoin.round;
-    canvas.save();
-    canvas.translate(12 * s, 11 * s);
-    canvas.rotate(-math.pi / 4);
-    final body = RRect.fromRectAndRadius(
-        Rect.fromCenter(center: Offset.zero, width: 16 * s, height: 8 * s), Radius.circular(2 * s));
-    canvas.drawRRect(body, paint);
-    canvas.drawLine(Offset(-2 * s, -4 * s), Offset(-2 * s, 4 * s), paint);
-    canvas.restore();
-    canvas.drawLine(Offset(4 * s, 21 * s), Offset(20 * s, 21 * s), paint);
-  }
-
-  @override
-  bool shouldRepaint(_EraserPainter old) => old.color != color;
-}
-
-/// The pen symbol with a dot in the current ink colour, so the colour shows without opening
-/// the options.
-class _PenGlyph extends StatelessWidget {
-  const _PenGlyph({required this.color});
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox.square(
-      dimension: 24,
-      child: Stack(clipBehavior: Clip.none, children: [
-        const Icon(CupertinoIcons.pencil),
-        Positioned(
-          right: -3,
-          bottom: -3,
-          child: Container(
-            width: 9,
-            height: 9,
-            decoration: BoxDecoration(
-              color: color,
-              shape: BoxShape.circle,
-              border: Border.all(color: CupertinoColors.systemBackground.resolveFrom(context), width: 1.5),
-            ),
-          ),
-        ),
-      ]),
-    );
-  }
-}
-
-/// A highlighter tip: a slanted chisel with a band of the current colour under it.
-class _HighlighterGlyph extends StatelessWidget {
-  const _HighlighterGlyph({required this.color});
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final ink = IconTheme.of(context).color ?? CupertinoColors.label.resolveFrom(context);
-    return SizedBox.square(
-      dimension: 24,
-      child: CustomPaint(painter: _HighlighterGlyphPainter(ink, color)),
-    );
-  }
-}
-
-class _HighlighterGlyphPainter extends CustomPainter {
-  _HighlighterGlyphPainter(this.ink, this.band);
-  final Color ink, band;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(1, w * 0.72, w - 2, w * 0.22), const Radius.circular(2)),
-        Paint()..color = band.withAlpha(200));
-    final body = Path()
-      ..moveTo(w * 0.62, w * 0.06)
-      ..lineTo(w * 0.86, w * 0.30)
-      ..lineTo(w * 0.46, w * 0.70)
-      ..lineTo(w * 0.30, w * 0.70)
-      ..lineTo(w * 0.22, w * 0.62)
-      ..lineTo(w * 0.22, w * 0.46)
-      ..close();
-    canvas.drawPath(
-        body,
-        Paint()
-          ..color = ink
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.6
-          ..strokeJoin = StrokeJoin.round);
-  }
-
-  @override
-  bool shouldRepaint(_HighlighterGlyphPainter old) => old.ink != ink || old.band != band;
-}
-
 /// Options for the active pen, highlighter or eraser, opened by tapping it again (or by a
 /// Pencil double tap set to "Show colour palette"). It hangs just under its own button. Three colours and three
 /// sizes for the pen; mode and three sizes for the eraser. Every choice is a 44 point target
@@ -1880,44 +1816,4 @@ class _SelectionActions extends StatelessWidget {
       ]),
     );
   }
-}
-
-/// A dashed loop with a small tail: the lasso symbol (CupertinoIcons has none that fits).
-class _LassoGlyph extends StatelessWidget {
-  const _LassoGlyph();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = IconTheme.of(context);
-    return CustomPaint(
-        size: Size.square(theme.size ?? 24), painter: _LassoPainter(theme.color ?? const Color(0xFF000000)));
-  }
-}
-
-class _LassoPainter extends CustomPainter {
-  _LassoPainter(this.color);
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final s = size.width / 24;
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.8 * s
-      ..strokeCap = StrokeCap.round;
-    final oval = Rect.fromLTWH(3 * s, 4 * s, 18 * s, 12 * s);
-    const dashes = 10;
-    for (var i = 0; i < dashes; i++) {
-      final a = i * 2 * math.pi / dashes;
-      canvas.drawArc(oval, a, math.pi / dashes, false, paint);
-    }
-    final tail = Path()
-      ..moveTo(9 * s, 15.5 * s)
-      ..quadraticBezierTo(7 * s, 19 * s, 10 * s, 21 * s);
-    canvas.drawPath(tail, paint);
-  }
-
-  @override
-  bool shouldRepaint(_LassoPainter old) => old.color != color;
 }

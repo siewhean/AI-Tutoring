@@ -18,7 +18,7 @@ class Highlighter {
   /// A straight mark from [from] to [to], with points every [step] page units so the partial
   /// eraser and lasso treat it like any drawn stroke.
   static List<InkPoint> straight(InkPoint from, InkPoint to, {double step = 2}) {
-    // Level, upright and every 15 degrees pull the end in when within 4 degrees.
+    // Level, upright and 45 degrees pull the end in when within 4 degrees; nothing else does.
     final end = ShapeSnap.snapAngle(Offset(from.x, from.y), Offset(to.x, to.y));
     final dx = end.dx - from.x, dy = end.dy - from.y;
     final n = math.max(1, (math.sqrt(dx * dx + dy * dy) / step).ceil());
