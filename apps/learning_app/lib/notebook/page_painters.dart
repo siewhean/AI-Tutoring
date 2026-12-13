@@ -384,3 +384,34 @@ class LassoLoopPainter extends CustomPainter {
   @override
   bool shouldRepaint(LassoLoopPainter old) => old.loop != loop;
 }
+
+/// A brief outline over a shape that has just snapped (pen draw-and-hold).
+class SnapPulsePainter extends CustomPainter {
+  SnapPulsePainter(this.shape, this.color) : super(repaint: shape);
+
+  final ValueNotifier<List<InkPoint>?> shape; // page units; null when nothing is pulsing
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pts = shape.value;
+    if (pts == null || pts.length < 2) return;
+    final t = PageTransform.fit(size);
+    final path = Path()..moveTo(t.toScreen(pts.first.x, pts.first.y).dx, t.toScreen(pts.first.x, pts.first.y).dy);
+    for (final p in pts.skip(1)) {
+      final o = t.toScreen(p.x, p.y);
+      path.lineTo(o.dx, o.dy);
+    }
+    canvas.drawPath(
+        path,
+        Paint()
+          ..color = color.withAlpha(110)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 6
+          ..strokeJoin = StrokeJoin.round
+          ..strokeCap = StrokeCap.round);
+  }
+
+  @override
+  bool shouldRepaint(SnapPulsePainter old) => old.shape != shape || old.color != color;
+}

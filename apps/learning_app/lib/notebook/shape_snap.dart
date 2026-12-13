@@ -8,12 +8,92 @@ enum SnapShape { line, triangle, rectangle, quadrilateral, ellipse, circle }
 
 /// A recognised shape: its kind and clean points (page units) to replace the drawn stroke.
 class ShapeSnap {
-  const ShapeSnap(this.shape, this.points);
+  const ShapeSnap(this.shape, this.points, {this.corners = const [], this.centre = Offset.zero, this.rx = 0, this.ry = 0, this.turn = 0, this.t0 = 0});
   final SnapShape shape;
   final List<InkPoint> points;
 
-  /// Too short to be a shape: a dot, a tick or a small letter stays as drawn.
-  static const double minSize = 24;
+  /// The geometry behind [points], so the shape can follow the Pencil until it lifts:
+  /// a line's two ends or a polygon's corners; an ellipse's centre, radii and turn (radians).
+  final List<Offset> corners;
+  final Offset centre;
+  final double rx, ry, turn;
+  final int t0;
+
+  /// Smallest closed shape (bounding box diagonal, page units). Rules are 32 apart, so a
+  /// letter, even a held "0" or "D", stays as written.
+  static const double minSize = 48;
+
+  /// Shortest line that snaps: longer than a "1" or an "l".
+  static const double minLine = 44;
+
+  /// Lines snap to every 15 degrees when within this of one.
+  static const double angleStep = math.pi / 12, angleSnap = 4 * math.pi / 180;
+
+  /// [b] moved so the line from [a] lies on the nearest 15 degree step when it is within
+  /// 4 degrees of it; otherwise [b] as given.
+  static Offset snapAngle(Offset a, Offset b) {
+    final d = b - a;
+    final len = d.distance;
+    if (len == 0) return b;
+    final ang = math.atan2(d.dy, d.dx);
+    final stepped = (ang / angleStep).round() * angleStep;
+    if ((ang - stepped).abs() > angleSnap) return b;
+    return a + Offset(math.cos(stepped), math.sin(stepped)) * len;
+  }
+
+  /// The shape after the Pencil moved from [from] (where it was at the snap) to [to], before
+  /// lifting. A line's end follows the Pencil (angle snapped); a level box stretches from the
+  /// corner opposite the Pencil; anything else scales and turns about its centre, with the
+  /// turn snapping back to none within 4 degrees.
+  ShapeSnap follow(Offset from, Offset to) {
+    switch (shape) {
+      case SnapShape.line:
+        final a = corners.first;
+        final b = snapAngle(a, corners.last + (to - from));
+        return ShapeSnap(shape, line(_pt(a, t0), _pt(b, t0)), corners: [a, b], t0: t0);
+      case SnapShape.rectangle when _isLevel(corners):
+        // The corner nearest the Pencil moves with it; the opposite corner stays put.
+        var near = 0;
+        for (var i = 1; i < 4; i++) {
+          if ((corners[i] - from).distance < (corners[near] - from).distance) near = i;
+        }
+        final anchor = corners[(near + 2) % 4];
+        final r = Rect.fromPoints(anchor, corners[near] + (to - from));
+        final rect = [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft];
+        return ShapeSnap(shape, polygon(rect, t0), corners: rect, t0: t0);
+      default:
+        final pivot = shape == SnapShape.ellipse || shape == SnapShape.circle ? centre : _centroid(corners);
+        final v0 = from - pivot, v1 = to - pivot;
+        if (v0.distance < 8 || v1.distance < 2) return this;
+        final scale = (v1.distance / v0.distance).clamp(0.2, 6.0);
+        var rot = math.atan2(v1.dy, v1.dx) - math.atan2(v0.dy, v0.dx);
+        rot = math.atan2(math.sin(rot), math.cos(rot));
+        if (shape == SnapShape.circle || rot.abs() < angleSnap) rot = 0;
+        Offset map(Offset p) {
+          final d = p - pivot;
+          final c = math.cos(rot), s = math.sin(rot);
+          return pivot + Offset(d.dx * c - d.dy * s, d.dx * s + d.dy * c) * scale;
+        }
+        if (shape == SnapShape.ellipse || shape == SnapShape.circle) {
+          final t = turn + rot;
+          return ShapeSnap(shape, ellipse(centre, rx * scale, ry * scale, t0, turn: t),
+              centre: centre, rx: rx * scale, ry: ry * scale, turn: t, t0: t0);
+        }
+        final moved = [for (final c in corners) map(c)];
+        return ShapeSnap(shape, polygon(moved, t0), corners: moved, t0: t0);
+    }
+  }
+
+  static Offset _centroid(List<Offset> ps) {
+    var s = Offset.zero;
+    for (final p in ps) {
+      s += p;
+    }
+    return s / ps.length.toDouble();
+  }
+
+  static bool _isLevel(List<Offset> q) =>
+      q.length == 4 && (q[0].dy - q[1].dy).abs() < 0.01 && (q[1].dx - q[2].dx).abs() < 0.01;
 
   /// Recognises [pts] as a line or a closed shape, or returns null to keep the stroke as drawn.
   /// Pure geometry: no timing, no device.
@@ -22,27 +102,31 @@ class ShapeSnap {
     final ps = [for (final p in pts) Offset(p.x, p.y)];
     final bounds = _bounds(ps);
     final diag = math.sqrt(bounds.width * bounds.width + bounds.height * bounds.height);
-    if (diag < minSize) return null;
+    final t0 = pts.first.tMs;
 
     // A line: every point close to the chord from first to last.
     final a = ps.first, b = ps.last;
     final chord = (b - a).distance;
-    if (chord >= minSize) {
+    if (chord >= minLine) {
       var dev = 0.0;
       for (final p in ps) {
         dev = math.max(dev, _distToSegment(p, a, b));
       }
-      if (dev / chord < 0.07) return ShapeSnap(SnapShape.line, line(pts.first, pts.last));
+      if (dev / chord < 0.07) {
+        final end = snapAngle(a, b);
+        return ShapeSnap(SnapShape.line, line(_pt(a, t0), _pt(end, t0)), corners: [a, end], t0: t0);
+      }
     }
 
-    // Closed shapes: the ends meet (within a quarter of the size).
-    if (chord > diag * 0.25) return null;
+    // Closed shapes: big enough, and the ends meet (within a quarter of the size).
+    if (diag < minSize || chord > diag * 0.25) return null;
     final loop = [...ps, ps.first];
     final corners = _simplify(loop, diag * 0.07);
     // corners repeats the start at the end.
     final n = corners.length - 1;
     if (n == 3 && _minSide(corners) > diag * 0.2) {
-      return ShapeSnap(SnapShape.triangle, polygon(corners.sublist(0, 3), pts.first.tMs));
+      final tri = corners.sublist(0, 3);
+      return ShapeSnap(SnapShape.triangle, polygon(tri, t0), corners: tri, t0: t0);
     }
     if (n == 4 && _minSide(corners) > diag * 0.15) {
       final quad = corners.sublist(0, 4);
@@ -51,9 +135,9 @@ class ShapeSnap {
         // Near level: a clean axis-aligned rectangle; otherwise keep the drawn tilt.
         final level = _levelness(quad) < 0.17;
         final rect = level ? [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft] : quad;
-        return ShapeSnap(SnapShape.rectangle, polygon(rect, pts.first.tMs));
+        return ShapeSnap(SnapShape.rectangle, polygon(rect, t0), corners: rect, t0: t0);
       }
-      return ShapeSnap(SnapShape.quadrilateral, polygon(quad, pts.first.tMs));
+      return ShapeSnap(SnapShape.quadrilateral, polygon(quad, t0), corners: quad, t0: t0);
     }
     // An ellipse: points keep near the ellipse inscribed in the bounds.
     final c = bounds.center, rx = bounds.width / 2, ry = bounds.height / 2;
@@ -67,9 +151,9 @@ class ShapeSnap {
     if (err > 0.16) return null;
     if ((rx - ry).abs() / math.max(rx, ry) < 0.15) {
       final r = (rx + ry) / 2;
-      return ShapeSnap(SnapShape.circle, ellipse(c, r, r, pts.first.tMs));
+      return ShapeSnap(SnapShape.circle, ellipse(c, r, r, t0), centre: c, rx: r, ry: r, t0: t0);
     }
-    return ShapeSnap(SnapShape.ellipse, ellipse(c, rx, ry, pts.first.tMs));
+    return ShapeSnap(SnapShape.ellipse, ellipse(c, rx, ry, t0), centre: c, rx: rx, ry: ry, t0: t0);
   }
 
   /// Even ink: a steady mid pressure, so the pen draws the shape at its normal width.
@@ -100,13 +184,17 @@ class ShapeSnap {
     return out;
   }
 
-  /// An ellipse about [c], starting at the top and going clockwise.
-  static List<InkPoint> ellipse(Offset c, double rx, double ry, int t0, {double step = 2}) {
+  /// An ellipse about [c], turned by [turn] radians, starting at the top and going clockwise.
+  static List<InkPoint> ellipse(Offset c, double rx, double ry, int t0, {double step = 2, double turn = 0}) {
     final perimeter = 2 * math.pi * math.sqrt((rx * rx + ry * ry) / 2);
     final n = math.max(24, (perimeter / step).ceil());
+    final ct = math.cos(turn), st = math.sin(turn);
     return [
       for (var i = 0; i <= n; i++)
-        _pt(Offset(c.dx + rx * math.sin(2 * math.pi * i / n), c.dy - ry * math.cos(2 * math.pi * i / n)), t0 + i * 4),
+        () {
+          final x = rx * math.sin(2 * math.pi * i / n), y = -ry * math.cos(2 * math.pi * i / n);
+          return _pt(Offset(c.dx + x * ct - y * st, c.dy + x * st + y * ct), t0 + i * 4);
+        }(),
     ];
   }
 

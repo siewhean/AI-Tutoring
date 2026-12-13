@@ -3,15 +3,14 @@ import 'dart:ui';
 
 import 'package:universal_ink/universal_ink.dart';
 
+import 'shape_snap.dart';
+
 /// Highlighter helpers: an even-width translucent mark, and "hold to straighten" (draw, pause
 /// with the Pencil still down, and the mark snaps to a straight line from where it began; keep
 /// moving to swing the end).
 class Highlighter {
   /// Still for this long, with the Pencil down, straightens the mark.
-  static const Duration hold = Duration(milliseconds: 500);
-
-  /// Moving further than this (page units) restarts the hold.
-  static const double holdSlop = 4;
+  static const Duration hold = Duration(milliseconds: 650);
 
   /// Only marks at least this long (page units) straighten: a dot stays a dot.
   static const double minLength = 12;
@@ -19,7 +18,9 @@ class Highlighter {
   /// A straight mark from [from] to [to], with points every [step] page units so the partial
   /// eraser and lasso treat it like any drawn stroke.
   static List<InkPoint> straight(InkPoint from, InkPoint to, {double step = 2}) {
-    final dx = to.x - from.x, dy = to.y - from.y;
+    // Level, upright and every 15 degrees pull the end in when within 4 degrees.
+    final end = ShapeSnap.snapAngle(Offset(from.x, from.y), Offset(to.x, to.y));
+    final dx = end.dx - from.x, dy = end.dy - from.y;
     final n = math.max(1, (math.sqrt(dx * dx + dy * dy) / step).ceil());
     return [
       for (var i = 0; i <= n; i++)

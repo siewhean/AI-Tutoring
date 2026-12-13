@@ -1,9 +1,9 @@
 import 'dart:io';
-import 'dart:ui' show PointerDeviceKind;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:education_protocol/education_protocol.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:universal_ink/universal_ink.dart';
 import 'package:learning_app/clarify/clarify.dart';
 import 'package:learning_app/clarify/clarify_sheet.dart';
 import 'package:learning_app/design/tokens.dart';
@@ -252,7 +252,7 @@ void main() {
 
         expect(tutor.player.reducedMotion, isTrue);
 
-        for (final label in ['Notebooks', 'Eraser', 'Lasso', 'Select Question', 'Undo', 'Redo', 'More']) {
+        for (final label in ['Notebooks', 'Eraser', 'Lasso', 'Undo', 'Redo', 'More']) {
           final finder = find.bySemanticsLabel(label);
           expect(finder, findsOneWidget, reason: 'Missing semantics label "$label"');
           final rect = tester.getSize(finder);
@@ -269,7 +269,7 @@ void main() {
       }
     });
 
-    testWidgets('Select Question box tool selects questionRegion and More clears it', (tester) async {
+    testWidgets('Lasso Set as Question sets questionRegion and More clears it', (tester) async {
       const size = Size(1024, 768);
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1.0;
@@ -289,14 +289,17 @@ void main() {
       ));
       await tester.pump();
 
-      await tester.tap(find.bySemanticsLabel('Select Question'));
+      // The question is set from the lasso's menu (the separate Select Question box was
+      // removed, 13 Dec 2026: one way to set the question).
+      await tester.runAsync(() => c.commitStroke(
+          const [InkPoint(200, 200, 0), InkPoint(320, 210, 30)], tool: 'stylus'));
+      await tester.tap(find.bySemanticsLabel('Lasso'));
       await tester.pump();
-      expect(c.tool, Tool.selectQuestion);
-
+      expect(c.tool, Tool.lasso);
+      c.select({c.page.strokes.keys.single});
+      await tester.pump();
       await tester.runAsync(() async {
-        final g = await tester.startGesture(const Offset(200, 200), kind: PointerDeviceKind.stylus);
-        await g.moveTo(const Offset(500, 420));
-        await g.up();
+        await tester.tap(find.text('Set as Question'));
       });
       // The region is written to a real file: wait for it rather than a fixed 50 ms, which a
       // busy CI runner can exceed.

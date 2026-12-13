@@ -14,7 +14,7 @@ import 'pencil_input.dart';
 
 /// Pen, eraser and lasso. The lasso picks ink to move, resize, delete, duplicate, recolour,
 /// or set as the question for Mark (it replaced the rectangle "Select Question" tool).
-enum Tool { pen, highlighter, eraser, lasso, selectQuestion }
+enum Tool { pen, highlighter, eraser, lasso }
 
 /// Owns one page through its [SemanticNotebook]: the operation log on disk, the
 /// live strokes, the line objects and the question region. Every change goes
@@ -298,6 +298,14 @@ class NotebookController extends ChangeNotifier {
   /// Pen choices, as indexes into Tokens.penColorHex and Tokens.penWidths.
   int penColor = 0;
   int penSize = 1;
+
+  /// Pen draw-and-hold turns lines and shapes clean (pen options switch; on by default).
+  bool snapShapes = true;
+
+  void setSnapShapes(bool on) {
+    snapShapes = on;
+    notifyListeners();
+  }
 
   /// Highlighter choices, as indexes into Tokens.highlightColorHex and Tokens.highlightWidths.
   int highlightColor = 0;

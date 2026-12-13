@@ -87,7 +87,7 @@ void main() {
       await g.moveTo(area.center + const Offset(40, 15));
       await g.moveTo(area.center + const Offset(80, -10));
       await g.moveTo(area.center + const Offset(120, 0));
-      await tester.pump(const Duration(milliseconds: 600)); // hold
+      await tester.pump(const Duration(milliseconds: 800)); // hold
       await g.moveTo(area.center + const Offset(150, 0)); // swing the end
       final before = c.revision;
       await liftAndSettle(tester, g.up, () => c.revision > before, c: c);

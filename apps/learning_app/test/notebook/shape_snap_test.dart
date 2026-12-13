@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:learning_app/notebook/notebook_controller.dart';
 import 'package:learning_app/notebook/notebook_screen.dart';
+import 'package:learning_app/notebook/page_painters.dart';
 import 'package:learning_app/notebook/shape_snap.dart';
 import 'package:universal_ink/universal_ink.dart';
 import 'settle.dart';
@@ -64,6 +65,51 @@ void main() {
     expect(ShapeSnap.recognise(wobbly([[100, 100], [200, 100], [100, 200], [200, 200]])), isNull);
   });
 
+  test('lines snap to level, upright and 45 degrees, but not far off them', () {
+    final level = ShapeSnap.recognise(wobbly([[100, 100], [300, 106]], wobble: 0.5))!; // about 1.7 degrees
+    expect(level.points.last.y, closeTo(level.points.first.y, 0.01));
+    final thirty = ShapeSnap.snapAngle(Offset.zero, Offset(math.cos(0.55), math.sin(0.55)) * 100); // 31.5 degrees
+    expect(math.atan2(thirty.dy, thirty.dx), closeTo(math.pi / 6, 1e-9));
+    final off = ShapeSnap.snapAngle(Offset.zero, Offset(math.cos(0.65), math.sin(0.65)) * 100); // 37 degrees
+    expect(math.atan2(off.dy, off.dx), closeTo(0.65, 1e-9));
+  });
+
+  test('a snapped shape follows the Pencil before lifting', () {
+    // A box: the corner under the Pencil moves, the opposite corner stays.
+    final box = ShapeSnap.recognise(wobbly([[100, 100], [300, 100], [300, 220], [100, 220]], close: true))!;
+    final grown = box.follow(const Offset(100, 100), const Offset(60, 40));
+    final xs = grown.points.map((p) => p.x), ys = grown.points.map((p) => p.y);
+    expect(xs.reduce(math.min), closeTo(60, 3));
+    expect(ys.reduce(math.min), closeTo(40, 3));
+    expect(xs.reduce(math.max), closeTo(300, 3));
+    expect(ys.reduce(math.max), closeTo(220, 3));
+
+    // A circle grows from its centre.
+    final circle = ShapeSnap.recognise(wobblyCircle(200, 200, 80, 80))!;
+    final bigger = circle.follow(const Offset(280, 200), const Offset(320, 200));
+    expect(bigger.rx, closeTo(circle.rx * 1.5, 0.5));
+    expect(bigger.centre, circle.centre);
+
+    // A triangle turns about its centre.
+    final tri = ShapeSnap.recognise(wobbly([[200, 100], [300, 260], [100, 260]], close: true))!;
+    final c = tri.corners.reduce((a, b) => a + b) / 3;
+    final from = tri.corners.first, to = c + Offset(-(from - c).dy, (from - c).dx); // a quarter turn
+    final turned = tri.follow(from, to);
+    expect((turned.corners.first - to).distance, lessThan(1));
+
+    // A line's end follows, snapping level.
+    final line = ShapeSnap.recognise(wobbly([[100, 100], [300, 100]], wobble: 0.5))!;
+    final longer = line.follow(const Offset(300, 100), const Offset(400, 103));
+    expect(longer.points.last.x, closeTo(400, 0.5));
+    expect(longer.points.last.y, closeTo(100, 0.5));
+  });
+
+  test('a held letter stays as written', () {
+    // A "0" one rule tall, and a "1".
+    expect(ShapeSnap.recognise(wobblyCircle(200, 200, 10, 14)), isNull);
+    expect(ShapeSnap.recognise(wobbly([[200, 100], [202, 130]], wobble: 0.3)), isNull);
+  });
+
   test('snapped points draw at an even pen width', () {
     final s = ShapeSnap.recognise(wobblyCircle(200, 200, 80, 80))!;
     expect(s.points.every((p) => p.pressure == 0.5), isTrue);
@@ -94,7 +140,7 @@ void main() {
       for (final d in const [Offset(150, 3), Offset(152, 100), Offset(-2, 98), Offset(1, 2)]) {
         await g.moveTo(o + d);
       }
-      if (hold) await tester.pump(const Duration(milliseconds: 600));
+      if (hold) await tester.pump(const Duration(milliseconds: 800));
       final before = c.revision;
       await liftAndSettle(tester, g.up, () => c.revision > before, c: c);
       return c.page.strokes.values.last.points;
@@ -105,6 +151,33 @@ void main() {
       final pts = await drawLoop(tester, area, hold: true);
       expect(pts.every((p) => p.pressure == 0.5), isTrue);
       expect(pts.length, greaterThan(50));
+    });
+
+    testWidgets('after the snap, dragging resizes the box before lifting', (tester) async {
+      final area = await open(tester);
+      final o = area.center;
+      final g = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: 31);
+      await g.down(o);
+      for (final d in const [Offset(150, 3), Offset(152, 100), Offset(-2, 98), Offset(1, 2)]) {
+        await g.moveTo(o + d);
+      }
+      await tester.pump(const Duration(milliseconds: 800)); // hold: snaps
+      await g.moveTo(o + const Offset(-60, -40)); // drag the corner out
+      final before = c.revision;
+      await liftAndSettle(tester, g.up, () => c.revision > before, c: c);
+      final pts = c.page.strokes.values.single.points;
+      final xs = pts.map((p) => p.x).toList();
+      final width = xs.reduce(math.max) - xs.reduce(math.min);
+      // 150 screen points drawn, 60 more dragged: the box is wider than drawn.
+      final fitted = PageTransform.fit(area.size);
+      expect(width * fitted.scale, greaterThan(190));
+    });
+
+    testWidgets('the shape switch off: a held box stays as drawn', (tester) async {
+      final area = await open(tester);
+      c.setSnapShapes(false);
+      final pts = await drawLoop(tester, area, hold: true);
+      expect(pts.length, lessThan(10));
     });
 
     testWidgets('draw a box and lift without holding: it stays as drawn', (tester) async {

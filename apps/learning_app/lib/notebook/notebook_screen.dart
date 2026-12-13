@@ -615,11 +615,6 @@ class _Toolbar extends StatelessWidget {
           label: 'Lasso',
           selected: c.tool == Tool.lasso,
           onPressed: () => c.tapTool(Tool.lasso)),
-      _IconButton(
-          icon: CupertinoIcons.crop,
-          label: 'Select Question',
-          selected: c.tool == Tool.selectQuestion,
-          onPressed: () => c.tapTool(Tool.selectQuestion)),
     ]);
 
     final actions = Row(mainAxisSize: MainAxisSize.min, children: [
@@ -789,12 +784,11 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   Offset _anchor = Offset.zero; // resize anchor, page units
   List<double>? _dragMatrix;
   int _selVersion = 0;
-  Offset? _selStart, _selEnd;
   String _toolKind = 'stylus';
 
   // Full-rate Pencil samples from iOS (pencil_input.dart) for the stroke in progress.
   StreamSubscription<PencilEvent>? _pencilSub;
-  final List<PencilSample> _native = [];
+  List<PencilSample> _native = []; // a new list per stroke, so a commit keeps its own
   List<PencilSample> _nativePredicted = const [];
   bool _nativeDone = true;
   Completer<void>? _nativeEnded;
@@ -818,28 +812,56 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   // Highlighter "hold to straighten": still for a moment with the Pencil down snaps the mark
   // into a straight line from where it began; moving on swings its end.
   Timer? _holdTimer;
-  InkPoint _holdAt = const InkPoint(0, 0, 0);
+  Offset _holdAt = Offset.zero; // screen points: "still" feels the same at any zoom
+  InkPoint? _lastPoint; // the newest page point under the Pencil
   bool _straightened = false;
-  ShapeSnap? _snap; // the pen stroke in progress became this shape
+  // Pen draw-and-hold: the stroke became [_snapBase] when the Pencil was at [_snapFrom]; until
+  // it lifts, the shape follows the Pencil (_snap is the shape as it stands now).
+  ShapeSnap? _snap, _snapBase;
+  Offset _snapFrom = Offset.zero;
+  final ValueNotifier<List<InkPoint>?> _pulse = ValueNotifier(null); // the shape that just snapped
+  Timer? _pulseTimer;
 
-  void _restartHold(InkPoint p) {
-    _holdAt = p;
+  /// The tool the current stroke started with: a double tap or toolbar tap while the Pencil
+  /// is down changes the next stroke, never this one.
+  Tool? _strokeTool;
+
+  static const double _holdSlop = 5; // screen points
+
+  void _held(Offset screen, InkPoint page) {
+    _lastPoint = page;
+    if ((screen - _holdAt).distance <= _holdSlop && _holdTimer != null) return;
+    _holdAt = screen;
     _holdTimer?.cancel();
     _holdTimer = Timer(Highlighter.hold, () {
+      _holdTimer = null;
       if (!mounted || _pointer == null) return;
       final pts = _live.points;
-      if (c.tool == Tool.highlighter) {
+      final last = _lastPoint;
+      if (last == null) return;
+      if (_strokeTool == Tool.highlighter) {
         if (!Highlighter.longEnough(pts)) return;
         _straightened = true;
-        _live.replace(Highlighter.straight(pts.first, pts.last), const []);
-      } else if (c.tool == Tool.pen && _snap == null) {
+        _live.replace(Highlighter.straight(pts.first, last), const []);
+      } else if (_strokeTool == Tool.pen && _snap == null && c.snapShapes) {
         // Pen: a line, triangle, rectangle, circle or ellipse snaps clean; writing stays.
         final snap = ShapeSnap.recognise(pts);
         if (snap == null) return;
-        _snap = snap;
+        _snap = _snapBase = snap;
+        _snapFrom = Offset(last.x, last.y);
         _live.replace(snap.points, const []);
+        _flash(snap.points);
       }
     });
+  }
+
+  /// A brief outline over a shape that just snapped, so the change is noticed. None with
+  /// Reduce Motion on.
+  void _flash(List<InkPoint> pts) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return;
+    _pulse.value = pts;
+    _pulseTimer?.cancel();
+    _pulseTimer = Timer(const Duration(milliseconds: 260), () => _pulse.value = null);
   }
 
   // Two-finger tap undoes, three-finger tap redoes; the same fingers otherwise scroll and zoom.
@@ -994,6 +1016,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     _flingTicker.dispose();
     _tapNoteTimer?.cancel();
     _holdTimer?.cancel();
+    _pulseTimer?.cancel();
+    _pulse.dispose();
     _tapNote.dispose();
     super.dispose();
   }
@@ -1004,7 +1028,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         c.pencilDoubleTap(action);
       case PencilSamples(:final phase, :final coalesced, :final predicted):
         if (phase == 'began') {
-          _native.clear();
+          _native = [];
           _nativeDone = false;
         }
         _native.addAll(coalesced);
@@ -1015,14 +1039,14 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           _nativeEnded?.complete();
           _nativeEnded = null;
         }
-        if (_pointer != null && c.tool == Tool.pen && _toolKind == 'stylus' && _snap == null) _showNative();
+        if (_pointer != null && _strokeTool == Tool.pen && _toolKind == 'stylus' && _snap == null) _showNative();
     }
   }
 
   /// Native samples for the current stroke in page units, or null when there are too few to
   /// be better than Flutter's own events (another platform, or the plugin is off).
-  List<InkPoint>? _nativePoints(List<PencilSample> samples) {
-    final t = _t, start = _strokeStart;
+  List<InkPoint>? _nativePoints(List<PencilSample> samples, [Duration? strokeStart]) {
+    final t = _t, start = strokeStart ?? _strokeStart;
     final box = context.findRenderObject() as RenderBox?;
     if (t == null || start == null || box == null || !box.hasSize) return null;
     final startUs = start.inMicroseconds.toDouble();
@@ -1066,6 +1090,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   void _down(PointerDownEvent e, PageTransform t) {
     if (_navDown(e)) return;
     if (_pointer != null || !_accepts(e)) return;
+    // With finger drawing on, a resting palm still never draws.
+    if (e.kind == PointerDeviceKind.touch && e.radiusMajor > palmRadius) return;
     if (_touches.isNotEmpty) {
       _taps.reset(); // a palm that landed first stops scrolling and is never a tap
       setState(_touches.clear);
@@ -1080,24 +1106,28 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       _ => 'unknown',
     };
     BakeoffProbe.instance.down(e);
-    switch (c.tool) {
+    final tool = _strokeTool = c.tool;
+    _holdTimer?.cancel();
+    _holdTimer = null;
+    switch (tool) {
       case Tool.pen:
-        _snap = null;
+        _snap = _snapBase = null;
         final p = _point(e, t);
         _live.add(p);
-        _restartHold(p);
+        _held(e.localPosition, p);
       case Tool.highlighter:
         _straightened = false;
         final p = _point(e, t);
         _live.add(p);
-        _restartHold(p);
+        _held(e.localPosition, p);
       case Tool.eraser:
+        // A new pass starts its own preview (the last one may still be saving).
+        _pendingErase.clear();
+        _partial = const {};
+        _erasePath.clear();
         _erase(e, t);
       case Tool.lasso:
         _lassoDown(e, t);
-      case Tool.selectQuestion:
-        final p = t.toPage(e.localPosition);
-        setState(() => _selStart = _selEnd = p);
     }
   }
 
@@ -1105,16 +1135,18 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (_navMove(e)) return;
     if (e.pointer != _pointer) return;
     BakeoffProbe.instance.move(e);
-    switch (c.tool) {
+    switch (_strokeTool ?? c.tool) {
       case Tool.pen:
         final p = _point(e, t);
-        final snap = _snap;
-        if (snap != null) {
-          // A snapped line follows the Pencil's end; other shapes hold still.
-          if (snap.shape == SnapShape.line) _live.replace(ShapeSnap.line(snap.points.first, p), const []);
+        final base = _snapBase;
+        if (base != null) {
+          // Until the Pencil lifts, the snapped shape follows it: a line's end, a box's corner,
+          // or the size and turn of anything else.
+          final s = _snap = base.follow(_snapFrom, Offset(p.x, p.y));
+          _live.replace(s.points, const []);
           break;
         }
-        if ((Offset(p.x, p.y) - Offset(_holdAt.x, _holdAt.y)).distance > Highlighter.holdSlop) _restartHold(p);
+        _held(e.localPosition, p);
         if (_toolKind == 'stylus' && !_nativeDone && _native.length >= 2) {
           _showNative(); // 240 Hz samples already cover this frame
         } else {
@@ -1126,14 +1158,12 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           _live.replace(Highlighter.straight(_live.points.first, p), const []);
         } else {
           _live.add(p);
-          if ((Offset(p.x, p.y) - Offset(_holdAt.x, _holdAt.y)).distance > Highlighter.holdSlop) _restartHold(p);
+          _held(e.localPosition, p);
         }
       case Tool.eraser:
         _erase(e, t);
       case Tool.lasso:
         _lassoMove(e, t);
-      case Tool.selectQuestion:
-        setState(() => _selEnd = t.toPage(e.localPosition));
     }
   }
 
@@ -1142,60 +1172,52 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (e.pointer != _pointer) return;
     _pointer = null;
     BakeoffProbe.instance.up();
-    switch (c.tool) {
+    final tool = _strokeTool ?? c.tool;
+    _strokeTool = null;
+    _holdTimer?.cancel();
+    _holdTimer = null;
+    final kind = _toolKind;
+    switch (tool) {
       case Tool.pen:
-        _holdTimer?.cancel();
         var points = _live.take();
-        if (_snap != null) {
-          _snap = null;
-          _native.clear();
-          await c.commitStroke(points, tool: _toolKind);
+        if (_snapBase != null) {
+          _snap = _snapBase = null;
+          await c.commitStroke(points, tool: kind);
           break;
         }
-        if (_toolKind == 'stylus' && _native.isNotEmpty) {
+        // Keep this stroke's own samples and start time: a new stroke may begin while we wait.
+        final native = _native, start = _strokeStart;
+        if (kind == 'stylus' && native.isNotEmpty) {
           // The native "ended" batch can land just after Flutter's pointer up.
           if (!_nativeDone) {
             final done = _nativeEnded ??= Completer<void>();
             await done.future.timeout(const Duration(milliseconds: 60), onTimeout: () {});
           }
-          final hi = _nativePoints(_native);
+          final hi = _nativePoints(native, start);
           if (hi != null && hi.length >= points.length) points = hi;
-          _native.clear();
         }
-        await c.commitStroke(points, tool: _toolKind);
+        await c.commitStroke(points, tool: kind);
       case Tool.highlighter:
-        _holdTimer?.cancel();
-        await c.commitStroke(_live.take(), tool: _toolKind, highlight: true);
+        await c.commitStroke(_live.take(), tool: kind, highlight: true);
       case Tool.eraser:
         final ids = Set.of(_pendingErase);
         final partial = _partial;
+        _eraserAt.value = null;
+        // Save first, then drop the preview, so erased ink never flashes back.
+        if (c.eraserMode == EraserMode.whole) {
+          await c.eraseStrokes(ids);
+        } else {
+          await c.commitPartialErase(partial);
+        }
+        if (!mounted || _pointer != null) break; // a new stroke already reset the preview
         setState(() {
           _pendingErase.clear();
           _partial = const {};
           _erasePath.clear();
           _eraseVersion++;
         });
-        _eraserAt.value = null;
-        if (c.eraserMode == EraserMode.whole) {
-          await c.eraseStrokes(ids);
-        } else {
-          await c.commitPartialErase(partial);
-        }
       case Tool.lasso:
         await _lassoUp();
-      case Tool.selectQuestion:
-        final a = _selStart, b = _selEnd;
-        setState(() => _selStart = _selEnd = null);
-        if (a != null && b != null && (a - b).distance > 12) {
-          double clampX(double v) => v.clamp(0.0, Tokens.pageWidth).toDouble();
-          double clampY(double v) => v.clamp(0.0, Tokens.pageHeight).toDouble();
-          await c.setQuestionRegion(Region(
-            clampX(math.min(a.dx, b.dx)),
-            clampY(math.min(a.dy, b.dy)),
-            clampX(math.max(a.dx, b.dx)),
-            clampY(math.max(a.dy, b.dy)),
-          ));
-        }
     }
   }
 
@@ -1203,9 +1225,12 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (_navEnd(e)) return;
     if (e.pointer != _pointer) return;
     _pointer = null;
+    _strokeTool = null;
     _holdTimer?.cancel();
+    _holdTimer = null;
+    _snap = _snapBase = null;
     _live.take(); // a cancelled touch leaves no ink
-    _native.clear();
+    _native = [];
     _pendingErase.clear();
     _partial = const {};
     _erasePath.clear();
@@ -1215,7 +1240,6 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     setState(() {
       _drag = _LassoDrag.none;
       _dragMatrix = null;
-      _selStart = _selEnd = null;
       _selVersion++;
     });
   }
@@ -1339,14 +1363,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       final t = _t = _view.compose(fitted);
       final selected = c.selection;
       final box = selectionBox(c.page, selected, _dragMatrix);
-      final region = (_selStart != null && _selEnd != null)
-          ? Region(
-              math.min(_selStart!.dx, _selEnd!.dx),
-              math.min(_selStart!.dy, _selEnd!.dy),
-              math.max(_selStart!.dx, _selEnd!.dx),
-              math.max(_selStart!.dy, _selEnd!.dy),
-            )
-          : c.questionRegion;
+      final region = c.questionRegion;
       return Semantics(
         label: 'Notebook page. ${c.page.strokes.length} strokes. ${c.lines.liveLines().length} lines.',
         child: Listener(
@@ -1390,6 +1407,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                               : LiveStrokePainter(_live, strokeColor(Tokens.penColorHex[c.penColor]),
                                   width: Tokens.penWidths[c.penSize]))),
                   if (c.tool == Tool.lasso) IgnorePointer(child: CustomPaint(painter: LassoLoopPainter(_loop))),
+                  IgnorePointer(
+                      child: CustomPaint(
+                          painter: SnapPulsePainter(_pulse, CupertinoColors.systemBlue.resolveFrom(context)))),
                   if (c.tool == Tool.eraser)
                     IgnorePointer(
                         child: CustomPaint(
@@ -1694,6 +1714,18 @@ class ToolOptions extends StatelessWidget {
               diameters: [for (final w in Tokens.penWidths) w * 2.4],
               fill: strokeColor(Tokens.penColorHex[c.penColor])),
         ]),
+        const SizedBox(height: Tokens.gap),
+        // Draw and hold to snap a line or shape; the switch is the way to turn it off.
+        MergeSemantics(
+          child: SizedBox(
+            height: Tokens.minTarget,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text('Snap shapes when held', style: TextStyle(color: label)),
+              const SizedBox(width: Tokens.gap),
+              CupertinoSwitch(value: c.snapShapes, onChanged: c.setSnapShapes),
+            ]),
+          ),
+        ),
       ];
     } else if (c.optionsFor == Tool.highlighter) {
       rows = [
