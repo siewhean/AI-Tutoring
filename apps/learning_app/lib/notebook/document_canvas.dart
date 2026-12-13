@@ -48,6 +48,20 @@ class _DocumentCanvasState extends State<DocumentCanvas> with SingleTickerProvid
   int _writing = 0;
 
   static const double palmRadius = 35;
+  Offset _handFrom = Offset.zero;
+
+  bool _panning = false; // one finger has moved past the slop and is scrolling
+
+  /// A page started writing. A touch already down was the hand landing just before the
+  /// Pencil: it stops scrolling and is never a tap.
+  void _pencilDown() {
+    if (_touches.isEmpty) return;
+    _taps.reset();
+    _stopFling();
+    _touches.clear();
+    _panning = false;
+  }
+
   bool get _pinching => _touches.length >= 2;
 
   VelocityTracker _velocity = VelocityTracker.withKind(PointerDeviceKind.touch);
@@ -176,7 +190,11 @@ class _DocumentCanvasState extends State<DocumentCanvas> with SingleTickerProvid
     if (e.kind != PointerDeviceKind.touch || _claimed.contains(e.pointer)) return;
     if (_writing > 0 || e.radiusMajor > palmRadius) return; // the hand, not a scroll
     _stopFling();
-    if (_touches.isEmpty) _tapView = _view;
+    if (_touches.isEmpty) {
+      _tapView = _view;
+      _handFrom = e.localPosition;
+      _panning = false;
+    }
     _taps.down(e.pointer, e.localPosition, e.timeStamp);
     _touches[e.pointer] = e.localPosition;
     _rebaseline();
@@ -187,6 +205,14 @@ class _DocumentCanvasState extends State<DocumentCanvas> with SingleTickerProvid
     if (!_touches.containsKey(e.pointer)) return;
     _touches[e.pointer] = e.localPosition;
     _taps.move(e.pointer, e.localPosition);
+    // One finger scrolls only once it has moved past the touch slop, as in any iPad scroll
+    // view, so a hand settling on the glass before the Pencil lands never shifts the pages.
+    if (_pinching) {
+      _panning = true;
+    } else if (!_panning) {
+      if ((e.localPosition - _handFrom).distance < kTouchSlop) return;
+      _panning = true; // then catches up from where the finger landed, as UIScrollView does
+    }
     final focal = _focal;
     final next = _pinching
         ? PageZoom.pinch(_gestureStart, _focalStart, focal, _spanStart > 0 ? _span / _spanStart : 1)
@@ -285,7 +311,10 @@ class _DocumentCanvasState extends State<DocumentCanvas> with SingleTickerProvid
                             embedded: _Embedding(
                               optionsOwner: activeC,
                               claim: _claimed.add,
-                              onWriting: (on) => _writing = math.max(0, _writing + (on ? 1 : -1)),
+                              onWriting: (on) {
+                                _writing = math.max(0, _writing + (on ? 1 : -1));
+                                if (on) _pencilDown();
+                              },
                               onActivate: () => doc.setActivePage(i),
                               zoom: _view.zoom,
                             ),

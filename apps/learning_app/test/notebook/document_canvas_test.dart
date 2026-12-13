@@ -83,4 +83,45 @@ void main() {
     expect(find.byType(ToolOptions), findsNothing);
     expect(doc.pages[0].page.strokes, isEmpty);
   });
+
+  testWidgets('a palm that lands just before the Pencil does not shift the pages', (tester) async {
+    tester.view.physicalSize = const Size(1024, 768);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final doc = (await tester.runAsync(() async {
+      final store = await NotebookLibraryStore.open(tmp);
+      final meta = store.notebooks.first;
+      await store.addPage(meta.id);
+      return NotebookDocumentController.open(store, store.byId(meta.id)!);
+    }))!;
+    addTearDown(() async {
+      await tester.runAsync(doc.close);
+    });
+    await tester.pumpWidget(CupertinoApp(home: NotebookScreen.document(document: doc, title: 'Notes')));
+    await tester.pump();
+
+    Future<void> stroke() => tester.runAsync(() async {
+          final g = await tester.startGesture(const Offset(450, 300), kind: PointerDeviceKind.stylus, pointer: 50);
+          await g.moveTo(const Offset(520, 300));
+          await g.up();
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        });
+
+    await stroke(); // where a stroke lands with no hand on the glass
+    await tester.pumpAndSettle();
+
+    // The side of the hand lands, slides a little, then the Pencil writes.
+    final palm = await tester.startGesture(const Offset(600, 600), kind: PointerDeviceKind.touch, pointer: 51);
+    await palm.moveTo(const Offset(600, 588));
+    await tester.pump();
+    await stroke();
+    await palm.up();
+    await tester.pumpAndSettle();
+
+    final strokes = doc.pages[0].page.strokes.values.toList();
+    expect(strokes, hasLength(2));
+    expect(strokes[1].points.first.y, closeTo(strokes[0].points.first.y, 0.01),
+        reason: 'the hand slid the pages 12 points; that is put back');
+  });
 }

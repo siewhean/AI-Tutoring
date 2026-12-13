@@ -1181,6 +1181,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   /// A contact this wide (points) is a resting palm or the side of a hand, never a finger.
   static const double palmRadius = 35;
 
+  Offset _handFrom = Offset.zero; // where the first finger landed
+  bool _panning = false; // one finger has moved past the slop and is scrolling
+
   bool get _pinching => _touches.length >= 2;
 
   // Highlighter "hold to straighten": still for a moment with the Pencil down snaps the mark
@@ -1393,7 +1396,11 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (_pointer != null) return true; // the Pencil is writing: a touch now is the hand
     if (e.radiusMajor > palmRadius) return true;
     _stopFling();
-    if (_touches.isEmpty) _tapView = _view;
+    if (_touches.isEmpty) {
+      _tapView = _view;
+      _handFrom = e.localPosition;
+      _panning = false;
+    }
     _taps.down(e.pointer, e.localPosition, e.timeStamp);
     _touches[e.pointer] = e.localPosition;
     _rebaseline();
@@ -1405,6 +1412,13 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (!_touches.containsKey(e.pointer)) return false;
     _touches[e.pointer] = e.localPosition;
     _taps.move(e.pointer, e.localPosition);
+    // One finger scrolls only past the touch slop, so a settling hand never shifts the page.
+    if (_pinching) {
+      _panning = true;
+    } else if (!_panning) {
+      if ((e.localPosition - _handFrom).distance < kTouchSlop) return true;
+      _panning = true; // then catches up from where the finger landed, as UIScrollView does
+    }
     final focal = _focal;
     final next = _pinching
         ? PageZoom.pinch(_gestureStart, _focalStart, focal, _spanStart > 0 ? _span / _spanStart : 1)
@@ -1544,7 +1558,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     // With finger drawing on, a resting palm still never draws.
     if (e.kind == PointerDeviceKind.touch && e.radiusMajor > palmRadius) return;
     if (_touches.isNotEmpty) {
-      _taps.reset(); // a palm that landed first stops scrolling and is never a tap
+      // A palm that landed just before the Pencil stops scrolling and is never a tap.
+      _taps.reset();
+      _stopFling();
+      _panning = false;
       setState(_touches.clear);
     }
     c.closeOptions();
