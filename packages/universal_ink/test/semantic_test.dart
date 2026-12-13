@@ -456,4 +456,41 @@ void main() {
       }
     });
   });
+
+  group('highlighter isolation', () {
+    test('highlighter strokes are excluded from groupLines and CropRenderer', () async {
+      final nb = await d10Page();
+      final beforeLines = lineSnapshot(nb);
+      await nb.apply(NotebookOp(
+        opId: 'op-hl-1',
+        pageId: 'p1',
+        seq: 4,
+        author: InkAuthor.student,
+        payload: AddStroke(Stroke(
+          strokeId: 'hl-1',
+          layer: InkLayer.studentInk,
+          tool: 'stylus',
+          brushVersion: 'highlighter-1',
+          width: 18.0,
+          color: '#FFE042',
+          points: const [InkPoint(35, 105, 0), InkPoint(130, 105, 16)],
+        )),
+      ));
+      expect(nb.page.strokes['hl-1']!.isHighlighter, isTrue);
+      expect(nb.lines.liveLines().map((o) => o.strokeIds), [
+        ['a1', 'a2'],
+        ['b1'],
+      ]);
+      // Existing line IDs and stroke lists remain untouched.
+      expect(lineSnapshot(nb), beforeLines);
+
+      final q = await nb.setQuestionRegion(const Bounds(0, 0, 400, 300));
+      final plan = nb.planCrop(questionRegionId: q.objectId);
+      final img = CropRenderer(nb).rasterize(plan, marginLabels: false);
+      // Point along hl-1 between a1 (40..52) and a2 (100..112) must remain pure paper (255).
+      final midX = (8 + (75 - plan.bounds!.x0) * plan.scale).round();
+      final midY = (8 + (105 - plan.bounds!.y0) * plan.scale).round();
+      expect(img.at(midX, midY), 255);
+    });
+  });
 }

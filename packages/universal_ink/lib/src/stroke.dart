@@ -103,6 +103,9 @@ class Stroke {
   final List<InkPoint> points;
   final List<String> parentStrokeIds;
 
+  /// Highlighter strokes are translucent behind-ink overlays excluded from line grouping and OCR crops.
+  bool get isHighlighter => brushVersion.startsWith('highlighter-');
+
   factory Stroke.fromJson(Map<String, dynamic> j) => Stroke(
         strokeId: j['stroke_id'] as String,
         layer: layerFromJson(j['layer'] as String),

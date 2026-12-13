@@ -7,11 +7,16 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart' show FrictionSimulation;
 import 'package:flutter/scheduler.dart' show Ticker;
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:universal_ink/universal_ink.dart';
 
 import '../ai_writing/ai_stage_layer.dart';
 import '../clarify/clarify.dart';
 import '../clarify/clarify_sheet.dart';
+import '../conversation/conversation_model.dart';
+import '../conversation/conversation_panel.dart';
+import '../design/fluid_motion.dart';
+import '../design/glass_surface.dart';
 import '../design/tokens.dart';
 import '../g0/bakeoff_probe.dart';
 import '../learning_progress/review_bank.dart';
@@ -19,31 +24,59 @@ import '../learning_progress/review_queue.dart';
 import '../learning_progress/review_screen.dart';
 import '../pdf/pdf_crop_sheet.dart';
 import '../pdf/pdf_importer.dart';
+import 'auto_shape.dart';
+import 'document_canvas.dart';
 import 'notebook_controller.dart';
+import 'notebook_document.dart';
 import 'eraser.dart';
 import 'lasso.dart';
 import 'page_nav.dart';
 import 'page_painters.dart';
 import 'pencil_input.dart';
 import 'page_zoom.dart';
+import 'scribble_erase.dart';
+import 'selection_actions.dart';
+import 'tool_options_popover.dart';
 import 'tutor_caption.dart';
 import '../tutor_session/tutor_session.dart';
 import '../tutor_session/tutor_setup.dart';
 
-/// The notebook page. Layout and controls follow docs/design/notebook-screen.md.
+export 'tool_options_popover.dart' show ToolOptions;
+
+/// The notebook workspace: frosted toolbar, continuous multi-page (or single-page)
+/// Notes canvas, and an adaptive collapsible AI Tutor Conversation pane.
 class NotebookScreen extends StatefulWidget {
   const NotebookScreen({
     super.key,
-    required this.controller,
+    required NotebookController controller,
     required this.title,
     this.tutor,
     this.reviewQueue,
     this.reviewBank,
     this.pages,
     this.pdfImporter,
-  });
+  })  : _controller = controller,
+        document = null,
+        tutorForPage = null,
+        conversationLog = null;
 
-  final NotebookController controller;
+  const NotebookScreen.document({
+    super.key,
+    required NotebookDocumentController this.document,
+    required this.title,
+    this.tutorForPage,
+    this.conversationLog,
+    this.reviewQueue,
+    this.reviewBank,
+    this.pdfImporter,
+  })  : _controller = null,
+        tutor = null,
+        pages = null;
+
+  final NotebookController? _controller;
+  final NotebookDocumentController? document;
+  final TutorSession? Function(int pageIndex)? tutorForPage;
+  final ConversationLog? conversationLog;
   final String title;
 
   /// Page number and moves between pages, or null for a single page.
@@ -61,29 +94,75 @@ class NotebookScreen extends StatefulWidget {
 }
 
 class _NotebookScreenState extends State<NotebookScreen> {
-  NotebookController get c => widget.controller;
-  TutorSession? get tutor => widget.tutor;
+  NotebookController get c => widget.document?.activeController ?? widget._controller!;
+  TutorSession? get tutor =>
+      widget.document != null ? widget.tutorForPage?.call(widget.document!.activePageIndex) : widget.tutor;
+
+  final DocumentCanvasController _docCanvasController = DocumentCanvasController();
+  late final ConversationLog _fallbackLog = ConversationLog();
+  ConversationLog get _conversationLog => tutor?.conversation ?? widget.conversationLog ?? _fallbackLog;
+
   TutorPhase _phase = TutorPhase.idle;
   bool _sheetOpen = false;
+  bool _conversationOpen = false;
+  TutorSession? _observedTutor;
 
   @override
   void initState() {
     super.initState();
-    c.addListener(_changed);
-    tutor?.addListener(_tutorChanged);
+    widget._controller?.addListener(_changed);
+    widget.document?.addListener(_docChanged);
+    _attachTutor(tutor);
     BakeoffProbe.instance.start();
   }
 
   @override
+  void didUpdateWidget(NotebookScreen old) {
+    super.didUpdateWidget(old);
+    if (old._controller != widget._controller) {
+      old._controller?.removeListener(_changed);
+      widget._controller?.addListener(_changed);
+    }
+    if (old.document != widget.document) {
+      old.document?.removeListener(_docChanged);
+      widget.document?.addListener(_docChanged);
+    }
+    _attachTutor(tutor);
+  }
+
+  @override
   void dispose() {
-    c.removeListener(_changed);
-    tutor?.removeListener(_tutorChanged);
+    widget._controller?.removeListener(_changed);
+    widget.document?.removeListener(_docChanged);
+    _observedTutor?.removeListener(_tutorChanged);
+    _fallbackLog.dispose();
     super.dispose();
+  }
+
+  void _attachTutor(TutorSession? next) {
+    if (identical(_observedTutor, next)) return;
+    _observedTutor?.removeListener(_tutorChanged);
+    _observedTutor = next;
+    _observedTutor?.addListener(_tutorChanged);
+    final pending = next?.clarify;
+    if (pending != null && !_sheetOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_observedTutor, next) && identical(next?.clarify, pending) && !_sheetOpen) {
+          unawaited(_showClarify(pending));
+        }
+      });
+    }
+  }
+
+  void _docChanged() {
+    _attachTutor(tutor);
+    if (mounted) setState(() {});
   }
 
   void _changed() => setState(() {});
 
   void _tutorChanged() {
+    if (!mounted) return;
     setState(() {});
     final form = tutor?.clarify;
     if (form != null && !_sheetOpen) unawaited(_showClarify(form));
@@ -212,6 +291,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
   }
 
   Future<void> _mark() async {
+    if (!_conversationOpen) setState(() => _conversationOpen = true);
     final t = tutor;
     if (t != null) {
       if (TutorSetup.invite.isEmpty && t.needsInvite) {
@@ -225,6 +305,12 @@ class _NotebookScreenState extends State<NotebookScreen> {
     // turn would send, and says plainly that the tutor is offline instead of
     // pretending to answer.
     if (!c.showLines) c.toggleLines();
+    _conversationLog.append(
+      role: ConversationRole.system,
+      kind: ConversationEntryKind.notice,
+      text: 'The tutor is offline. Your notebook still works.',
+      dedupeSameLast: true,
+    );
     setState(() => _phase = TutorPhase.unavailable);
   }
 
@@ -238,12 +324,24 @@ class _NotebookScreenState extends State<NotebookScreen> {
       unawaited(t.hint());
       return;
     }
+    _conversationLog.append(
+      role: ConversationRole.system,
+      kind: ConversationEntryKind.notice,
+      text: 'The tutor is offline. Your notebook still works.',
+      dedupeSameLast: true,
+    );
     setState(() => _phase = TutorPhase.unavailable);
   }
 
   Future<void> _ask() async {
     final t = tutor;
     if (t == null) {
+      _conversationLog.append(
+        role: ConversationRole.system,
+        kind: ConversationEntryKind.notice,
+        text: 'The tutor is offline. Your notebook still works.',
+        dedupeSameLast: true,
+      );
       setState(() => _phase = TutorPhase.unavailable);
       return;
     }
@@ -456,12 +554,67 @@ class _NotebookScreenState extends State<NotebookScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Reduce Motion: groups appear at once, with their captions.
-    tutor?.player.reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    tutor?.player.reducedMotion = reduceMotion;
     final active = tutor != null &&
         (tutor!.phase == TutorPhase.reading || tutor!.phase == TutorPhase.checking || tutor!.phase == TutorPhase.speaking);
+
+    final doc = widget.document;
+    final PageNav? nav = doc != null
+        ? PageNav(
+            number: doc.activePageIndex + 1,
+            count: doc.pageCount,
+            onPrevious: doc.activePageIndex > 0
+                ? () => _docCanvasController.scrollToPage(doc.activePageIndex - 1)
+                : null,
+            onNext: doc.activePageIndex + 1 < doc.pageCount
+                ? () => _docCanvasController.scrollToPage(doc.activePageIndex + 1)
+                : null,
+            onAdd: () => unawaited(() async {
+              await doc.addPage();
+              _docCanvasController.scrollToPage(doc.pageCount - 1);
+            }()),
+          )
+        : widget.pages;
+
+    final notesCanvas = Stack(children: [
+      Positioned.fill(
+        child: doc != null
+            ? DocumentCanvas(
+                document: doc,
+                canvasController: _docCanvasController,
+                onAddPage: () async {
+                  await doc.addPage();
+                  _docCanvasController.scrollToPage(doc.pageCount - 1);
+                },
+              )
+            : _PageCanvas(controller: c),
+      ),
+      if (nav != null)
+        Positioned(
+          bottom: Tokens.gap,
+          left: 0,
+          right: 0,
+          child: Center(child: PageNavBar(nav: nav)),
+        ),
+      if (c.optionsFor != null)
+        Positioned(top: Tokens.gap, left: 0, right: 0, child: Center(child: ToolOptions(controller: c))),
+    ]);
+
+    final conversationPanel = ConversationPanel(
+      log: _conversationLog,
+      tutor: tutor,
+      onMark: _mark,
+      onHint: _hint,
+      onClose: () => setState(() => _conversationOpen = false),
+      onJumpToPage: doc != null ? (p) => _docCanvasController.scrollToPage(p - 1) : null,
+      onToggleTutorInk: c.hasTutorInk ? c.toggleTutorInk : null,
+      tutorInkHidden: !c.showTutorInk,
+      hasTutorInk: c.hasTutorInk,
+    );
+
     return CupertinoPageScaffold(
-      backgroundColor: CupertinoColors.systemGroupedBackground,
+      backgroundColor: Tokens.canvasBackdrop.resolveFrom(context),
       child: SafeArea(
         bottom: false,
         child: Column(
@@ -473,44 +626,94 @@ class _NotebookScreenState extends State<NotebookScreen> {
               onHint: _hint,
               onAsk: () => unawaited(_ask()),
               tutorActive: active,
+              conversationOpen: _conversationOpen,
+              onToggleConversation: () => setState(() => _conversationOpen = !_conversationOpen),
               onStop: tutor?.stop ?? () => setState(() => _phase = TutorPhase.idle),
               onMore: _more,
             ),
-            if (tutor == null)
-              TutorCaption(
-                phase: _phase,
-                onStop: () => setState(() => _phase = TutorPhase.idle),
-              )
-            else
-              TutorCaption(
-                phase: tutor!.phase,
-                detail: tutor!.detail,
-                message: tutor!.message,
-                onStop: tutor!.stop,
-                onTypeReply: tutor!.canTypeReply ? _typeReply : null,
-                onNotWhatIWrote: tutor!.correctableLabel != null ? tutor!.notWhatIWrote : null,
-                onSolveTransfer: tutor!.pendingTransfer != null ? () => unawaited(tutor!.focusTransferItem()) : null,
-                onToggleTutorInk: c.hasTutorInk ? c.toggleTutorInk : null,
-                tutorInkHidden: !c.showTutorInk,
-              ),
+            if (!_conversationOpen)
+              if (tutor == null)
+                TutorCaption(
+                  phase: _phase,
+                  onStop: () => setState(() => _phase = TutorPhase.idle),
+                  onOpenConversation: () => setState(() => _conversationOpen = true),
+                )
+              else
+                TutorCaption(
+                  phase: tutor!.phase,
+                  detail: tutor!.detail,
+                  message: tutor!.message,
+                  onStop: tutor!.stop,
+                  onTypeReply: tutor!.canTypeReply ? _typeReply : null,
+                  onNotWhatIWrote: tutor!.correctableLabel != null ? tutor!.notWhatIWrote : null,
+                  onSolveTransfer: tutor!.pendingTransfer != null ? () => unawaited(tutor!.focusTransferItem()) : null,
+                  onToggleTutorInk: c.hasTutorInk ? c.toggleTutorInk : null,
+                  onOpenConversation: () => setState(() => _conversationOpen = true),
+                  tutorInkHidden: !c.showTutorInk,
+                ),
             if (c.recoveredTornBytes > 0)
               const _Notice('The last change before the app closed was incomplete and was not kept.'),
             if (c.quarantinedOps > 0)
               const _Notice('Some recent changes on this page could not be restored. '
                   'They have been set aside, and the rest of your page is here.'),
             Expanded(
-              child: Stack(children: [
-                Positioned.fill(child: _PageCanvas(controller: c)),
-                if (widget.pages != null)
-                  Positioned(
-                    bottom: Tokens.gap,
-                    left: 0,
-                    right: 0,
-                    child: Center(child: PageNavBar(nav: widget.pages!)),
-                  ),
-                if (c.optionsFor != null)
-                  Positioned(top: Tokens.gap, left: 0, right: 0, child: Center(child: ToolOptions(controller: c))),
-              ]),
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final wide = box.maxWidth >= 840;
+                  final animDur = reduceMotion ? Duration.zero : FluidMotion.panelDuration;
+                  if (wide) {
+                    return Row(
+                      children: [
+                        Expanded(child: notesCanvas),
+                        AnimatedContainer(
+                          duration: animDur,
+                          curve: FluidMotion.easeOut,
+                          width: _conversationOpen ? 350 : 0,
+                          clipBehavior: Clip.hardEdge,
+                          decoration: const BoxDecoration(),
+                          child: AnimatedSwitcher(
+                            duration: animDur,
+                            switchInCurve: FluidMotion.easeOut,
+                            switchOutCurve: FluidMotion.easeOut,
+                            child: _conversationOpen
+                                ? Padding(
+                                    key: const ValueKey('conv-open'),
+                                    padding: const EdgeInsets.fromLTRB(0, 8, 8, 8),
+                                    child: conversationPanel,
+                                  )
+                                : const SizedBox.shrink(key: ValueKey('conv-closed')),
+                          ),
+                        ),
+                      ],
+                    );
+                  }
+                  final sheetH = (box.maxHeight * 0.44).clamp(240.0, 390.0);
+                  return Column(
+                    children: [
+                      Expanded(child: notesCanvas),
+                      AnimatedContainer(
+                        duration: animDur,
+                        curve: FluidMotion.easeOut,
+                        height: _conversationOpen ? sheetH : 0,
+                        clipBehavior: Clip.hardEdge,
+                        decoration: const BoxDecoration(),
+                        child: AnimatedSwitcher(
+                          duration: animDur,
+                          switchInCurve: FluidMotion.easeOut,
+                          switchOutCurve: FluidMotion.easeOut,
+                          child: _conversationOpen
+                              ? Padding(
+                                  key: const ValueKey('conv-open'),
+                                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                                  child: conversationPanel,
+                                )
+                              : const SizedBox.shrink(key: ValueKey('conv-closed')),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
             if (BakeoffProbe.enabled) _ProbeFooter(),
           ],
@@ -562,6 +765,8 @@ class _Toolbar extends StatelessWidget {
     required this.onHint,
     required this.onAsk,
     required this.tutorActive,
+    required this.conversationOpen,
+    required this.onToggleConversation,
     required this.onStop,
     required this.onMore,
   });
@@ -572,6 +777,8 @@ class _Toolbar extends StatelessWidget {
   final VoidCallback onHint;
   final VoidCallback onAsk;
   final bool tutorActive;
+  final bool conversationOpen;
+  final VoidCallback onToggleConversation;
   final VoidCallback onStop;
   final VoidCallback onMore;
 
@@ -592,6 +799,11 @@ class _Toolbar extends StatelessWidget {
           selected: c.tool == Tool.pen,
           onPressed: () => c.tapTool(Tool.pen)),
       _IconButton(
+          glyph: _HighlighterGlyph(color: strokeColor(Tokens.highlighterColorHex[c.highlighterColor])),
+          label: 'Highlighter',
+          selected: c.tool == Tool.highlighter,
+          onPressed: () => c.tapTool(Tool.highlighter)),
+      _IconButton(
           glyph: const _EraserGlyph(),
           label: 'Eraser',
           selected: c.tool == Tool.eraser,
@@ -606,49 +818,64 @@ class _Toolbar extends StatelessWidget {
           label: 'Select Question',
           selected: c.tool == Tool.selectQuestion,
           onPressed: () => c.tapTool(Tool.selectQuestion)),
-      const SizedBox(width: Tokens.gapL),
+      const SizedBox(width: Tokens.gap),
       _IconButton(icon: CupertinoIcons.arrow_uturn_left, label: 'Undo', onPressed: c.canUndo ? c.undo : null),
       _IconButton(icon: CupertinoIcons.arrow_uturn_right, label: 'Redo', onPressed: c.canRedo ? c.redo : null),
     ]);
 
     final actions = Row(mainAxisSize: MainAxisSize.min, children: [
+      _IconButton(
+        icon: CupertinoIcons.chat_bubble_2,
+        label: 'Tutor Conversation',
+        selected: conversationOpen,
+        onPressed: onToggleConversation,
+      ),
       _TextButton(label: 'Hint', onPressed: onHint),
       _TextButton(label: 'Ask', onPressed: onAsk),
-      const SizedBox(width: Tokens.gap),
+      const SizedBox(width: 4),
       _MarkButton(active: tutorActive, onPressed: tutorActive ? onStop : onMark),
       _IconButton(icon: CupertinoIcons.ellipsis_circle, label: 'More', onPressed: onMore),
     ]);
 
-    return Container(
-      color: CupertinoColors.systemBackground.resolveFrom(context),
-      padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
-      child: LayoutBuilder(builder: (context, box) {
-        final scaledBody = MediaQuery.textScalerOf(context).scale(17);
-        if (box.maxWidth >= 900 && scaledBody <= 22) {
-          return Row(children: [
-            Expanded(child: leading),
-            tools,
-            const SizedBox(width: Tokens.gap),
-            actions,
-          ]);
-        }
-        return Column(children: [
-          Row(children: [
-            Expanded(child: leading),
-            _MarkButton(active: tutorActive, onPressed: tutorActive ? onStop : onMark),
-          ]),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(children: [
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Tokens.gap, 6, Tokens.gap, 4),
+      child: GlassSurface(
+        borderRadius: 16,
+        padding: const EdgeInsets.symmetric(horizontal: Tokens.gap, vertical: 2),
+        child: LayoutBuilder(builder: (context, box) {
+          final scaledBody = MediaQuery.textScalerOf(context).scale(17);
+          if (box.maxWidth >= 960 && scaledBody <= 22) {
+            return Row(children: [
+              Expanded(child: leading),
               tools,
-              const SizedBox(width: Tokens.gapL),
-              _TextButton(label: 'Hint', onPressed: onHint),
-              _TextButton(label: 'Ask', onPressed: onAsk),
-              _IconButton(icon: CupertinoIcons.ellipsis_circle, label: 'More', onPressed: onMore),
+              const SizedBox(width: Tokens.gap),
+              actions,
+            ]);
+          }
+          return Column(children: [
+            Row(children: [
+              Expanded(child: leading),
+              _IconButton(
+                icon: CupertinoIcons.chat_bubble_2,
+                label: 'Tutor Conversation',
+                selected: conversationOpen,
+                onPressed: onToggleConversation,
+              ),
+              _MarkButton(active: tutorActive, onPressed: tutorActive ? onStop : onMark),
             ]),
-          ),
-        ]);
-      }),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                tools,
+                const SizedBox(width: Tokens.gap),
+                _TextButton(label: 'Hint', onPressed: onHint),
+                _TextButton(label: 'Ask', onPressed: onAsk),
+                _IconButton(icon: CupertinoIcons.ellipsis_circle, label: 'More', onPressed: onMore),
+              ]),
+            ),
+          ]);
+        }),
+      ),
     );
   }
 }
@@ -671,22 +898,25 @@ class _IconButton extends StatelessWidget {
       selected: selected,
       label: label,
       excludeSemantics: true,
-      child: CupertinoButton(
-        minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-        padding: EdgeInsets.zero,
-        onPressed: onPressed,
-        child: Container(
-          width: Tokens.minTarget,
-          height: Tokens.minTarget,
-          decoration: BoxDecoration(color: selected ? fill : null, borderRadius: BorderRadius.circular(10)),
-          // Monochrome symbols; indigo is kept for the tutor (toolbars.md).
-          child: IconTheme(
-            data: IconThemeData(
-                size: 24,
-                color: onPressed == null
-                    ? CupertinoColors.tertiaryLabel.resolveFrom(context)
-                    : CupertinoColors.label.resolveFrom(context)),
-            child: glyph ?? Icon(icon),
+      child: FluidPressable(
+        enabled: onPressed != null,
+        child: CupertinoButton(
+          minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+          padding: EdgeInsets.zero,
+          onPressed: onPressed,
+          child: Container(
+            width: Tokens.minTarget,
+            height: Tokens.minTarget,
+            decoration: BoxDecoration(color: selected ? fill : null, borderRadius: BorderRadius.circular(10)),
+            // Monochrome symbols; indigo is kept for the tutor (toolbars.md).
+            child: IconTheme(
+              data: IconThemeData(
+                  size: 24,
+                  color: onPressed == null
+                      ? CupertinoColors.tertiaryLabel.resolveFrom(context)
+                      : CupertinoColors.label.resolveFrom(context)),
+              child: glyph ?? Icon(icon),
+            ),
           ),
         ),
       ),
@@ -700,11 +930,13 @@ class _TextButton extends StatelessWidget {
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) => CupertinoButton(
-        minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        onPressed: onPressed,
-        child: Text(label, style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
+  Widget build(BuildContext context) => FluidPressable(
+        child: CupertinoButton(
+          minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          onPressed: onPressed,
+          child: Text(label, style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
+        ),
       );
 }
 
@@ -718,14 +950,16 @@ class _MarkButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: CupertinoButton(
-          minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          color: Tokens.tutorAccent.resolveFrom(context),
-          borderRadius: BorderRadius.circular(22),
-          onPressed: onPressed,
-          child: Text(active ? 'Stop' : 'Mark',
-              style: TextStyle(fontWeight: FontWeight.w600, color: Tokens.onTutorAccent.resolveFrom(context))),
+        child: FluidPressable(
+          child: CupertinoButton(
+            minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            color: Tokens.tutorAccent.resolveFrom(context),
+            borderRadius: BorderRadius.circular(22),
+            onPressed: onPressed,
+            child: Text(active ? 'Stop' : 'Mark',
+                style: TextStyle(fontWeight: FontWeight.w600, color: Tokens.onTutorAccent.resolveFrom(context))),
+          ),
         ),
       );
 }
@@ -743,12 +977,16 @@ class _PageCanvas extends StatefulWidget {
 class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderStateMixin {
   final _live = LiveStroke();
   final Set<String> _pendingErase = {}; // whole-stroke mode
+  final Set<String> _scribblePreview = {};
   Map<String, List<List<InkPoint>>> _partial = const {}; // partial mode preview
   final List<Offset> _erasePath = [];
   final ValueNotifier<Offset?> _eraserAt = ValueNotifier(null);
   int _eraseVersion = 0;
   Duration? _strokeStart;
   int? _pointer;
+  Timer? _holdTimer;
+  Offset? _holdAnchor;
+  AutoShapeResult? _snappedShape;
   // Lasso: drawing a loop, or moving or resizing the selection.
   final ValueNotifier<List<Offset>> _loop = ValueNotifier(const []);
   _LassoDrag _drag = _LassoDrag.none;
@@ -849,6 +1087,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (e.kind != PointerDeviceKind.touch || _accepts(e)) return false;
     if (_pointer != null) return true; // the Pencil is writing: a touch now is the hand
     if (e.radiusMajor > palmRadius) return true;
+    c.closeOptions();
     _stopFling();
     _touches[e.pointer] = e.localPosition;
     _rebaseline();
@@ -893,10 +1132,29 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   @override
   void dispose() {
     _pencilSub?.cancel();
+    _holdTimer?.cancel();
     _eraserAt.dispose();
     _loop.dispose();
     _flingTicker.dispose();
     super.dispose();
+  }
+
+  void _resetHoldTimer(InkPoint p) {
+    _holdTimer?.cancel();
+    if (!c.autoShapeEnabled || c.tool != Tool.pen) return;
+    final cur = Offset(p.x, p.y);
+    if (_holdAnchor == null || (cur - _holdAnchor!).distance > 6.0) {
+      _holdAnchor = cur;
+      if (_snappedShape != null) setState(() => _snappedShape = null);
+    }
+    _holdTimer = Timer(const Duration(milliseconds: 420), () {
+      if (!mounted || _pointer == null || c.tool != Tool.pen) return;
+      final res = AutoShapeRecognizer.recognize(_live.points);
+      if (res != null) {
+        unawaited(HapticFeedback.selectionClick());
+        setState(() => _snappedShape = res);
+      }
+    });
   }
 
   void _onPencil(PencilEvent e) {
@@ -916,7 +1174,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           _nativeEnded?.complete();
           _nativeEnded = null;
         }
-        if (_pointer != null && c.tool == Tool.pen && _toolKind == 'stylus') _showNative();
+        if (_pointer != null && (c.tool == Tool.pen || c.tool == Tool.highlighter) && _toolKind == 'stylus') {
+          _showNative();
+        }
     }
   }
 
@@ -941,6 +1201,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   void _showNative() {
     final pts = _nativePoints(_native);
     if (pts == null || pts.length < 2) return;
+    if (c.tool == Tool.highlighter && c.highlighterStraightLine) {
+      _live.replace(AutoShapeRecognizer.straightLine(pts.first, pts.last), const []);
+      return;
+    }
     _live.replace(pts, _nativePoints(_nativePredicted) ?? const []);
   }
 
@@ -971,6 +1235,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     c.closeOptions();
     _pointer = e.pointer;
     _strokeStart = e.timeStamp;
+    _snappedShape = null;
+    _holdAnchor = null;
+    _scribblePreview.clear();
     _toolKind = switch (e.kind) {
       PointerDeviceKind.stylus || PointerDeviceKind.invertedStylus => 'stylus',
       PointerDeviceKind.touch => 'finger',
@@ -980,6 +1247,12 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     BakeoffProbe.instance.down(e);
     switch (c.tool) {
       case Tool.pen:
+        _live.take();
+        final pt = _point(e, t);
+        _live.add(pt);
+        _resetHoldTimer(pt);
+      case Tool.highlighter:
+        _live.take();
         _live.add(_point(e, t));
       case Tool.eraser:
         _erase(e, t);
@@ -1002,6 +1275,32 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         } else {
           _live.add(_point(e, t));
         }
+        if (_live.points.isNotEmpty && _scribblePreview.isEmpty) _resetHoldTimer(_live.points.last);
+        if (c.scribbleToEraseEnabled && _live.points.length >= 12) {
+          final hits = ScribbleEraseDetector.detect(_live.points, c.page.strokes.values);
+          final changed = hits.length != _scribblePreview.length || !hits.containsAll(_scribblePreview);
+          if (changed) {
+            if (hits.isNotEmpty) {
+              _holdTimer?.cancel();
+              _snappedShape = null;
+            }
+            setState(() {
+              _scribblePreview
+                ..clear()
+                ..addAll(hits);
+              _eraseVersion++;
+            });
+          }
+        }
+      case Tool.highlighter:
+        if (_toolKind == 'stylus' && !_nativeDone && _native.length >= 2) {
+          _showNative();
+        } else {
+          _live.add(_point(e, t));
+        }
+        if (c.highlighterStraightLine && _live.points.length >= 2) {
+          _live.replace(AutoShapeRecognizer.straightLine(_live.points.first, _live.points.last), const []);
+        }
       case Tool.eraser:
         _erase(e, t);
       case Tool.lasso:
@@ -1015,10 +1314,20 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (_navEnd(e)) return;
     if (e.pointer != _pointer) return;
     _pointer = null;
+    _holdTimer?.cancel();
     BakeoffProbe.instance.up();
     switch (c.tool) {
       case Tool.pen:
-        var points = _live.take();
+        final snapped = _snappedShape;
+        final scribbleHits = Set<String>.of(_scribblePreview);
+        setState(() {
+          _snappedShape = null;
+          if (_scribblePreview.isNotEmpty) {
+            _scribblePreview.clear();
+            _eraseVersion++;
+          }
+        });
+        var points = List.of(_live.points);
         if (_toolKind == 'stylus' && _native.isNotEmpty) {
           // The native "ended" batch can land just after Flutter's pointer up.
           if (!_nativeDone) {
@@ -1029,7 +1338,37 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           if (hi != null && hi.length >= points.length) points = hi;
           _native.clear();
         }
+        if (scribbleHits.isNotEmpty) {
+          if (_pointer == null) _live.take();
+          unawaited(HapticFeedback.mediumImpact());
+          await c.eraseStrokes(scribbleHits);
+          return;
+        }
+        if (snapped != null) {
+          await c.commitStroke(snapped.points, tool: _toolKind, applySmoothing: false);
+          if (_pointer == null) _live.take();
+          return;
+        }
         await c.commitStroke(points, tool: _toolKind);
+        if (_pointer == null) _live.take();
+      case Tool.highlighter:
+        var points = List.of(_live.points);
+        if (_toolKind == 'stylus' && _native.isNotEmpty && !c.highlighterStraightLine) {
+          if (!_nativeDone) {
+            final done = _nativeEnded ??= Completer<void>();
+            await done.future.timeout(const Duration(milliseconds: 60), onTimeout: () {});
+          }
+          final hi = _nativePoints(_native);
+          if (hi != null && hi.length >= points.length) points = hi;
+          _native.clear();
+        } else {
+          _native.clear();
+        }
+        if (c.highlighterStraightLine && points.length >= 2) {
+          points = AutoShapeRecognizer.straightLine(points.first, points.last);
+        }
+        await c.commitStroke(points, tool: _toolKind, isHighlighter: true, applySmoothing: false);
+        if (_pointer == null) _live.take();
       case Tool.eraser:
         final ids = Set.of(_pendingErase);
         final partial = _partial;
@@ -1067,6 +1406,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (_navEnd(e)) return;
     if (e.pointer != _pointer) return;
     _pointer = null;
+    _holdTimer?.cancel();
     _live.take(); // a cancelled touch leaves no ink
     _native.clear();
     _pendingErase.clear();
@@ -1076,6 +1416,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     _eraseVersion++;
     _loop.value = const [];
     setState(() {
+      if (_scribblePreview.isNotEmpty) _scribblePreview.clear();
+      _snappedShape = null;
+      _holdAnchor = null;
       _drag = _LassoDrag.none;
       _dragMatrix = null;
       _selStart = _selEnd = null;
@@ -1173,7 +1516,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     // Strokes the newest segment touches; only these can change this move.
     final touched = <String>[
       for (final s in c.page.strokes.values)
-        if (s.layer == InkLayer.studentInk && PartialErase.touches(s.points, s.width, seg, r)) s.strokeId,
+        if (s.layer == InkLayer.studentInk &&
+            (!c.eraseHighlighterOnly || s.isHighlighter) &&
+            PartialErase.touches(s.points, s.width, seg, r))
+          s.strokeId,
     ];
     if (c.eraserMode == EraserMode.whole) {
       if (touched.any((h) => !_pendingErase.contains(h))) {
@@ -1231,6 +1577,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                         paper: Tokens.paper(context),
                         rule: Tokens.rule(context),
                         pendingErase: _pendingErase,
+                        scribbleErasePreview: _scribblePreview,
                         partialPreview: _partial,
                         eraseVersion: _eraseVersion,
                         lines: c.showLines ? c.markLines() : null,
@@ -1247,8 +1594,17 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                   if (c.showTutorInk) AiStageLayer(stage: c.stage),
                   RepaintBoundary(
                       child: CustomPaint(
-                          painter: LiveStrokePainter(_live, strokeColor(Tokens.penColorHex[c.penColor]),
-                              width: Tokens.penWidths[c.penSize]))),
+                          painter: LiveStrokePainter(
+                    _live,
+                    c.tool == Tool.highlighter
+                        ? strokeColor(Tokens.highlighterColorHex[c.highlighterColor])
+                        : strokeColor(Tokens.penColorHex[c.penColor]),
+                    width: c.tool == Tool.highlighter ? c.highlighterWidth : c.penWidth,
+                    isHighlighter: c.tool == Tool.highlighter,
+                    lightPaper: Tokens.paper(context) == Tokens.paperLight,
+                    overridePoints: _snappedShape?.points,
+                    snappedHighlight: _snappedShape != null,
+                  ))),
                   if (c.tool == Tool.lasso) IgnorePointer(child: CustomPaint(painter: LassoLoopPainter(_loop))),
                   if (c.tool == Tool.eraser)
                     IgnorePointer(
@@ -1258,7 +1614,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                 ]),
               ),
               if (box != null && _drag == _LassoDrag.none && c.tool == Tool.lasso)
-                _SelectionActions.positioned(controller: c, box: box, t: t, view: size),
+                SelectionActions.positioned(controller: c, box: box, t: t, view: size),
               // Shown while pinching and whenever the page is not at 100%; tap it to go back.
               if (_pinching || _view.zoom != 1)
                 Positioned(
@@ -1385,187 +1741,52 @@ class _PenGlyph extends StatelessWidget {
   }
 }
 
-/// Options for the active pen or eraser, opened by tapping it again. Three colours and three
-/// sizes for the pen; mode and three sizes for the eraser. Every choice is a 44 point target
-/// and is named for VoiceOver.
-class ToolOptions extends StatelessWidget {
-  const ToolOptions({super.key, required this.controller});
-  final NotebookController controller;
+enum _LassoDrag { none, loop, move, resize }
+
+/// A highlighter marker icon with a live colour bar.
+class _HighlighterGlyph extends StatelessWidget {
+  const _HighlighterGlyph({required this.color});
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
-    final c = controller;
-    final label = CupertinoColors.label.resolveFrom(context);
-    final selectedRing = CupertinoColors.systemBlue.resolveFrom(context);
-
-    Widget choice({required String name, required bool selected, required VoidCallback onTap, required Widget child}) =>
-        Semantics(
-          button: true,
-          selected: selected,
-          label: name,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onTap,
-            child: SizedBox.square(
-              dimension: Tokens.minTarget,
-              child: Center(
-                child: Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: selected ? selectedRing : const Color(0x00000000), width: 2),
-                  ),
-                  child: Center(child: ExcludeSemantics(child: child)),
-                ),
-              ),
-            ),
-          ),
-        );
-
-    Widget sizeDots(int selected, void Function(int) set, {required List<double> diameters, Color? fill}) => Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < 3; i++)
-              choice(
-                name: Tokens.sizeNames[i],
-                selected: selected == i,
-                onTap: () => set(i),
-                child: Container(
-                  width: diameters[i],
-                  height: diameters[i],
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: fill,
-                    border: fill == null ? Border.all(color: label, width: 1.5) : null,
-                  ),
-                ),
-              ),
-          ],
-        );
-
-    final List<Widget> rows;
-    if (c.optionsFor == Tool.pen) {
-      rows = [
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          for (var i = 0; i < Tokens.penColorHex.length; i++)
-            choice(
-              name: Tokens.penColorNames[i],
-              selected: c.penColor == i,
-              onTap: () => c.setPenColor(i),
-              child: Container(
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(Tokens.penColorHex[i])),
-              ),
-            ),
-          const SizedBox(width: Tokens.gap),
-          sizeDots(c.penSize, c.setPenSize,
-              diameters: [for (final w in Tokens.penWidths) w * 2.4],
-              fill: strokeColor(Tokens.penColorHex[c.penColor])),
-        ]),
-      ];
-    } else {
-      rows = [
-        CupertinoSlidingSegmentedControl<EraserMode>(
-          groupValue: c.eraserMode,
-          onValueChanged: (m) {
-            if (m != null) c.setEraserMode(m);
-          },
-          children: const {
-            EraserMode.partial: Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('Part of stroke')),
-            EraserMode.whole: Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('Whole stroke')),
-          },
-        ),
-        const SizedBox(height: Tokens.gap),
-        sizeDots(c.eraserSize, c.setEraserSize, diameters: const [8, 14, 22]),
-      ];
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(Tokens.gap),
-      decoration: BoxDecoration(
-        color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
-        borderRadius: BorderRadius.circular(14),
-        boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 4))],
-      ),
-      child: Column(mainAxisSize: MainAxisSize.min, children: rows),
+    final theme = IconTheme.of(context);
+    return CustomPaint(
+      size: Size.square(theme.size ?? 24),
+      painter: _HighlighterPainter(theme.color ?? const Color(0xFF000000), color),
     );
   }
 }
 
-enum _LassoDrag { none, loop, move, resize }
+class _HighlighterPainter extends CustomPainter {
+  _HighlighterPainter(this.ink, this.highlight);
+  final Color ink;
+  final Color highlight;
 
-/// Actions for the lasso selection, floating just above it (or below when there is no room).
-class _SelectionActions extends StatelessWidget {
-  const _SelectionActions({required this.controller});
-  final NotebookController controller;
-
-  static const double width = 360, height = 52;
-
-  static Widget positioned(
-      {required NotebookController controller, required Rect box, required PageTransform t, required Size view}) {
-    final top = t.toScreen(box.left, box.top), bottom = t.toScreen(box.right, box.bottom);
-    final left = ((top.dx + bottom.dx) / 2 - width / 2).clamp(8.0, math.max(8.0, view.width - width - 8)).toDouble();
-    var y = top.dy - height - 10;
-    if (y < 8) y = math.min(bottom.dy + 10, view.height - height - 8);
-    return Positioned(left: left, top: y, child: _SelectionActions(controller: controller));
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 24;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Rect.fromLTWH(3 * s, 18 * s, 18 * s, 4 * s), Radius.circular(2 * s)),
+      Paint()..color = highlight.withAlpha(190),
+    );
+    final p = Paint()
+      ..color = ink
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8 * s
+      ..strokeJoin = StrokeJoin.round;
+    canvas.save();
+    canvas.translate(12 * s, 10 * s);
+    canvas.rotate(-math.pi / 4);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Rect.fromCenter(center: Offset.zero, width: 13 * s, height: 6 * s), Radius.circular(1.5 * s)),
+      p,
+    );
+    canvas.restore();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final c = controller;
-    final label = CupertinoColors.label.resolveFrom(context);
-    Widget action(String name, IconData icon, Future<void> Function() run) => Semantics(
-          button: true,
-          label: name,
-          child: CupertinoButton(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-            onPressed: run,
-            child: ExcludeSemantics(child: Icon(icon, color: label, size: 22)),
-          ),
-        );
-    return Container(
-      height: height,
-      decoration: BoxDecoration(
-        color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
-        borderRadius: BorderRadius.circular(14),
-        boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 4))],
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        CupertinoButton(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-          onPressed: c.setQuestionFromSelection,
-          child: Text('Set as Question', style: TextStyle(color: Tokens.tutorAccent.resolveFrom(context))),
-        ),
-        action('Duplicate', CupertinoIcons.plus_square_on_square, c.duplicateSelection),
-        action('Delete', CupertinoIcons.trash, c.deleteSelection),
-        for (var i = 0; i < Tokens.penColorHex.length; i++)
-          Semantics(
-            button: true,
-            label: 'Make ${Tokens.penColorNames[i]}',
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => c.recolorSelection(Tokens.penColorHex[i]),
-              child: SizedBox(
-                width: 36,
-                height: Tokens.minTarget,
-                child: Center(
-                  child: Container(
-                    width: 20,
-                    height: 20,
-                    decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(Tokens.penColorHex[i])),
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ]),
-    );
-  }
+  bool shouldRepaint(_HighlighterPainter old) => old.ink != ink || old.highlight != highlight;
 }
 
 /// A dashed loop with a small tail: the lasso symbol (CupertinoIcons has none that fits).
