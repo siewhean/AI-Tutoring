@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:education_protocol/education_protocol.dart';
 import 'package:flutter/services.dart';
 
+import '../conversation/conversation_model.dart';
 import '../learning_progress/evidence_store.dart';
 import '../learning_progress/review_bank.dart';
 import '../learning_progress/review_queue.dart';
@@ -42,6 +43,8 @@ class TutorSetup {
     Directory documents, {
     EvidenceStore? evidenceStore,
     ReviewQueueController? reviewQueue,
+    ConversationLog? conversationLog,
+    int pageNumber = 1,
   }) async {
     if (serverUrl.isEmpty || packPublicKey.isEmpty) return null;
     try {
@@ -49,9 +52,8 @@ class TutorSetup {
       if (pack == null) return null;
       final dir = await Directory('${documents.path}/tutor').create(recursive: true);
       final legacyFile = File('${dir.path}/token');
-      final TokenStore tokenStore = Platform.isIOS
-          ? KeychainTokenStore(legacyFile: legacyFile)
-          : FileTokenStore(legacyFile);
+      final TokenStore tokenStore =
+          Platform.isIOS ? KeychainTokenStore(legacyFile: legacyFile) : FileTokenStore(legacyFile);
       final client = RemoteTutorClient(
         HttpTutorTransport(Uri.parse(serverUrl)),
         token: await tokenStore.read(),
@@ -67,6 +69,8 @@ class TutorSetup {
         pack: pack,
         evidenceStore: evidenceStore,
         reviewQueue: reviewQueue,
+        conversationLog: conversationLog,
+        pageNumber: pageNumber,
         onDeviceReader: (onDeviceOcr && Platform.isIOS) ? OnDeviceCropReader(AppleVisionLineRecognizer()) : null,
         datasetRecorder: recorder,
         hasToken: () => client.token != null,

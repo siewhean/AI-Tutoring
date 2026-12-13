@@ -12,6 +12,8 @@ import 'package:learning_app/learning_progress/retention_engine.dart';
 import 'package:learning_app/learning_progress/review_bank.dart';
 import 'package:learning_app/learning_progress/review_queue.dart';
 import 'package:learning_app/learning_progress/review_screen.dart';
+import 'package:learning_app/library/notebook_library.dart';
+import 'package:learning_app/library/notebooks_library_screen.dart';
 import 'package:learning_app/notebook/notebook_controller.dart';
 import 'package:learning_app/notebook/notebook_screen.dart';
 import 'package:learning_app/notebook/page_nav.dart';
@@ -182,7 +184,13 @@ void main() {
               .cast<String, dynamic>();
       final queue = (await tester.runAsync(() async {
         await FileEvidenceStore(tmp).appendFromVerdict(
-          {...verdict, 'item_id': 'seen-1', 'independent': false, 'assistance_count': 2, 'assessment_type': 'procedural'},
+          {
+            ...verdict,
+            'item_id': 'seen-1',
+            'independent': false,
+            'assistance_count': 2,
+            'assessment_type': 'procedural'
+          },
           observedAt: DateTime.utc(2027, 1, 10, 8),
         );
         final q = ReviewQueueController(
@@ -211,6 +219,43 @@ void main() {
           greaterThanOrEqualTo(Tokens.minTarget));
       expect(tester.getSize(find.widgetWithText(CupertinoButton, 'Postpone')).height,
           greaterThanOrEqualTo(Tokens.minTarget));
+    });
+
+    testWidgets('NotebooksLibraryScreen and ToolOptions have 0 overflows at 2.0x Dynamic Type', (tester) async {
+      final store = (await tester.runAsync(() => NotebookLibraryStore.open(tmp)))!;
+      final c = (await tester.runAsync(() => NotebookController.open(File('${tmp.path}/opt.jsonl'))))!;
+      addTearDown(() async {
+        await tester.runAsync(c.close);
+        c.dispose();
+      });
+
+      for (final size in [const Size(768, 1024), const Size(420, 900)]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(mediaWrap(
+          size: size,
+          textScale: 2.0,
+          child: NotebooksLibraryScreen(store: store, onOpenNotebook: (_) {}),
+        ));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+
+        for (final tool in [Tool.pen, Tool.highlighter, Tool.eraser]) {
+          c.setTool(tool);
+          c.tapTool(tool);
+          await tester.pumpWidget(mediaWrap(
+            size: size,
+            textScale: 2.0,
+            child: CupertinoPageScaffold(child: Center(child: ToolOptions(controller: c))),
+          ));
+          await tester.pump();
+          expect(tester.takeException(), isNull);
+          c.closeOptions();
+        }
+      }
     });
   });
 
@@ -252,7 +297,7 @@ void main() {
 
         expect(tutor.player.reducedMotion, isTrue);
 
-        for (final label in ['Notebooks', 'Eraser', 'Lasso', 'Undo', 'Redo', 'More']) {
+        for (final label in ['Notebooks', 'Eraser', 'Lasso', 'Undo', 'Redo', 'Tutor Conversation', 'More']) {
           final finder = find.bySemanticsLabel(label);
           expect(finder, findsOneWidget, reason: 'Missing semantics label "$label"');
           final rect = tester.getSize(finder);
@@ -291,8 +336,8 @@ void main() {
 
       // The question is set from the lasso's menu (the separate Select Question box was
       // removed, 13 Dec 2026: one way to set the question).
-      await tester.runAsync(() => c.commitStroke(
-          const [InkPoint(200, 200, 0), InkPoint(320, 210, 30)], tool: 'stylus'));
+      await tester
+          .runAsync(() => c.commitStroke(const [InkPoint(200, 200, 0), InkPoint(320, 210, 30)], tool: 'stylus'));
       await tester.tap(find.bySemanticsLabel('Lasso'));
       await tester.pump();
       expect(c.tool, Tool.lasso);

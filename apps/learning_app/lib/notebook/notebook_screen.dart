@@ -12,6 +12,9 @@ import 'package:universal_ink/universal_ink.dart';
 import '../ai_writing/ai_stage_layer.dart';
 import '../clarify/clarify.dart';
 import '../clarify/clarify_sheet.dart';
+import '../conversation/conversation_model.dart';
+import '../conversation/conversation_panel.dart';
+import '../design/fluid_motion.dart';
 import '../design/tokens.dart';
 import '../g0/bakeoff_probe.dart';
 import '../learning_progress/review_bank.dart';
@@ -19,35 +22,61 @@ import '../learning_progress/review_queue.dart';
 import '../learning_progress/review_screen.dart';
 import '../pdf/pdf_crop_sheet.dart';
 import '../pdf/pdf_importer.dart';
-import 'notebook_controller.dart';
+import '../tutor_session/tutor_session.dart';
+import '../tutor_session/tutor_setup.dart';
 import 'eraser.dart';
 import 'finger_taps.dart';
 import 'highlighter.dart';
-import 'shape_snap.dart';
-import 'tool_glyphs.dart';
 import 'lasso.dart';
+import 'notebook_controller.dart';
+import 'notebook_document.dart';
 import 'page_nav.dart';
 import 'page_painters.dart';
-import 'pencil_input.dart';
 import 'page_zoom.dart';
+import 'pencil_input.dart';
+import 'shape_snap.dart';
+import 'tool_glyphs.dart';
 import 'tutor_caption.dart';
-import '../tutor_session/tutor_session.dart';
-import '../tutor_session/tutor_setup.dart';
 
-/// The notebook page. Layout and controls follow docs/design/notebook-screen.md.
+import 'tool_options_popover.dart';
+export 'tool_options_popover.dart' show ToolOptions;
+
+part 'document_canvas.dart';
+
+/// The notebook workspace: frosted toolbar, continuous multi-page (or single-page)
+/// Notes canvas, and an adaptive collapsible AI Tutor Conversation pane.
 class NotebookScreen extends StatefulWidget {
   const NotebookScreen({
     super.key,
-    required this.controller,
+    required NotebookController controller,
     required this.title,
     this.tutor,
     this.reviewQueue,
     this.reviewBank,
     this.pages,
     this.pdfImporter,
-  });
+  })  : _controller = controller,
+        document = null,
+        tutorForPage = null,
+        conversationLog = null;
 
-  final NotebookController controller;
+  const NotebookScreen.document({
+    super.key,
+    required NotebookDocumentController this.document,
+    required this.title,
+    this.tutorForPage,
+    this.conversationLog,
+    this.reviewQueue,
+    this.reviewBank,
+    this.pdfImporter,
+  })  : _controller = null,
+        tutor = null,
+        pages = null;
+
+  final NotebookController? _controller;
+  final NotebookDocumentController? document;
+  final TutorSession? Function(int pageIndex)? tutorForPage;
+  final ConversationLog? conversationLog;
   final String title;
 
   /// Page number and moves between pages, or null for a single page.
@@ -65,30 +94,76 @@ class NotebookScreen extends StatefulWidget {
 }
 
 class _NotebookScreenState extends State<NotebookScreen> {
+  NotebookController get c => widget.document?.activeController ?? widget._controller!;
+  TutorSession? get tutor =>
+      widget.document != null ? widget.tutorForPage?.call(widget.document!.activePageIndex) : widget.tutor;
+
+  final DocumentCanvasController _docCanvasController = DocumentCanvasController();
   final Map<Tool, LayerLink> _toolLinks = {for (final t in Tool.values) t: LayerLink()};
-  NotebookController get c => widget.controller;
-  TutorSession? get tutor => widget.tutor;
+  late final ConversationLog _fallbackLog = ConversationLog();
+  ConversationLog get _conversationLog => tutor?.conversation ?? widget.conversationLog ?? _fallbackLog;
+
   TutorPhase _phase = TutorPhase.idle;
   bool _sheetOpen = false;
+  bool _conversationOpen = false;
+  TutorSession? _observedTutor;
 
   @override
   void initState() {
     super.initState();
-    c.addListener(_changed);
-    tutor?.addListener(_tutorChanged);
+    widget._controller?.addListener(_changed);
+    widget.document?.addListener(_docChanged);
+    _attachTutor(tutor);
     BakeoffProbe.instance.start();
   }
 
   @override
+  void didUpdateWidget(NotebookScreen old) {
+    super.didUpdateWidget(old);
+    if (old._controller != widget._controller) {
+      old._controller?.removeListener(_changed);
+      widget._controller?.addListener(_changed);
+    }
+    if (old.document != widget.document) {
+      old.document?.removeListener(_docChanged);
+      widget.document?.addListener(_docChanged);
+    }
+    _attachTutor(tutor);
+  }
+
+  @override
   void dispose() {
-    c.removeListener(_changed);
-    tutor?.removeListener(_tutorChanged);
+    widget._controller?.removeListener(_changed);
+    widget.document?.removeListener(_docChanged);
+    _observedTutor?.removeListener(_tutorChanged);
+    _fallbackLog.dispose();
     super.dispose();
+  }
+
+  void _attachTutor(TutorSession? next) {
+    if (identical(_observedTutor, next)) return;
+    _observedTutor?.removeListener(_tutorChanged);
+    _observedTutor = next;
+    _observedTutor?.addListener(_tutorChanged);
+    final pending = next?.clarify;
+    if (pending != null && !_sheetOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_observedTutor, next) && identical(next?.clarify, pending) && !_sheetOpen) {
+          unawaited(_showClarify(pending));
+        }
+      });
+    }
+  }
+
+  void _docChanged() {
+    _attachTutor(tutor);
+    if (mounted) setState(() {});
   }
 
   void _changed() => setState(() {});
 
   void _tutorChanged() {
+    if (!mounted) return;
     setState(() {});
     final form = tutor?.clarify;
     if (form != null && !_sheetOpen) unawaited(_showClarify(form));
@@ -217,6 +292,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
   }
 
   Future<void> _mark() async {
+    if (!_conversationOpen) setState(() => _conversationOpen = true);
     final t = tutor;
     if (t != null) {
       if (TutorSetup.invite.isEmpty && t.needsInvite) {
@@ -230,6 +306,12 @@ class _NotebookScreenState extends State<NotebookScreen> {
     // turn would send, and says plainly that the tutor is offline instead of
     // pretending to answer.
     if (!c.showLines) c.toggleLines();
+    _conversationLog.append(
+      role: ConversationRole.system,
+      kind: ConversationEntryKind.notice,
+      text: 'The tutor is offline. Your notebook still works.',
+      dedupeSameLast: true,
+    );
     setState(() => _phase = TutorPhase.unavailable);
   }
 
@@ -243,12 +325,24 @@ class _NotebookScreenState extends State<NotebookScreen> {
       unawaited(t.hint());
       return;
     }
+    _conversationLog.append(
+      role: ConversationRole.system,
+      kind: ConversationEntryKind.notice,
+      text: 'The tutor is offline. Your notebook still works.',
+      dedupeSameLast: true,
+    );
     setState(() => _phase = TutorPhase.unavailable);
   }
 
   Future<void> _ask() async {
     final t = tutor;
     if (t == null) {
+      _conversationLog.append(
+        role: ConversationRole.system,
+        kind: ConversationEntryKind.notice,
+        text: 'The tutor is offline. Your notebook still works.',
+        dedupeSameLast: true,
+      );
       setState(() => _phase = TutorPhase.unavailable);
       return;
     }
@@ -460,14 +554,79 @@ class _NotebookScreenState extends State<NotebookScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Reduce Motion: groups appear at once, with their captions.
-    tutor?.player.reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    tutor?.player.reducedMotion = reduceMotion;
     final active = tutor != null &&
         (tutor!.phase == TutorPhase.reading ||
             tutor!.phase == TutorPhase.checking ||
             tutor!.phase == TutorPhase.speaking);
+
+    final doc = widget.document;
+    final PageNav? nav = doc != null
+        ? PageNav(
+            number: doc.activePageIndex + 1,
+            count: doc.pageCount,
+            onPrevious:
+                doc.activePageIndex > 0 ? () => _docCanvasController.scrollToPage(doc.activePageIndex - 1) : null,
+            onNext: doc.activePageIndex + 1 < doc.pageCount
+                ? () => _docCanvasController.scrollToPage(doc.activePageIndex + 1)
+                : null,
+            onAdd: () => unawaited(() async {
+              await doc.addPage();
+              _docCanvasController.scrollToPage(doc.pageCount - 1);
+            }()),
+          )
+        : widget.pages;
+
+    final notesCanvas = Stack(children: [
+      Positioned.fill(
+        child: doc != null
+            ? DocumentCanvas(
+                document: doc,
+                canvasController: _docCanvasController,
+                onAddPage: () async {
+                  await doc.addPage();
+                  _docCanvasController.scrollToPage(doc.pageCount - 1);
+                },
+              )
+            : _PageCanvas(controller: c),
+      ),
+      if (nav != null)
+        Positioned(
+          bottom: Tokens.gap,
+          left: 0,
+          right: 0,
+          child: Center(child: PageNavBar(nav: nav)),
+        ),
+      if (c.optionsFor != null)
+        // Options hang just under their own tool button, never in the top centre.
+        Positioned(
+          top: 0,
+          left: 0,
+          child: CompositedTransformFollower(
+            link: _toolLinks[c.optionsFor]!,
+            showWhenUnlinked: false,
+            targetAnchor: Alignment.bottomLeft,
+            offset: const Offset(-Tokens.gap, Tokens.gap),
+            child: ToolOptions(controller: c),
+          ),
+        ),
+    ]);
+
+    final conversationPanel = ConversationPanel(
+      log: _conversationLog,
+      tutor: tutor,
+      onMark: _mark,
+      onHint: _hint,
+      onClose: () => setState(() => _conversationOpen = false),
+      onJumpToPage: doc != null ? (p) => _docCanvasController.scrollToPage(p - 1) : null,
+      onToggleTutorInk: c.hasTutorInk ? c.toggleTutorInk : null,
+      tutorInkHidden: !c.showTutorInk,
+      hasTutorInk: c.hasTutorInk,
+    );
+
     return CupertinoPageScaffold(
-      backgroundColor: CupertinoColors.systemGroupedBackground,
+      backgroundColor: Tokens.canvasBackdrop.resolveFrom(context),
       child: SafeArea(
         bottom: false,
         child: Column(
@@ -479,56 +638,95 @@ class _NotebookScreenState extends State<NotebookScreen> {
               onHint: _hint,
               onAsk: () => unawaited(_ask()),
               tutorActive: active,
+              conversationOpen: _conversationOpen,
+              onToggleConversation: () => setState(() => _conversationOpen = !_conversationOpen),
               onStop: tutor?.stop ?? () => setState(() => _phase = TutorPhase.idle),
               onMore: _more,
               links: _toolLinks,
             ),
-            if (tutor == null)
-              TutorCaption(
-                phase: _phase,
-                onStop: () => setState(() => _phase = TutorPhase.idle),
-              )
-            else
-              TutorCaption(
-                phase: tutor!.phase,
-                detail: tutor!.detail,
-                message: tutor!.message,
-                onStop: tutor!.stop,
-                onTypeReply: tutor!.canTypeReply ? _typeReply : null,
-                onNotWhatIWrote: tutor!.correctableLabel != null ? tutor!.notWhatIWrote : null,
-                onSolveTransfer: tutor!.pendingTransfer != null ? () => unawaited(tutor!.focusTransferItem()) : null,
-                onToggleTutorInk: c.hasTutorInk ? c.toggleTutorInk : null,
-                tutorInkHidden: !c.showTutorInk,
-              ),
+            if (!_conversationOpen)
+              if (tutor == null)
+                TutorCaption(
+                  phase: _phase,
+                  onStop: () => setState(() => _phase = TutorPhase.idle),
+                  onOpenConversation: () => setState(() => _conversationOpen = true),
+                )
+              else
+                TutorCaption(
+                  phase: tutor!.phase,
+                  detail: tutor!.detail,
+                  message: tutor!.message,
+                  onStop: tutor!.stop,
+                  onTypeReply: tutor!.canTypeReply ? _typeReply : null,
+                  onNotWhatIWrote: tutor!.correctableLabel != null ? tutor!.notWhatIWrote : null,
+                  onSolveTransfer: tutor!.pendingTransfer != null ? () => unawaited(tutor!.focusTransferItem()) : null,
+                  onToggleTutorInk: c.hasTutorInk ? c.toggleTutorInk : null,
+                  onOpenConversation: () => setState(() => _conversationOpen = true),
+                  tutorInkHidden: !c.showTutorInk,
+                ),
             if (c.recoveredTornBytes > 0)
               const _Notice('The last change before the app closed was incomplete and was not kept.'),
             if (c.quarantinedOps > 0)
               const _Notice('Some recent changes on this page could not be restored. '
                   'They have been set aside, and the rest of your page is here.'),
             Expanded(
-              child: Stack(children: [
-                Positioned.fill(child: _PageCanvas(controller: c)),
-                if (widget.pages != null)
-                  Positioned(
-                    bottom: Tokens.gap,
-                    left: 0,
-                    right: 0,
-                    child: Center(child: PageNavBar(nav: widget.pages!)),
-                  ),
-                // Options hang just under their own tool button, never in the top centre.
-                if (c.optionsFor != null)
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    child: CompositedTransformFollower(
-                      link: _toolLinks[c.optionsFor]!,
-                      showWhenUnlinked: false,
-                      targetAnchor: Alignment.bottomLeft,
-                      offset: const Offset(-Tokens.gap, Tokens.gap),
-                      child: ToolOptions(controller: c),
-                    ),
-                  ),
-              ]),
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final wide = box.maxWidth >= 840;
+                  final animDur = reduceMotion ? Duration.zero : FluidMotion.panelDuration;
+                  if (wide) {
+                    return Row(
+                      children: [
+                        Expanded(child: notesCanvas),
+                        AnimatedContainer(
+                          duration: animDur,
+                          curve: FluidMotion.easeOut,
+                          width: _conversationOpen ? 350 : 0,
+                          clipBehavior: Clip.hardEdge,
+                          decoration: const BoxDecoration(),
+                          child: AnimatedSwitcher(
+                            duration: animDur,
+                            switchInCurve: FluidMotion.easeOut,
+                            switchOutCurve: FluidMotion.easeOut,
+                            child: _conversationOpen
+                                ? Padding(
+                                    key: const ValueKey('conv-open'),
+                                    padding: const EdgeInsets.fromLTRB(0, 8, 8, 8),
+                                    child: conversationPanel,
+                                  )
+                                : const SizedBox.shrink(key: ValueKey('conv-closed')),
+                          ),
+                        ),
+                      ],
+                    );
+                  }
+                  final sheetH = (box.maxHeight * 0.44).clamp(240.0, 390.0);
+                  return Column(
+                    children: [
+                      Expanded(child: notesCanvas),
+                      AnimatedContainer(
+                        duration: animDur,
+                        curve: FluidMotion.easeOut,
+                        height: _conversationOpen ? sheetH : 0,
+                        clipBehavior: Clip.hardEdge,
+                        decoration: const BoxDecoration(),
+                        child: AnimatedSwitcher(
+                          duration: animDur,
+                          switchInCurve: FluidMotion.easeOut,
+                          switchOutCurve: FluidMotion.easeOut,
+                          child: _conversationOpen
+                              ? Padding(
+                                  key: const ValueKey('conv-open'),
+                                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                                  child: conversationPanel,
+                                )
+                              : const SizedBox.shrink(key: ValueKey('conv-closed')),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
             if (BakeoffProbe.enabled) _ProbeFooter(),
           ],
@@ -570,7 +768,7 @@ class _ProbeFooterState extends State<_ProbeFooter> {
   }
 }
 
-/// Toolbar: leading back, title, undo and redo; centre tools; trailing Hint, Ask and the
+/// Toolbar: leading back and title; centre tools, undo and redo; trailing Hint, Ask and the
 /// single prominent Mark. Below 700 points wide the tools move to a second row; nothing is removed.
 class _Toolbar extends StatelessWidget {
   const _Toolbar({
@@ -583,6 +781,8 @@ class _Toolbar extends StatelessWidget {
     required this.onStop,
     required this.onMore,
     required this.links,
+    required this.conversationOpen,
+    required this.onToggleConversation,
   });
 
   /// The width kept empty at the top centre of the screen. iPadOS keeps that strip for its
@@ -595,6 +795,8 @@ class _Toolbar extends StatelessWidget {
 
   /// One link per tool button, so its options popover can hang under that button.
   final Map<Tool, LayerLink> links;
+  final bool conversationOpen;
+  final VoidCallback onToggleConversation;
   final VoidCallback onMark;
   final VoidCallback onHint;
   final VoidCallback onAsk;
@@ -633,9 +835,16 @@ class _Toolbar extends StatelessWidget {
 
     final mark = _MarkButton(active: tutorActive, onPressed: tutorActive ? onStop : onMark);
     final more = _IconButton(icon: CupertinoIcons.ellipsis_circle, label: 'More', onPressed: onMore);
+    final conversation = _IconButton(
+      icon: CupertinoIcons.chat_bubble_2,
+      label: 'Tutor Conversation',
+      selected: conversationOpen,
+      onPressed: onToggleConversation,
+    );
     final actions = Row(mainAxisSize: MainAxisSize.min, children: [
       _TextButton(label: 'Hint', onPressed: onHint),
       _TextButton(label: 'Ask', onPressed: onAsk),
+      conversation,
       const SizedBox(width: Tokens.gap),
       mark,
       more,
@@ -681,6 +890,7 @@ class _Toolbar extends StatelessWidget {
                   const SizedBox(width: Tokens.gapL),
                   _TextButton(label: 'Hint', onPressed: onHint),
                   _TextButton(label: 'Ask', onPressed: onAsk),
+                  conversation,
                   more,
                 ]),
               );
@@ -811,11 +1021,13 @@ class _TextButton extends StatelessWidget {
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) => CupertinoButton(
-        minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        onPressed: onPressed,
-        child: Text(label, style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
+  Widget build(BuildContext context) => FluidPressable(
+        child: CupertinoButton(
+          minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          onPressed: onPressed,
+          child: Text(label, style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
+        ),
       );
 }
 
@@ -829,23 +1041,55 @@ class _MarkButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: CupertinoButton(
-          minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          color: Tokens.tutorAccent.resolveFrom(context),
-          borderRadius: BorderRadius.circular(22),
-          onPressed: onPressed,
-          child: Text(active ? 'Stop' : 'Mark',
-              style: TextStyle(fontWeight: FontWeight.w600, color: Tokens.onTutorAccent.resolveFrom(context))),
+        child: FluidPressable(
+          child: CupertinoButton(
+            minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            color: Tokens.tutorAccent.resolveFrom(context),
+            borderRadius: BorderRadius.circular(22),
+            onPressed: onPressed,
+            child: Text(active ? 'Stop' : 'Mark',
+                style: TextStyle(fontWeight: FontWeight.w600, color: Tokens.onTutorAccent.resolveFrom(context))),
+          ),
         ),
       );
 }
 
 /// The page. Apple Pencil marks the moment it touches; a finger does nothing here
 /// unless "Draw with Finger" is on (zoom and scroll arrive with G1).
+/// How a page sits inside the continuous [DocumentCanvas]: the document scrolls and zooms, and
+/// the page only takes the Pencil (and fingers, when finger drawing is on).
+class _Embedding {
+  const _Embedding({
+    required this.optionsOwner,
+    required this.claim,
+    required this.onWriting,
+    required this.onActivate,
+    required this.zoom,
+  });
+
+  /// The page whose tool options are showing (the active page).
+  final NotebookController optionsOwner;
+
+  /// Tells the document a touch is the page's, so it does not also scroll.
+  final bool Function(int pointer) claim;
+
+  /// The page started (true) or finished (false) a stroke.
+  final void Function(bool writing) onWriting;
+
+  /// A stroke started here, so this becomes the active page (Undo, the toolbar).
+  final VoidCallback onActivate;
+
+  /// The document's zoom, so screen-point distances stay screen points.
+  final double zoom;
+}
+
 class _PageCanvas extends StatefulWidget {
-  const _PageCanvas({required this.controller});
+  const _PageCanvas({required this.controller, this.embedded});
   final NotebookController controller;
+
+  /// Set when the page is one of a document's pages rather than the whole canvas.
+  final _Embedding? embedded;
 
   @override
   State<_PageCanvas> createState() => _PageCanvasState();
@@ -913,7 +1157,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
 
   void _held(Offset screen, InkPoint page) {
     _lastPoint = page;
-    if ((screen - _holdAt).distance <= _holdSlop && _holdTimer != null) return;
+    if ((screen - _holdAt).distance * (widget.embedded?.zoom ?? 1) <= _holdSlop && _holdTimer != null) return;
     _holdAt = screen;
     _holdTimer?.cancel();
     _holdTimer = Timer(Highlighter.hold, () {
@@ -1037,6 +1281,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   /// the event was a navigation touch.
   bool _navDown(PointerDownEvent e) {
     if (e.kind != PointerDeviceKind.touch || _accepts(e)) return false;
+    if (widget.embedded != null) return true; // the document scrolls and zooms
     if (_pointer != null) return true; // the Pencil is writing: a touch now is the hand
     if (e.radiusMajor > palmRadius) return true;
     _stopFling();
@@ -1175,9 +1420,11 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   int? _dismissing;
 
   void _down(PointerDownEvent e, PageTransform t) {
-    if (c.optionsFor != null && _pointer == null) {
-      c.closeOptions();
+    final owner = widget.embedded?.optionsOwner ?? c;
+    if (owner.optionsFor != null && _pointer == null) {
+      owner.closeOptions();
       _dismissing = e.pointer;
+      widget.embedded?.claim(e.pointer);
       return;
     }
     if (e.pointer == _dismissing) return;
@@ -1191,6 +1438,12 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     }
     c.closeOptions();
     _pointer = e.pointer;
+    final embed = widget.embedded;
+    if (embed != null) {
+      embed.claim(e.pointer);
+      embed.onWriting(true);
+      embed.onActivate();
+    }
     _strokeStart = e.timeStamp;
     _toolKind = switch (e.kind) {
       PointerDeviceKind.stylus || PointerDeviceKind.invertedStylus => 'stylus',
@@ -1269,6 +1522,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (_navEnd(e)) return;
     if (e.pointer != _pointer) return;
     _pointer = null;
+    widget.embedded?.onWriting(false);
     BakeoffProbe.instance.up();
     final tool = _strokeTool ?? c.tool;
     _strokeTool = null;
@@ -1327,6 +1581,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     if (_navEnd(e)) return;
     if (e.pointer != _pointer) return;
     _pointer = null;
+    widget.embedded?.onWriting(false);
     _strokeTool = null;
     _holdTimer?.cancel();
     _holdTimer = null;
@@ -1505,9 +1760,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                       child: CustomPaint(
                           painter: c.tool == Tool.highlighter
                               ? LiveStrokePainter(_live, strokeColor(Tokens.highlightColorHex[c.highlightColor]),
-                                  width: Tokens.highlightWidths[c.highlightSize], highlight: true)
+                                  width: c.highlightWidth, highlight: true)
                               : LiveStrokePainter(_live, strokeColor(Tokens.penColorHex[c.penColor]),
-                                  width: Tokens.penWidths[c.penSize]))),
+                                  width: c.penWidth))),
                   if (c.tool == Tool.lasso) IgnorePointer(child: CustomPaint(painter: LassoLoopPainter(_loop))),
                   IgnorePointer(
                       child: CustomPaint(
@@ -1522,19 +1777,20 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
               if (box != null && _drag == _LassoDrag.none && c.tool == Tool.lasso)
                 _SelectionActions.positioned(controller: c, box: box, t: t, view: size),
               // Brief confirmation of a two- or three-finger tap.
-              Positioned(
-                top: Tokens.gap,
-                left: 0,
-                right: 0,
-                child: IgnorePointer(
-                  child: ValueListenableBuilder<String?>(
-                    valueListenable: _tapNote,
-                    builder: (context, note, _) => Center(child: _TapNote(note)),
+              if (widget.embedded == null)
+                Positioned(
+                  top: Tokens.gap,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: ValueListenableBuilder<String?>(
+                      valueListenable: _tapNote,
+                      builder: (context, note, _) => Center(child: _TapNote(note)),
+                    ),
                   ),
                 ),
-              ),
               // Shown while pinching and whenever the page is not at 100%; tap it to go back.
-              if (_pinching || _view.zoom != 1)
+              if (widget.embedded == null && (_pinching || _view.zoom != 1))
                 Positioned(
                   top: Tokens.gap,
                   right: Tokens.gap,
@@ -1626,143 +1882,6 @@ class _TapNote extends StatelessWidget {
 /// Pencil double tap set to "Show colour palette"). It hangs just under its own button. Three colours and three
 /// sizes for the pen; mode and three sizes for the eraser. Every choice is a 44 point target
 /// and is named for VoiceOver.
-class ToolOptions extends StatelessWidget {
-  const ToolOptions({super.key, required this.controller});
-  final NotebookController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = controller;
-    final label = CupertinoColors.label.resolveFrom(context);
-    final selectedRing = CupertinoColors.systemBlue.resolveFrom(context);
-
-    Widget choice({required String name, required bool selected, required VoidCallback onTap, required Widget child}) =>
-        Semantics(
-          button: true,
-          selected: selected,
-          label: name,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onTap,
-            child: SizedBox.square(
-              dimension: Tokens.minTarget,
-              child: Center(
-                child: Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: selected ? selectedRing : const Color(0x00000000), width: 2),
-                  ),
-                  child: Center(child: ExcludeSemantics(child: child)),
-                ),
-              ),
-            ),
-          ),
-        );
-
-    Widget sizeDots(int selected, void Function(int) set, {required List<double> diameters, Color? fill}) => Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < 3; i++)
-              choice(
-                name: Tokens.sizeNames[i],
-                selected: selected == i,
-                onTap: () => set(i),
-                child: Container(
-                  width: diameters[i],
-                  height: diameters[i],
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: fill,
-                    border: fill == null ? Border.all(color: label, width: 1.5) : null,
-                  ),
-                ),
-              ),
-          ],
-        );
-
-    final List<Widget> rows;
-    if (c.optionsFor == Tool.pen) {
-      rows = [
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          for (var i = 0; i < Tokens.penColorHex.length; i++)
-            choice(
-              name: Tokens.penColorNames[i],
-              selected: c.penColor == i,
-              onTap: () => c.setPenColor(i),
-              child: Container(
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(Tokens.penColorHex[i])),
-              ),
-            ),
-          const SizedBox(width: Tokens.gap),
-          sizeDots(c.penSize, c.setPenSize,
-              diameters: [for (final w in Tokens.penWidths) w * 2.4],
-              fill: strokeColor(Tokens.penColorHex[c.penColor])),
-        ]),
-        const SizedBox(height: Tokens.gap),
-        // Draw and hold to snap a line or shape; the switch is the way to turn it off.
-        MergeSemantics(
-          child: SizedBox(
-            height: Tokens.minTarget,
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Text('Snap shapes when held', style: TextStyle(color: label)),
-              const SizedBox(width: Tokens.gap),
-              CupertinoSwitch(value: c.snapShapes, onChanged: c.setSnapShapes),
-            ]),
-          ),
-        ),
-      ];
-    } else if (c.optionsFor == Tool.highlighter) {
-      rows = [
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          for (var i = 0; i < Tokens.highlightColorHex.length; i++)
-            choice(
-              name: Tokens.highlightColorNames[i],
-              selected: c.highlightColor == i,
-              onTap: () => c.setHighlightColor(i),
-              child: Container(
-                width: 24,
-                height: 24,
-                decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(Tokens.highlightColorHex[i])),
-              ),
-            ),
-          const SizedBox(width: Tokens.gap),
-          sizeDots(c.highlightSize, c.setHighlightSize,
-              diameters: const [10, 16, 24], fill: strokeColor(Tokens.highlightColorHex[c.highlightColor])),
-        ]),
-      ];
-    } else {
-      rows = [
-        CupertinoSlidingSegmentedControl<EraserMode>(
-          groupValue: c.eraserMode,
-          onValueChanged: (m) {
-            if (m != null) c.setEraserMode(m);
-          },
-          children: const {
-            EraserMode.partial: Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('Part of stroke')),
-            EraserMode.whole: Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('Whole stroke')),
-          },
-        ),
-        const SizedBox(height: Tokens.gap),
-        sizeDots(c.eraserSize, c.setEraserSize, diameters: const [8, 14, 22]),
-      ];
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(Tokens.gap),
-      decoration: BoxDecoration(
-        color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
-        borderRadius: BorderRadius.circular(14),
-        boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 4))],
-      ),
-      child: Column(mainAxisSize: MainAxisSize.min, children: rows),
-    );
-  }
-}
-
 enum _LassoDrag { none, loop, move, resize }
 
 /// Actions for the lasso selection, floating just above it (or below when there is no room).

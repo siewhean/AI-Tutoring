@@ -89,7 +89,7 @@ void main() {
     expect(find.text('Snap shapes when held'), findsNothing);
 
     // And its choices still answer taps.
-    await tester.tap(find.bySemanticsLabel('Green'));
+    await tester.tap(find.bySemanticsLabel('Mint'));
     await tester.pump();
     expect(c.highlightColor, 1);
   });

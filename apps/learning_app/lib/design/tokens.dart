@@ -25,10 +25,8 @@ class Tokens {
     darkColor: Color(0xFF000000),
   );
 
-  static Color paper(BuildContext c) =>
-      CupertinoTheme.brightnessOf(c) == Brightness.dark ? paperDark : paperLight;
-  static Color rule(BuildContext c) =>
-      CupertinoTheme.brightnessOf(c) == Brightness.dark ? ruleDark : ruleLight;
+  static Color paper(BuildContext c) => CupertinoTheme.brightnessOf(c) == Brightness.dark ? paperDark : paperLight;
+  static Color rule(BuildContext c) => CupertinoTheme.brightnessOf(c) == Brightness.dark ? ruleDark : ruleLight;
 
   // Spacing on an 8 point grid; every control at least 44 by 44 points.
   static const double minTarget = 44;
@@ -42,21 +40,79 @@ class Tokens {
 
   // Nominal student pen width in page units; pressure moves it between 0.55x and 1.45x.
   static const double penWidth = 2.5;
+  static const double penMinWidth = 0.8;
+  static const double penMaxWidth = 12.0;
 
-  // Pen choices: three colours and three sizes, no more (plan: fewer options that each feel
-  // right). Contrast measured on #FFFFFF and on paperDark #ECECE8.
-  static const penColorHex = ['#1C1C1E', '#0B57D0', '#C5221F']; // on white / paperDark: 17.0 / 14.4, 6.4 / 5.4, 5.8 / 4.9 to 1
-  static const penColorNames = ['Black', 'Blue', 'Red'];
+  // Pen choices: first three stay Black, Blue, Red for backward compatibility.
+  // Contrast measured on #FFFFFF and on paperDark #ECECE8.
+  static const penColorHex = [
+    '#1C1C1E',
+    '#0B57D0',
+    '#C5221F',
+    '#1E7E34',
+    '#6A1B9A',
+    '#B45309',
+  ];
+  static const penColorNames = ['Black', 'Blue', 'Red', 'Green', 'Purple', 'Amber'];
   static const penWidths = [1.6, penWidth, 4.0];
 
-  /// Highlighter: three translucent colours and three widths (page units), drawn behind ink.
-  static const List<String> highlightColorHex = ['#FFD60A', '#34C759', '#FF6FAE'];
-  static const List<String> highlightColorNames = ['Yellow', 'Green', 'Pink'];
-  static const List<double> highlightWidths = [10, 16, 24];
-  static const double highlightOpacity = 0.38;
   static const sizeNames = ['Fine', 'Medium', 'Bold'];
+
+  /// Highlighter: translucent colours drawn behind ink (schema-valid #RRGGBB; the translucency
+  /// comes from brush_version), three quick widths and a slider range, in page units.
+  static const highlightColorHex = [
+    '#FFE042',
+    '#7CE89A',
+    '#7AD7FF',
+    '#FF9ECF',
+    '#FFB86C',
+  ];
+  static const highlightColorNames = ['Yellow', 'Mint', 'Sky', 'Rose', 'Amber'];
+  static const double highlightOpacity = 0.36;
+  static const highlightWidths = [12.0, 18.0, 28.0];
+  static const double highlightMinWidth = 8.0;
+  static const double highlightMaxWidth = 36.0;
 
   // Eraser radius in page units.
   static const eraserRadii = [5.0, 10.0, 20.0];
+  static const double eraserMinRadius = 4.0;
+  static const double eraserMaxRadius = 32.0;
   static const double marginX = 64;
+
+  // Multi-page & notebook library layout.
+  static const double pageGap = 24.0;
+  static const notebookCoverHex = [
+    '#3634A3',
+    '#0B57D0',
+    '#1E7E34',
+    '#B45309',
+    '#C5221F',
+    '#5E5CE6',
+    '#0E7490',
+    '#374151',
+  ];
+  static const notebookCoverNames = [
+    'Indigo',
+    'Cobalt',
+    'Forest',
+    'Amber',
+    'Crimson',
+    'Violet',
+    'Teal',
+    'Slate',
+  ];
+
+  // Translucent chrome & canvas backdrop.
+  static const glassBackground = CupertinoDynamicColor.withBrightness(
+    color: Color(0xCCFFFFFF),
+    darkColor: Color(0xCC1C1C1E),
+  );
+  static const glassBorder = CupertinoDynamicColor.withBrightness(
+    color: Color(0x1F000000),
+    darkColor: Color(0x26FFFFFF),
+  );
+  static const canvasBackdrop = CupertinoDynamicColor.withBrightness(
+    color: Color(0xFFF2F2F7),
+    darkColor: Color(0xFF141416),
+  );
 }

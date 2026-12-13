@@ -1,0 +1,269 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import '../design/tokens.dart';
+
+class NotebookMeta {
+  const NotebookMeta({
+    required this.id,
+    required this.title,
+    required this.coverColorHex,
+    required this.pageIds,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String title;
+  final String coverColorHex;
+  final List<String> pageIds;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  NotebookMeta copyWith({
+    String? title,
+    String? coverColorHex,
+    List<String>? pageIds,
+    DateTime? updatedAt,
+  }) =>
+      NotebookMeta(
+        id: id,
+        title: title ?? this.title,
+        coverColorHex: coverColorHex ?? this.coverColorHex,
+        pageIds: pageIds ?? this.pageIds,
+        createdAt: createdAt,
+        updatedAt: updatedAt ?? this.updatedAt,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'cover_color_hex': coverColorHex,
+        'page_ids': pageIds,
+        'created_at': createdAt.toUtc().toIso8601String(),
+        'updated_at': updatedAt.toUtc().toIso8601String(),
+      };
+
+  factory NotebookMeta.fromJson(Map<String, dynamic> j) => NotebookMeta(
+        id: j['id'] as String,
+        title: j['title'] as String,
+        coverColorHex: (j['cover_color_hex'] as String?) ?? Tokens.notebookCoverHex.first,
+        pageIds: [
+          for (final p in (j['page_ids'] as List?) ?? const ['p1']) p as String
+        ],
+        createdAt: DateTime.tryParse((j['created_at'] as String?) ?? '') ?? DateTime.now().toUtc(),
+        updatedAt: DateTime.tryParse((j['updated_at'] as String?) ?? '') ?? DateTime.now().toUtc(),
+      );
+}
+
+/// Manages multiple notebooks under `<docs>/notebooks/index.json` and
+/// `<docs>/notebooks/<notebookId>/p*.jsonl`, automatically migrating legacy
+/// flat `p*.jsonl` files into a default notebook with zero data loss.
+class NotebookLibraryStore extends ChangeNotifier {
+  NotebookLibraryStore._(this.rootDir, List<NotebookMeta> notebooks, this._clock) : _notebooks = notebooks;
+
+  final Directory rootDir;
+  final DateTime Function() _clock;
+  List<NotebookMeta> _notebooks;
+
+  List<NotebookMeta> get notebooks => List.unmodifiable(_notebooks);
+
+  static Future<NotebookLibraryStore> open(
+    Directory documentsDir, {
+    DateTime Function()? clock,
+  }) async {
+    final now = clock ?? () => DateTime.now().toUtc();
+    final root = await Directory('${documentsDir.path}/notebooks').create(recursive: true);
+    final indexFile = File('${root.path}/index.json');
+    final notebooks = <NotebookMeta>[];
+
+    if (await indexFile.exists()) {
+      try {
+        final decoded = jsonDecode(await indexFile.readAsString()) as Map<String, dynamic>;
+        for (final item in (decoded['notebooks'] as List?) ?? const []) {
+          notebooks.add(NotebookMeta.fromJson((item as Map).cast<String, dynamic>()));
+        }
+      } on Object {
+        // Fall through to recovery / default below if index.json was corrupted.
+      }
+    }
+
+    if (notebooks.isEmpty) {
+      final migrated = await _migrateLegacyPages(root, now());
+      if (migrated != null) {
+        notebooks.add(migrated);
+      } else {
+        final ts = now();
+        await Directory('${root.path}/nb-default').create(recursive: true);
+        notebooks.add(NotebookMeta(
+          id: 'nb-default',
+          title: 'Linear Equations',
+          coverColorHex: Tokens.notebookCoverHex.first,
+          pageIds: const ['p1'],
+          createdAt: ts,
+          updatedAt: ts,
+        ));
+      }
+      final store = NotebookLibraryStore._(root, notebooks, now);
+      await store._save();
+      return store;
+    }
+
+    return NotebookLibraryStore._(root, notebooks, now);
+  }
+
+  static Future<NotebookMeta?> _migrateLegacyPages(Directory root, DateTime ts) async {
+    final legacy = <int, File>{};
+    final rx = RegExp(r'^p(\d+)\.jsonl$');
+    await for (final entity in root.list()) {
+      if (entity is! File) continue;
+      final name = entity.uri.pathSegments.last;
+      final m = rx.firstMatch(name);
+      if (m != null) {
+        legacy[int.parse(m.group(1)!)] = entity;
+      }
+    }
+    if (legacy.isEmpty) return null;
+
+    final targetDir = await Directory('${root.path}/nb-default').create(recursive: true);
+    final sortedNums = legacy.keys.toList()..sort();
+    final pageIds = <String>[];
+    for (final n in sortedNums) {
+      final pid = 'p$n';
+      pageIds.add(pid);
+      await _moveIfExists(File('${root.path}/$pid.jsonl'), File('${targetDir.path}/$pid.jsonl'));
+      await _moveIfExists(File('${root.path}/$pid.regions.jsonl'), File('${targetDir.path}/$pid.regions.jsonl'));
+      await _moveIfExists(File('${root.path}/$pid.bg.png'), File('${targetDir.path}/$pid.bg.png'));
+    }
+
+    return NotebookMeta(
+      id: 'nb-default',
+      title: 'Linear Equations',
+      coverColorHex: Tokens.notebookCoverHex.first,
+      pageIds: pageIds,
+      createdAt: ts,
+      updatedAt: ts,
+    );
+  }
+
+  static Future<void> _moveIfExists(File src, File dst) async {
+    if (!await src.exists()) return;
+    if (await dst.exists()) return;
+    await src.rename(dst.path);
+  }
+
+  File pageFile(String notebookId, String pageId) => File('${rootDir.path}/$notebookId/$pageId.jsonl');
+
+  NotebookMeta? byId(String id) {
+    for (final nb in _notebooks) {
+      if (nb.id == id) return nb;
+    }
+    return null;
+  }
+
+  Future<NotebookMeta> createNotebook({
+    required String title,
+    String? coverColorHex,
+  }) async {
+    final cleanTitle = title.trim().isEmpty ? 'Untitled Notebook' : title.trim();
+    final id = 'nb-${_clock().microsecondsSinceEpoch.toRadixString(36)}';
+    await Directory('${rootDir.path}/$id').create(recursive: true);
+    final ts = _clock();
+    final meta = NotebookMeta(
+      id: id,
+      title: cleanTitle,
+      coverColorHex: coverColorHex ?? Tokens.notebookCoverHex[_notebooks.length % Tokens.notebookCoverHex.length],
+      pageIds: const ['p1'],
+      createdAt: ts,
+      updatedAt: ts,
+    );
+    _notebooks = [meta, ..._notebooks];
+    await _save();
+    notifyListeners();
+    return meta;
+  }
+
+  Future<void> renameNotebook(String id, String title) async {
+    final clean = title.trim();
+    if (clean.isEmpty) return;
+    _replace(id, (nb) => nb.copyWith(title: clean, updatedAt: _clock()));
+    await _save();
+    notifyListeners();
+  }
+
+  Future<void> updateCoverColor(String id, String coverColorHex) async {
+    _replace(id, (nb) => nb.copyWith(coverColorHex: coverColorHex, updatedAt: _clock()));
+    await _save();
+    notifyListeners();
+  }
+
+  Future<void> deleteNotebook(String id) async {
+    _notebooks = [
+      for (final nb in _notebooks)
+        if (nb.id != id) nb
+    ];
+    final dir = Directory('${rootDir.path}/$id');
+    if (await dir.exists()) {
+      await dir.delete(recursive: true);
+    }
+    if (_notebooks.isEmpty) {
+      final ts = _clock();
+      await Directory('${rootDir.path}/nb-default').create(recursive: true);
+      _notebooks = [
+        NotebookMeta(
+          id: 'nb-default',
+          title: 'Linear Equations',
+          coverColorHex: Tokens.notebookCoverHex.first,
+          pageIds: const ['p1'],
+          createdAt: ts,
+          updatedAt: ts,
+        ),
+      ];
+    }
+    await _save();
+    notifyListeners();
+  }
+
+  Future<String> addPage(String notebookId) async {
+    final nb = byId(notebookId);
+    if (nb == null) throw ArgumentError('Unknown notebook $notebookId');
+    var maxNum = 0;
+    for (final pid in nb.pageIds) {
+      final n = int.tryParse(pid.replaceFirst('p', '')) ?? 0;
+      if (n > maxNum) maxNum = n;
+    }
+    final nextId = 'p${maxNum + 1}';
+    _replace(
+      notebookId,
+      (cur) => cur.copyWith(pageIds: [...cur.pageIds, nextId], updatedAt: _clock()),
+    );
+    await _save();
+    notifyListeners();
+    return nextId;
+  }
+
+  Future<void> touchNotebook(String notebookId) async {
+    _replace(notebookId, (cur) => cur.copyWith(updatedAt: _clock()));
+    await _save();
+    notifyListeners();
+  }
+
+  void _replace(String id, NotebookMeta Function(NotebookMeta) fn) {
+    _notebooks = [
+      for (final nb in _notebooks) nb.id == id ? fn(nb) : nb,
+    ];
+  }
+
+  Future<void> _save() async {
+    final tmp = File('${rootDir.path}/index.json.tmp');
+    final dst = File('${rootDir.path}/index.json');
+    final payload = jsonEncode({
+      'version': 1,
+      'notebooks': [for (final nb in _notebooks) nb.toJson()],
+    });
+    await tmp.writeAsString(payload, flush: true);
+    await tmp.rename(dst.path);
+  }
+}

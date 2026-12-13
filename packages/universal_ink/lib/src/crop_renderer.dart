@@ -46,7 +46,7 @@ class CropRenderer {
     for (final ln in lines) {
       for (final id in ln.strokeIds) {
         final stroke = notebook.page.strokes[id];
-        if (stroke == null || stroke.layer != InkLayer.studentInk) continue;
+        if (stroke == null || stroke.layer != InkLayer.studentInk || stroke.isHighlight) continue;
         final radius = math.max(0.75, stroke.width * s / 2);
         final pts = stroke.points;
         if (pts.length == 1) {

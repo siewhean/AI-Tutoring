@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:universal_ink/universal_ink.dart';
 
 import '../clarify/clarify.dart';
+import '../conversation/conversation_model.dart';
 import '../learning_progress/evidence_store.dart';
 import '../learning_progress/review_queue.dart';
 import '../lesson_player/lesson_player.dart';
@@ -40,12 +41,15 @@ class TutorSession extends ChangeNotifier {
     this.reviewQueue,
     this.onDeviceReader,
     this.datasetRecorder,
+    ConversationLog? conversationLog,
+    this.pageNumber = 1,
     bool Function()? hasToken,
     Future<void> Function(String inviteCode)? redeemInvite,
     TutorSpeaker? speaker,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleep,
-  })  : _hasToken = hasToken,
+  })  : conversation = conversationLog ?? ConversationLog(),
+        _hasToken = hasToken,
         _redeemInvite = redeemInvite,
         _clock = clock ?? DateTime.now {
     player = LessonPlayer(
@@ -57,7 +61,7 @@ class TutorSession extends ChangeNotifier {
       sleep: sleep,
     );
     player.phase.addListener(notifyListeners);
-    player.caption.addListener(notifyListeners);
+    player.caption.addListener(_onPlayerCaption);
     player.detail.addListener(notifyListeners);
     controller.stage.unplaced.addListener(notifyListeners);
     controller.onStudentEdit = _studentEdit;
@@ -66,6 +70,8 @@ class TutorSession extends ChangeNotifier {
   final NotebookController controller;
   final TutorClient client;
   final ContentPack pack;
+  final ConversationLog conversation;
+  final int pageNumber;
   final EvidenceStore? evidenceStore;
   final ReviewQueueController? reviewQueue;
   final OnDeviceCropReader? onDeviceReader;
@@ -186,8 +192,36 @@ class TutorSession extends ChangeNotifier {
   /// The pack's prompt for confirming line [position].
   String clarifyPrompt(int position) => pack.render(pack.ref('clarify.confirm_line', {'line': position}));
 
+  void _onPlayerCaption() {
+    final text = player.caption.value;
+    if (text != null && text.trim().isNotEmpty) {
+      conversation.append(
+        role: ConversationRole.tutor,
+        kind: player.phase.value == PlayerPhase.waiting
+            ? ConversationEntryKind.tutorQuestion
+            : ConversationEntryKind.tutorStep,
+        text: text,
+        detail: player.detail.value,
+        pageNumber: pageNumber,
+        timestamp: _clock(),
+        dedupeSameLast: true,
+      );
+    }
+    notifyListeners();
+  }
+
   void _say(String? notice) {
     _notice = notice;
+    if (notice != null && notice.trim().isNotEmpty) {
+      conversation.append(
+        role: ConversationRole.system,
+        kind: ConversationEntryKind.notice,
+        text: notice,
+        pageNumber: pageNumber,
+        timestamp: _clock(),
+        dedupeSameLast: true,
+      );
+    }
     notifyListeners();
   }
 
@@ -333,12 +367,20 @@ class TutorSession extends ChangeNotifier {
 
       final req = player.markRequest(base: base);
       if (req == null) return;
+      final lineCount = ((base['crop'] as Map?)?['labels'] as Map?)?.length ?? 0;
+      conversation.append(
+        role: ConversationRole.student,
+        kind: ConversationEntryKind.markSummary,
+        text: lineCount > 0
+            ? 'Marked $lineCount ${lineCount == 1 ? 'line' : 'lines'} on Page $pageNumber'
+            : 'Marked Page $pageNumber',
+        pageNumber: pageNumber,
+        timestamp: _clock(),
+      );
       _busy = false;
       notifyListeners();
       final outcome = await player.send(req, cropPng: cropPng, liveObjectIds: page.live);
-      if (outcome is EnvelopeOutcome &&
-          ocrAgreedReadings.isNotEmpty &&
-          (datasetRecorder?.enabled ?? false)) {
+      if (outcome is EnvelopeOutcome && ocrAgreedReadings.isNotEmpty && (datasetRecorder?.enabled ?? false)) {
         for (final entry in ocrAgreedReadings.entries) {
           final objectId = ocrAgreedLabels[entry.key];
           if (objectId == null) continue;
@@ -369,6 +411,13 @@ class TutorSession extends ChangeNotifier {
     if (page == null) return;
     final req = player.replyRequest(text.trim(), 'text', base: page.base);
     if (req == null) return;
+    conversation.append(
+      role: ConversationRole.student,
+      kind: ConversationEntryKind.studentReply,
+      text: text.trim(),
+      pageNumber: pageNumber,
+      timestamp: _clock(),
+    );
     _say(null);
     await _handle(await player.send(req, liveObjectIds: page.live), page.base);
   }
@@ -376,17 +425,26 @@ class TutorSession extends ChangeNotifier {
   /// Hint: asks the tutor for the next hint on the current question.
   Future<void> hint() async {
     if (!canHint) return;
-    await _sendSimple((base) => player.hintRequest(base: base));
+    await _sendSimple(
+      (base) => player.hintRequest(base: base),
+      studentEntryText: 'Hint requested',
+    );
   }
 
   /// Ask: sends a typed question [text] (1 to 500 characters) to the tutor.
   Future<void> ask(String text) async {
     final trimmed = text.trim();
     if (!canAsk || trimmed.isEmpty) return;
-    await _sendSimple((base) => player.askRequest(trimmed, base: base));
+    await _sendSimple(
+      (base) => player.askRequest(trimmed, base: base),
+      studentEntryText: trimmed,
+    );
   }
 
-  Future<void> _sendSimple(Map<String, Object?>? Function(Map<String, Object?> base) build) async {
+  Future<void> _sendSimple(
+    Map<String, Object?>? Function(Map<String, Object?> base) build, {
+    required String studentEntryText,
+  }) async {
     _busy = true;
     _say(null);
     controller.stage.clearMarks();
@@ -396,6 +454,13 @@ class TutorSession extends ChangeNotifier {
       if (page == null) return;
       final req = build(confirmations.applyTo(page.base));
       if (req == null) return;
+      conversation.append(
+        role: ConversationRole.student,
+        kind: ConversationEntryKind.studentAsk,
+        text: studentEntryText,
+        pageNumber: pageNumber,
+        timestamp: _clock(),
+      );
       _busy = false;
       notifyListeners();
       await _handle(await player.send(req, liveObjectIds: page.live), page.base);
@@ -426,8 +491,16 @@ class TutorSession extends ChangeNotifier {
       case ClarifyOutcome():
         _clarify = ClarifyForm(out);
         _clarifyLabels = ((base['crop']! as Map)['labels'] as Map).cast<String, String>();
+        conversation.append(
+          role: ConversationRole.tutor,
+          kind: ConversationEntryKind.clarifyPrompt,
+          text: 'Please confirm what you wrote so I can check each step accurately.',
+          pageNumber: pageNumber,
+          timestamp: _clock(),
+          dedupeSameLast: true,
+        );
       case ErrorOutcome():
-        _notice = noticeFor(out.uiState);
+        _say(noticeFor(out.uiState));
     }
     notifyListeners();
   }
@@ -475,7 +548,8 @@ class TutorSession extends ChangeNotifier {
       if (region != null && region.isLive) {
         _switchingToTransfer = true;
         try {
-          await controller.setQuestionRegion(Region(region.bounds.x0, region.bounds.y0, region.bounds.x1, region.bounds.y1));
+          await controller
+              .setQuestionRegion(Region(region.bounds.x0, region.bounds.y0, region.bounds.x1, region.bounds.y1));
         } finally {
           _switchingToTransfer = false;
         }
@@ -567,7 +641,7 @@ class TutorSession extends ChangeNotifier {
   void dispose() {
     controller.onStudentEdit = null;
     player.phase.removeListener(notifyListeners);
-    player.caption.removeListener(notifyListeners);
+    player.caption.removeListener(_onPlayerCaption);
     player.detail.removeListener(notifyListeners);
     controller.stage.unplaced.removeListener(notifyListeners);
     player.dispose();

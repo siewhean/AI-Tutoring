@@ -1,0 +1,348 @@
+part of 'notebook_screen.dart';
+
+/// Imperative handle for jumping to a specific page in [DocumentCanvas].
+class DocumentCanvasController {
+  _DocumentCanvasState? _state;
+
+  void scrollToPage(int index) => _state?.scrollToPage(index);
+}
+
+/// All the pages of a notebook in one continuous vertical scroll.
+///
+/// The canvas owns only navigation: one finger scrolls (with momentum), two fingers pinch to
+/// zoom, and a two- or three-finger tap undoes or redoes. Everything written on a page goes
+/// through that page's own [_PageCanvas], the same input code as a single page, so a fix to
+/// the pen, highlighter, eraser, lasso or shapes reaches both.
+class DocumentCanvas extends StatefulWidget {
+  const DocumentCanvas({
+    super.key,
+    required this.document,
+    this.canvasController,
+    this.onAddPage,
+  });
+
+  final NotebookDocumentController document;
+  final DocumentCanvasController? canvasController;
+  final Future<void> Function()? onAddPage;
+
+  @override
+  State<DocumentCanvas> createState() => _DocumentCanvasState();
+}
+
+class _DocumentCanvasState extends State<DocumentCanvas> with SingleTickerProviderStateMixin {
+  PageZoom _view = PageZoom.fit;
+  final Map<int, Offset> _touches = {};
+  PageZoom _gestureStart = PageZoom.fit;
+  Offset _focalStart = Offset.zero;
+  double _spanStart = 0;
+  Offset _lastFocal = Offset.zero;
+  Size _viewSize = Size.zero;
+  PageTransform _fittedBase = const PageTransform(1, Offset.zero);
+  Rect _totalFittedBounds = Rect.zero;
+
+  /// Touches a page has already used (to close the tool options, or to write with when finger
+  /// drawing is on). Pages see a pointer before this canvas does, so they mark it here.
+  final Set<int> _claimed = {};
+
+  /// Whether a page is writing right now; a touch then is the hand resting, not a scroll.
+  int _writing = 0;
+
+  static const double palmRadius = 35;
+  bool get _pinching => _touches.length >= 2;
+
+  VelocityTracker _velocity = VelocityTracker.withKind(PointerDeviceKind.touch);
+  late final Ticker _flingTicker = createTicker(_flingTick);
+  FrictionSimulation? _flingX, _flingY;
+  static const double _flingDrag = 0.135;
+  static const double _minFlingSpeed = 50;
+
+  final FingerTapDetector _taps = FingerTapDetector();
+  PageZoom _tapView = PageZoom.fit;
+  final ValueNotifier<String?> _tapNote = ValueNotifier(null);
+  Timer? _tapNoteTimer;
+
+  NotebookDocumentController get doc => widget.document;
+  NotebookController get activeC => doc.activeController;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.canvasController?._state = this;
+    doc.addListener(_docChanged);
+  }
+
+  @override
+  void didUpdateWidget(DocumentCanvas old) {
+    super.didUpdateWidget(old);
+    if (old.canvasController != widget.canvasController) {
+      old.canvasController?._state = null;
+      widget.canvasController?._state = this;
+    }
+    if (old.document != widget.document) {
+      old.document.removeListener(_docChanged);
+      widget.document.addListener(_docChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.canvasController?._state = null;
+    doc.removeListener(_docChanged);
+    _flingTicker.dispose();
+    _tapNoteTimer?.cancel();
+    _tapNote.dispose();
+    super.dispose();
+  }
+
+  void _docChanged() {
+    if (mounted) setState(() {});
+  }
+
+  double get _pitch => Tokens.pageHeight * _fittedBase.scale + Tokens.pageGap;
+
+  int _pageIndexAtScreenY(double screenY) {
+    final fittedY = _view.toFitted(Offset(0, screenY)).dy;
+    if (_pitch <= 0) return 0;
+    return ((fittedY - _fittedBase.offset.dy) / _pitch).floor().clamp(0, doc.pageCount - 1);
+  }
+
+  void _updateActivePageFromViewport() {
+    if (_viewSize.isEmpty) return;
+    final mid = _pageIndexAtScreenY(_viewSize.height / 2);
+    if (mid != doc.activePageIndex) doc.setActivePage(mid);
+  }
+
+  void scrollToPage(int index) {
+    if (doc.pageCount == 0) return;
+    _stopFling();
+    final clamped = index.clamp(0, doc.pageCount - 1);
+    doc.setActivePage(clamped);
+    final pageTop = _fittedBase.offset.dy + clamped * _pitch;
+    final next =
+        PageZoom(_view.zoom, Offset(_view.pan.dx, -pageTop * _view.zoom + 8)).clamped(_viewSize, _totalFittedBounds);
+    setState(() => _view = next);
+  }
+
+  void _startFling(Velocity v) {
+    final px = v.pixelsPerSecond;
+    if (px.distance < _minFlingSpeed) return;
+    _flingX = FrictionSimulation(_flingDrag, _view.pan.dx, px.dx);
+    _flingY = FrictionSimulation(_flingDrag, _view.pan.dy, px.dy);
+    _flingTicker
+      ..stop()
+      ..start();
+  }
+
+  void _stopFling() {
+    if (_flingTicker.isActive) _flingTicker.stop();
+  }
+
+  void _flingTick(Duration elapsed) {
+    final t = elapsed.inMicroseconds / 1e6;
+    final fx = _flingX!, fy = _flingY!;
+    final next = PageZoom(_view.zoom, Offset(fx.x(t), fy.x(t))).clamped(_viewSize, _totalFittedBounds);
+    final stuck = t > 0.05 && next == _view;
+    setState(() => _view = next);
+    _updateActivePageFromViewport();
+    if ((fx.isDone(t) && fy.isDone(t)) || stuck) _stopFling();
+  }
+
+  Offset get _focal {
+    var sum = Offset.zero;
+    for (final p in _touches.values) {
+      sum += p;
+    }
+    return sum / _touches.length.toDouble();
+  }
+
+  double get _span {
+    final f = _focal;
+    var sum = 0.0;
+    for (final p in _touches.values) {
+      sum += (p - f).distance;
+    }
+    return sum / _touches.length;
+  }
+
+  void _rebaseline() {
+    if (_touches.isEmpty) return;
+    _velocity = VelocityTracker.withKind(PointerDeviceKind.touch);
+    _gestureStart = _view;
+    _focalStart = _lastFocal = _focal;
+    _spanStart = _span;
+  }
+
+  void _down(PointerDownEvent e) {
+    if (e.kind != PointerDeviceKind.touch || _claimed.contains(e.pointer)) return;
+    if (_writing > 0 || e.radiusMajor > palmRadius) return; // the hand, not a scroll
+    _stopFling();
+    if (_touches.isEmpty) _tapView = _view;
+    _taps.down(e.pointer, e.localPosition, e.timeStamp);
+    _touches[e.pointer] = e.localPosition;
+    _rebaseline();
+    _velocity.addPosition(e.timeStamp, _focal);
+  }
+
+  void _move(PointerMoveEvent e) {
+    if (!_touches.containsKey(e.pointer)) return;
+    _touches[e.pointer] = e.localPosition;
+    _taps.move(e.pointer, e.localPosition);
+    final focal = _focal;
+    final next = _pinching
+        ? PageZoom.pinch(_gestureStart, _focalStart, focal, _spanStart > 0 ? _span / _spanStart : 1)
+        : _view.panBy(focal - _lastFocal);
+    _lastFocal = focal;
+    _velocity.addPosition(e.timeStamp, focal);
+    final v = next.clamped(_viewSize, _totalFittedBounds);
+    if (v != _view) {
+      setState(() => _view = v);
+      _updateActivePageFromViewport();
+    }
+  }
+
+  void _end(PointerEvent e) {
+    _claimed.remove(e.pointer);
+    if (_touches.remove(e.pointer) == null) return;
+    FingerTap? tap;
+    if (e is PointerUpEvent) {
+      tap = _taps.up(e.pointer, e.timeStamp);
+    } else {
+      _taps.cancel(e.pointer);
+    }
+    if (tap != null) {
+      unawaited(_fingerTap(tap));
+    } else if (_touches.isEmpty) {
+      final v = _view.snapped(_viewSize, _totalFittedBounds);
+      setState(() => _view = v);
+      _updateActivePageFromViewport();
+      if (e is PointerUpEvent && !_taps.candidate) _startFling(_velocity.getVelocity());
+    } else {
+      setState(_rebaseline);
+    }
+  }
+
+  Future<void> _fingerTap(FingerTap tap) async {
+    _stopFling();
+    setState(() => _view = _tapView); // a tap never scrolls, even by a point or two
+    final c = activeC;
+    c.closeOptions();
+    final String note;
+    switch (tap) {
+      case FingerTap.undo:
+        note = c.canUndo ? 'Undo' : 'Nothing to undo';
+        if (c.canUndo) await c.undo();
+      case FingerTap.redo:
+        note = c.canRedo ? 'Redo' : 'Nothing to redo';
+        if (c.canRedo) await c.redo();
+    }
+    _tapNoteTimer?.cancel();
+    _tapNote.value = note;
+    _tapNoteTimer = Timer(const Duration(milliseconds: 900), () => _tapNote.value = null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final size = Size(constraints.maxWidth, constraints.maxHeight);
+      final fitSize = Size(math.max(100, size.width - (size.width >= 700 ? 32 : 0)), size.height);
+      final base = PageTransform.fit(fitSize);
+      _fittedBase = PageTransform(base.scale, Offset((size.width - Tokens.pageWidth * base.scale) / 2, 12));
+      _viewSize = size;
+      final pageW = Tokens.pageWidth * _fittedBase.scale;
+      final pageH = Tokens.pageHeight * _fittedBase.scale;
+      const addRoom = 88.0;
+      final totalH = doc.pageCount * pageH + math.max(0, doc.pageCount - 1) * Tokens.pageGap + addRoom;
+      _totalFittedBounds = Rect.fromLTWH(_fittedBase.offset.dx, _fittedBase.offset.dy, pageW, totalH);
+      final lastBottom = _fittedBase.offset.dy + doc.pageCount * _pitch - Tokens.pageGap;
+
+      return Container(
+        color: Tokens.canvasBackdrop.resolveFrom(context),
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: _down,
+          onPointerMove: _move,
+          onPointerUp: _end,
+          onPointerCancel: _end,
+          child: ClipRect(
+            child: Stack(fit: StackFit.expand, children: [
+              Transform(
+                transform: _view.matrix,
+                child: Stack(clipBehavior: Clip.none, children: [
+                  for (var i = 0; i < doc.pageCount; i++)
+                    if (_visible(i, pageH, size))
+                      Positioned(
+                        key: ValueKey(doc.pages[i]),
+                        left: _fittedBase.offset.dx,
+                        top: _fittedBase.offset.dy + i * _pitch,
+                        width: pageW,
+                        height: pageH,
+                        child: DecoratedBox(
+                          decoration: const BoxDecoration(boxShadow: [
+                            BoxShadow(color: Color(0x18000000), blurRadius: 16, offset: Offset(0, 4)),
+                          ]),
+                          child: _PageCanvas(
+                            controller: doc.pages[i],
+                            embedded: _Embedding(
+                              optionsOwner: activeC,
+                              claim: _claimed.add,
+                              onWriting: (on) => _writing = math.max(0, _writing + (on ? 1 : -1)),
+                              onActivate: () => doc.setActivePage(i),
+                              zoom: _view.zoom,
+                            ),
+                          ),
+                        ),
+                      ),
+                  if (widget.onAddPage != null)
+                    Positioned(
+                      left: _fittedBase.offset.dx,
+                      top: lastBottom + 16,
+                      width: pageW,
+                      height: 56,
+                      child: Center(
+                        child: CupertinoButton(
+                          onPressed: () => unawaited(widget.onAddPage!()),
+                          child: const Text('Add page'),
+                        ),
+                      ),
+                    ),
+                ]),
+              ),
+              Positioned(
+                top: Tokens.gap,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: ValueListenableBuilder<String?>(
+                    valueListenable: _tapNote,
+                    builder: (context, note, _) => Center(child: _TapNote(note)),
+                  ),
+                ),
+              ),
+              if (_pinching || _view.zoom != 1)
+                Positioned(
+                  top: Tokens.gap,
+                  right: Tokens.gap,
+                  child: _ZoomBadge(
+                    zoom: _view.zoom,
+                    onReset: _pinching
+                        ? null
+                        : () {
+                            _stopFling();
+                            setState(() => _view = PageZoom.fit);
+                          },
+                  ),
+                ),
+            ]),
+          ),
+        ),
+      );
+    });
+  }
+
+  bool _visible(int i, double pageH, Size size) {
+    final top = _fittedBase.offset.dy + i * _pitch;
+    final screenTop = top * _view.zoom + _view.pan.dy;
+    final screenBottom = (top + pageH) * _view.zoom + _view.pan.dy;
+    return !(screenBottom < -pageH || screenTop > size.height + pageH);
+  }
+}

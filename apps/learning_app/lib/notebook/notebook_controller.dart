@@ -183,7 +183,8 @@ class NotebookController extends ChangeNotifier {
   void Function(int revision, bool questionChanged)? onStudentEdit;
 
   /// Commit a finished pen stroke (or highlighter mark when [highlight]). Points are already in
-  /// page units.
+  /// page units and are stored exactly as written: smoothing happens only when drawing
+  /// (stroke_outline.dart), so the tutor, text recognition and the Python replay see real ink.
   Future<void> commitStroke(List<InkPoint> points, {required String tool, bool highlight = false}) async {
     if (points.isEmpty) return;
     // Clamp to the page so a stroke that slides off the edge is kept, not refused.
@@ -198,7 +199,7 @@ class NotebookController extends ChangeNotifier {
       // pen-2: smoothed variable-width outline (stroke_outline.dart); highlighter-1: even width,
       // translucent, drawn behind the ink and never read as handwriting.
       brushVersion: highlight ? 'highlighter-1' : 'pen-2',
-      width: highlight ? Tokens.highlightWidths[highlightSize] : Tokens.penWidths[penSize],
+      width: highlight ? highlightWidth : penWidth,
       color: highlight ? Tokens.highlightColorHex[highlightColor] : Tokens.penColorHex[penColor],
       points: clamped,
     )));
@@ -210,6 +211,7 @@ class NotebookController extends ChangeNotifier {
     final hits = <String>[];
     for (final s in page.strokes.values) {
       if (s.layer != InkLayer.studentInk) continue;
+      if (eraseHighlightOnly && !s.isHighlight) continue;
       final b = s.bounds;
       if (x < b.x0 - radius || x > b.x1 + radius || y < b.y0 - radius || y > b.y1 + radius) continue;
       for (final pt in s.points) {
@@ -238,6 +240,7 @@ class NotebookController extends ChangeNotifier {
     for (final id in only ?? page.strokes.keys) {
       final s = page.strokes[id];
       if (s == null || s.layer != InkLayer.studentInk) continue;
+      if (eraseHighlightOnly && !s.isHighlight) continue;
       final cut = PartialErase.cut(s.points, s.width, path, radius);
       if (cut != null) out[id] = cut;
     }
@@ -298,9 +301,12 @@ class NotebookController extends ChangeNotifier {
     }
   }
 
-  /// Pen choices, as indexes into Tokens.penColorHex and Tokens.penWidths.
+  /// Pen choices: a colour, one of three quick sizes, and the width the slider fine-tunes.
   int penColor = 0;
   int penSize = 1;
+  final List<double> _penWidths = [...Tokens.penWidths];
+  double get penWidth => _penWidths[penSize];
+  List<double> get penWidths => List.unmodifiable(_penWidths);
 
   /// Pen draw-and-hold turns lines and shapes clean (pen options switch; on by default).
   bool snapShapes = true;
@@ -310,16 +316,22 @@ class NotebookController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Highlighter choices, as indexes into Tokens.highlightColorHex and Tokens.highlightWidths.
+  /// Highlighter choices, as for the pen. Holding still straightens the mark.
   int highlightColor = 0;
   int highlightSize = 1;
+  final List<double> _highlightWidths = [...Tokens.highlightWidths];
+  double get highlightWidth => _highlightWidths[highlightSize];
+  List<double> get highlightWidths => List.unmodifiable(_highlightWidths);
 
   EraserMode eraserMode = EraserMode.partial;
   int eraserSize = 1;
-  double get eraserRadius => Tokens.eraserRadii[eraserSize];
+  final List<double> _eraserRadii = [...Tokens.eraserRadii];
+  double get eraserRadius => _eraserRadii[eraserSize];
+  List<double> get eraserRadii => List.unmodifiable(_eraserRadii);
+  bool eraseHighlightOnly = false;
 
-  /// The tool whose options popover is open, if any. Tapping the active pen or eraser again
-  /// opens it; any other tap or a pen-down on the page closes it.
+  /// The tool whose options popover is open, if any. Tapping the active pen, highlighter,
+  /// or eraser again opens it; any other tap or a pen-down on the page closes it.
   Tool? optionsFor;
 
   void tapTool(Tool t) {
@@ -349,6 +361,12 @@ class NotebookController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The slider fine-tunes the width of the quick size in use; the other two keep theirs.
+  void setPenWidth(double w) {
+    _penWidths[penSize] = w.clamp(Tokens.penMinWidth, Tokens.penMaxWidth).toDouble();
+    notifyListeners();
+  }
+
   void setHighlightColor(int i) {
     highlightColor = i;
     notifyListeners();
@@ -359,6 +377,12 @@ class NotebookController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The slider fine-tunes the width of the quick size in use; the other two keep theirs.
+  void setHighlightWidth(double w) {
+    _highlightWidths[highlightSize] = w.clamp(Tokens.highlightMinWidth, Tokens.highlightMaxWidth).toDouble();
+    notifyListeners();
+  }
+
   void setEraserMode(EraserMode m) {
     eraserMode = m;
     notifyListeners();
@@ -366,6 +390,38 @@ class NotebookController extends ChangeNotifier {
 
   void setEraserSize(int i) {
     eraserSize = i;
+    notifyListeners();
+  }
+
+  /// The slider fine-tunes the radius of the quick size in use; the other two keep theirs.
+  void setEraserRadius(double r) {
+    _eraserRadii[eraserSize] = r.clamp(Tokens.eraserMinRadius, Tokens.eraserMaxRadius).toDouble();
+    notifyListeners();
+  }
+
+  void setEraseHighlightOnly(bool v) {
+    eraseHighlightOnly = v;
+    notifyListeners();
+  }
+
+  /// Copies active tool & brush preferences from [other] without altering page ink.
+  void copyToolSettingsFrom(NotebookController other) {
+    tool = other.tool;
+    previousTool = other.previousTool;
+    fingerDraws = other.fingerDraws;
+    penColor = other.penColor;
+    penSize = other.penSize;
+    _penWidths.setAll(0, other._penWidths);
+    snapShapes = other.snapShapes;
+    highlightColor = other.highlightColor;
+    highlightSize = other.highlightSize;
+    _highlightWidths.setAll(0, other._highlightWidths);
+    eraserMode = other.eraserMode;
+    eraserSize = other.eraserSize;
+    _eraserRadii.setAll(0, other._eraserRadii);
+    eraseHighlightOnly = other.eraseHighlightOnly;
+    showLines = other.showLines;
+    showTutorInk = other.showTutorInk;
     notifyListeners();
   }
 

@@ -21,8 +21,9 @@ void main() {
 
   final fixture = loadFixtures('pack_render').firstWhere((f) => f['name'] == 'review.item');
   final fixtureParams = ((fixture['ref'] as Map)['params'] as Map).cast<String, Object>();
-  final verdict = ((loadFixtures('verdict').firstWhere((f) => f['name'] == 'ok_with_verdict')['doc'] as Map)['verdict'] as Map)
-      .cast<String, dynamic>();
+  final verdict =
+      ((loadFixtures('verdict').firstWhere((f) => f['name'] == 'ok_with_verdict')['doc'] as Map)['verdict'] as Map)
+          .cast<String, dynamic>();
 
   test('every review bank item of the pack renders from review.item', () {
     final bank = ReviewBank.fromPack(pack);

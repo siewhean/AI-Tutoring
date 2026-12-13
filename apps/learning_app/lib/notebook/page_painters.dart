@@ -83,7 +83,7 @@ class CommittedInkPainter extends CustomPainter {
     required this.revision,
     required this.paper,
     required this.rule,
-    required this.pendingErase,
+    this.pendingErase = const {},
     this.partialPreview = const {},
     required this.eraseVersion,
     required this.lines,
