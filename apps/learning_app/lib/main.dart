@@ -1,13 +1,17 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'conversation/conversation_model.dart';
+import 'learning_progress/evidence_store.dart';
 import 'learning_progress/review_bank.dart';
 import 'learning_progress/review_queue.dart';
-import 'notebook/notebook_controller.dart';
+import 'library/notebook_library.dart';
+import 'library/notebooks_library_screen.dart';
+import 'notebook/notebook_document.dart';
 import 'notebook/notebook_screen.dart';
-import 'notebook/page_nav.dart';
 import 'tutor_session/tutor_session.dart';
 import 'tutor_session/tutor_setup.dart';
 
@@ -18,103 +22,238 @@ class LearningApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // No app level appearance switch: the app follows the system light or dark setting.
     return const CupertinoApp(
       title: 'AI Learning Notebook',
       debugShowCheckedModeBanner: false,
-      home: _Home(),
+      home: _AppRoot(),
     );
   }
 }
 
-class _Home extends StatefulWidget {
-  const _Home();
+class _AppRoot extends StatefulWidget {
+  const _AppRoot();
 
   @override
-  State<_Home> createState() => _HomeState();
+  State<_AppRoot> createState() => _AppRootState();
 }
 
-class _HomeState extends State<_Home> {
-  // Pages are files p1.jsonl, p2.jsonl, ... in the notebooks folder; each has its own
-  // operation log, progress store, and tutor session.
-  int _page = 1;
-  int _count = 1;
-  late Future<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)> _current = _start();
+class _AppRootState extends State<_AppRoot> {
+  late final Future<(Directory, NotebookLibraryStore, ReviewQueueController?, ReviewBank?)> _init = _boot();
 
-  Future<Directory> _docs() => getApplicationDocumentsDirectory();
-
-  Future<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)> _start() async {
-    final dir = Directory('${(await _docs()).path}/notebooks');
-    if (await dir.exists()) {
-      final numbers = [
-        for (final f in dir.listSync().whereType<File>())
-          int.tryParse(RegExp(r'p(\d+)\.jsonl$').firstMatch(f.path)?.group(1) ?? ''),
-      ].whereType<int>();
-      if (numbers.isNotEmpty) _count = numbers.reduce((a, b) => a > b ? a : b);
-    }
-    return _open(_page);
+  Future<(Directory, NotebookLibraryStore, ReviewQueueController?, ReviewBank?)> _boot() async {
+    final docs = await getApplicationDocumentsDirectory();
+    final library = await NotebookLibraryStore.open(docs);
+    final (_, queue, bank) = await TutorSetup.openProgress(docs);
+    return (docs, library, queue, bank);
   }
 
-  Future<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)> _open(int n) async {
-    final docs = await _docs();
-    final c = await NotebookController.open(File('${docs.path}/notebooks/p$n.jsonl'), pageId: 'p$n');
-    final (store, queue, bank) = await TutorSetup.openProgress(docs);
-    final tutor = await TutorSetup.open(c, docs, evidenceStore: store, reviewQueue: queue);
-    return (c, tutor, queue, bank);
-  }
-
-  /// Opens page [n] and closes the one being left once its screen is gone.
-  Future<void> _go(int n) async {
-    final old = _current;
-    setState(() {
-      _page = n;
-      if (n > _count) _count = n;
-      _current = _open(n);
-    });
-    final (c, tutor, _, _) = await old;
-    tutor?.stop();
-    await WidgetsBinding.instance.endOfFrame;
-    tutor?.dispose();
-    await c.close();
-    c.dispose();
+  void _openNotebook(
+    BuildContext context,
+    Directory docs,
+    NotebookLibraryStore store,
+    NotebookMeta meta,
+    ReviewQueueController? queue,
+    ReviewBank? bank,
+  ) {
+    Navigator.of(context).push(CupertinoPageRoute<void>(
+      builder: (_) => _NotebookWorkspaceRoute(
+        docs: docs,
+        store: store,
+        meta: meta,
+        reviewQueue: queue,
+        reviewBank: bank,
+      ),
+    ));
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<(NotebookController, TutorSession?, ReviewQueueController?, ReviewBank?)>(
-      future: _current,
+    return FutureBuilder<(Directory, NotebookLibraryStore, ReviewQueueController?, ReviewBank?)>(
+      future: _init,
       builder: (context, snap) {
         if (snap.hasError) {
           return CupertinoPageScaffold(
             child: Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text('This notebook could not be opened: ${snap.error}. '
-                    'Your other notebooks are not affected.'),
+                child: Text('Could not open notebooks: ${snap.error}'),
               ),
             ),
           );
         }
-        if (!snap.hasData || snap.connectionState != ConnectionState.done) {
+        if (!snap.hasData) {
           return const CupertinoPageScaffold(child: Center(child: CupertinoActivityIndicator()));
         }
-        final (controller, tutor, reviewQueue, reviewBank) = snap.data!;
-        return NotebookScreen(
-          key: ValueKey(_page),
-          controller: controller,
-          tutor: tutor,
-          reviewQueue: reviewQueue,
-          reviewBank: reviewBank,
-          title: 'Linear equations, page $_page',
-          pages: PageNav(
-            number: _page,
-            count: _count,
-            onPrevious: () => _go(_page - 1),
-            onNext: () => _go(_page + 1),
-            onAdd: () => _go(_count + 1),
-          ),
+        final (docs, store, queue, bank) = snap.data!;
+        return NotebooksLibraryScreen(
+          store: store,
+          reviewQueue: queue,
+          reviewBank: bank,
+          onOpenNotebook: (nb) => _openNotebook(context, docs, store, nb, queue, bank),
+          onStartReview: (eq, prompt) {
+            final target = store.notebooks.first;
+            Navigator.of(context).push(CupertinoPageRoute<void>(
+              builder: (_) => _NotebookWorkspaceRoute(
+                docs: docs,
+                store: store,
+                meta: target,
+                reviewQueue: queue,
+                reviewBank: bank,
+                initialReview: (equation: eq, prompt: prompt),
+              ),
+            ));
+          },
         );
       },
+    );
+  }
+}
+
+class _NotebookWorkspaceRoute extends StatefulWidget {
+  const _NotebookWorkspaceRoute({
+    required this.docs,
+    required this.store,
+    required this.meta,
+    this.reviewQueue,
+    this.reviewBank,
+    this.initialReview,
+  });
+
+  final Directory docs;
+  final NotebookLibraryStore store;
+  final NotebookMeta meta;
+  final ReviewQueueController? reviewQueue;
+  final ReviewBank? reviewBank;
+  final ({String equation, String prompt})? initialReview;
+
+  @override
+  State<_NotebookWorkspaceRoute> createState() => _NotebookWorkspaceRouteState();
+}
+
+class _NotebookWorkspaceRouteState extends State<_NotebookWorkspaceRoute> {
+  NotebookDocumentController? _doc;
+  final ConversationLog _conversation = ConversationLog();
+  final Map<int, TutorSession?> _tutors = {};
+  final Set<int> _openingTutors = {};
+  EvidenceStore? _evidenceStore;
+  ReviewQueueController? _cachedQueue;
+  int _lastActiveIdx = -1;
+  Object? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_open());
+  }
+
+  Future<void> _ensureTutorForPage(int index) async {
+    final doc = _doc;
+    if (doc == null || index < 0 || index >= doc.pageCount) return;
+    if (_tutors.containsKey(index) || !_openingTutors.add(index)) return;
+    try {
+      final session = await TutorSetup.open(
+        doc.pages[index],
+        widget.docs,
+        evidenceStore: _evidenceStore,
+        reviewQueue: _cachedQueue ?? widget.reviewQueue,
+        conversationLog: _conversation,
+        pageNumber: index + 1,
+      );
+      if (mounted) {
+        setState(() => _tutors[index] = session);
+      } else {
+        session?.dispose();
+      }
+    } finally {
+      _openingTutors.remove(index);
+    }
+  }
+
+  Future<void> _open() async {
+    NotebookDocumentController? opened;
+    try {
+      opened = await NotebookDocumentController.open(widget.store, widget.meta);
+      final (evidenceStore, queue, _) = await TutorSetup.openProgress(widget.docs);
+      _evidenceStore = evidenceStore;
+      _cachedQueue = queue;
+      _doc = opened;
+      _lastActiveIdx = opened.activePageIndex;
+      await _ensureTutorForPage(0);
+      if (widget.initialReview != null && _tutors[0] != null) {
+        _tutors[0]!.startReviewItem(
+          equation: widget.initialReview!.equation,
+          prompt: widget.initialReview!.prompt,
+        );
+      }
+      if (!mounted) {
+        _doc = null;
+        await _disposeAll(opened);
+        return;
+      }
+      opened.addListener(_onDocChanged);
+      setState(() {});
+    } on Object catch (e) {
+      _doc = null;
+      if (opened != null) await _disposeAll(opened);
+      if (mounted) setState(() => _error = e);
+    }
+  }
+
+  void _onDocChanged() {
+    final doc = _doc;
+    if (doc == null) return;
+    final idx = doc.activePageIndex;
+    if (idx != _lastActiveIdx) {
+      _lastActiveIdx = idx;
+      unawaited(_ensureTutorForPage(idx));
+    }
+  }
+
+  Future<void> _disposeAll(NotebookDocumentController doc) async {
+    for (final t in _tutors.values) {
+      t?.stop();
+      t?.dispose();
+    }
+    _tutors.clear();
+    await doc.close();
+  }
+
+  @override
+  void dispose() {
+    final doc = _doc;
+    if (doc != null) {
+      doc.removeListener(_onDocChanged);
+      unawaited(widget.store.touchNotebook(widget.meta.id));
+      unawaited(_disposeAll(doc));
+    }
+    _conversation.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_error != null) {
+      return CupertinoPageScaffold(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text('This notebook could not be opened: $_error'),
+          ),
+        ),
+      );
+    }
+    final doc = _doc;
+    if (doc == null) {
+      return const CupertinoPageScaffold(child: Center(child: CupertinoActivityIndicator()));
+    }
+    final freshMeta = widget.store.byId(widget.meta.id) ?? widget.meta;
+    return NotebookScreen.document(
+      document: doc,
+      title: '${freshMeta.title}, page ${doc.activePageIndex + 1}',
+      tutorForPage: (idx) => _tutors[idx],
+      conversationLog: _conversation,
+      reviewQueue: widget.reviewQueue,
+      reviewBank: widget.reviewBank,
     );
   }
 }

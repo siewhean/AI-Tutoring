@@ -12,6 +12,8 @@ import 'package:learning_app/learning_progress/retention_engine.dart';
 import 'package:learning_app/learning_progress/review_bank.dart';
 import 'package:learning_app/learning_progress/review_queue.dart';
 import 'package:learning_app/learning_progress/review_screen.dart';
+import 'package:learning_app/library/notebook_library.dart';
+import 'package:learning_app/library/notebooks_library_screen.dart';
 import 'package:learning_app/notebook/notebook_controller.dart';
 import 'package:learning_app/notebook/notebook_screen.dart';
 import 'package:learning_app/notebook/page_nav.dart';
@@ -212,6 +214,43 @@ void main() {
       expect(tester.getSize(find.widgetWithText(CupertinoButton, 'Postpone')).height,
           greaterThanOrEqualTo(Tokens.minTarget));
     });
+
+    testWidgets('NotebooksLibraryScreen and ToolOptions have 0 overflows at 2.0x Dynamic Type', (tester) async {
+      final store = (await tester.runAsync(() => NotebookLibraryStore.open(tmp)))!;
+      final c = (await tester.runAsync(() => NotebookController.open(File('${tmp.path}/opt.jsonl'))))!;
+      addTearDown(() async {
+        await tester.runAsync(c.close);
+        c.dispose();
+      });
+
+      for (final size in [const Size(768, 1024), const Size(420, 900)]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(mediaWrap(
+          size: size,
+          textScale: 2.0,
+          child: NotebooksLibraryScreen(store: store, onOpenNotebook: (_) {}),
+        ));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+
+        for (final tool in [Tool.pen, Tool.highlighter, Tool.eraser]) {
+          c.setTool(tool);
+          c.tapTool(tool);
+          await tester.pumpWidget(mediaWrap(
+            size: size,
+            textScale: 2.0,
+            child: CupertinoPageScaffold(child: Center(child: ToolOptions(controller: c))),
+          ));
+          await tester.pump();
+          expect(tester.takeException(), isNull);
+          c.closeOptions();
+        }
+      }
+    });
   });
 
   group('Semantics & Reduce Motion QA (Q02)', () {
@@ -252,7 +291,17 @@ void main() {
 
         expect(tutor.player.reducedMotion, isTrue);
 
-        for (final label in ['Notebooks', 'Eraser', 'Lasso', 'Select Question', 'Undo', 'Redo', 'More']) {
+        for (final label in [
+          'Notebooks',
+          'Highlighter',
+          'Eraser',
+          'Lasso',
+          'Select Question',
+          'Undo',
+          'Redo',
+          'Tutor Conversation',
+          'More',
+        ]) {
           final finder = find.bySemanticsLabel(label);
           expect(finder, findsOneWidget, reason: 'Missing semantics label "$label"');
           final rect = tester.getSize(finder);

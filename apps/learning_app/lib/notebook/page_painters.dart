@@ -44,7 +44,15 @@ Color strokeColor(String hex) => _colorCache[hex] ??= () {
     }();
 
 /// Draws a page-unit path through the page transform.
-void _fillInPage(Canvas canvas, PageTransform t, Path path, Color color, {double opacity = 1, List<double>? m}) {
+void _fillInPage(
+  Canvas canvas,
+  PageTransform t,
+  Path path,
+  Color color, {
+  double opacity = 1,
+  BlendMode blendMode = BlendMode.srcOver,
+  List<double>? m,
+}) {
   canvas.save();
   canvas.translate(t.offset.dx, t.offset.dy);
   canvas.scale(t.scale);
@@ -56,6 +64,7 @@ void _fillInPage(Canvas canvas, PageTransform t, Path path, Color color, {double
       path,
       Paint()
         ..color = color.withAlpha((opacity * 255).round())
+        ..blendMode = blendMode
         ..style = PaintingStyle.fill
         ..isAntiAlias = true);
   canvas.restore();
@@ -69,7 +78,8 @@ class CommittedInkPainter extends CustomPainter {
     required this.revision,
     required this.paper,
     required this.rule,
-    required this.pendingErase,
+    this.pendingErase = const {},
+    this.scribbleErasePreview = const {},
     this.partialPreview = const {},
     required this.eraseVersion,
     required this.lines,
@@ -87,6 +97,7 @@ class CommittedInkPainter extends CustomPainter {
   final Color paper;
   final Color rule;
   final Set<String> pendingErase;
+  final Set<String> scribbleErasePreview;
 
   /// During a partial erase: what is left of each touched stroke, drawn instead of it.
   final Map<String, List<List<InkPoint>>> partialPreview;
@@ -134,19 +145,50 @@ class CommittedInkPainter extends CustomPainter {
         );
       }
     }
-    for (final s in page.strokes.values) {
-      if (!showTutorInk && s.layer != InkLayer.studentInk) continue;
-      final color = s.layer == InkLayer.studentInk ? strokeColor(s.color) : Tokens.tutorInk;
+    void drawCommittedStroke(Stroke s, {required bool highlighterPass}) {
+      if (!showTutorInk && s.layer != InkLayer.studentInk) return;
+      final isHl = s.isHighlighter;
+      if (isHl != highlighterPass) return;
+
+      final scribbleTarget = scribbleErasePreview.contains(s.strokeId);
+      final baseColor = scribbleTarget
+          ? const Color(0xFFFF3B30)
+          : (s.layer == InkLayer.studentInk ? strokeColor(s.color) : Tokens.tutorInk);
+      final baseOpacity = isHl ? Tokens.highlighterOpacity : 1.0;
+      final eraseFade = (pendingErase.contains(s.strokeId) || scribbleTarget) ? 0.28 : 1.0;
+      final blend = (isHl && paper == Tokens.paperLight && !scribbleTarget) ? BlendMode.multiply : BlendMode.srcOver;
       final pieces = partialPreview[s.strokeId];
       if (pieces != null) {
         for (final piece in pieces) {
-          _fillInPage(canvas, t, StrokeOutline.path(piece, s.width), color);
+          _fillInPage(
+            canvas,
+            t,
+            StrokeOutline.path(piece, s.width),
+            baseColor,
+            opacity: baseOpacity * eraseFade,
+            blendMode: blend,
+          );
         }
-        continue;
+        return;
       }
-      _fillInPage(canvas, t, _outlineOf(s), color,
-          opacity: pendingErase.contains(s.strokeId) ? 0.25 : 1,
-          m: selection.contains(s.strokeId) ? selectionMatrix : null);
+      _fillInPage(
+        canvas,
+        t,
+        _outlineOf(s),
+        baseColor,
+        opacity: baseOpacity * eraseFade,
+        blendMode: blend,
+        m: selection.contains(s.strokeId) ? selectionMatrix : null,
+      );
+    }
+
+    // Pass 1: Highlighter strokes sit behind all pen & AI ink so equations stay crisp.
+    for (final s in page.strokes.values) {
+      drawCommittedStroke(s, highlighterPass: true);
+    }
+    // Pass 2: Pen & AI strokes on top.
+    for (final s in page.strokes.values) {
+      drawCommittedStroke(s, highlighterPass: false);
     }
 
     final box = selectionBox(page, selection, selectionMatrix);
@@ -188,6 +230,7 @@ class CommittedInkPainter extends CustomPainter {
       old.revision != revision ||
       old.paper != paper ||
       old.eraseVersion != eraseVersion ||
+      old.scribbleErasePreview.length != scribbleErasePreview.length ||
       old.lines != lines ||
       old.region != region ||
       old.selectionVersion != selectionVersion ||
@@ -253,25 +296,55 @@ class EraserCursorPainter extends CustomPainter {
 }
 
 class LiveStrokePainter extends CustomPainter {
-  LiveStrokePainter(this.live, this.color, {this.width = Tokens.penWidth}) : super(repaint: live);
+  LiveStrokePainter(
+    this.live,
+    this.color, {
+    this.width = Tokens.penWidth,
+    this.isHighlighter = false,
+    this.lightPaper = true,
+    this.overridePoints,
+    this.snappedHighlight = false,
+  }) : super(repaint: live);
 
   final LiveStroke live;
   final Color color;
   final double width;
+  final bool isHighlighter;
+  final bool lightPaper;
+  final List<InkPoint>? overridePoints;
+  final bool snappedHighlight;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final pts = live.predicted.isEmpty ? live.points : [...live.points, ...live.predicted];
+    final pts = overridePoints ?? (live.predicted.isEmpty ? live.points : [...live.points, ...live.predicted]);
     if (pts.isEmpty) return;
     final t = PageTransform.fit(size);
     canvas.save();
     canvas.clipRect(t.pageRect());
-    _fillInPage(canvas, t, StrokeOutline.path(pts, width), color);
+    final path = StrokeOutline.path(pts, width);
+    if (snappedHighlight) {
+      _fillInPage(canvas, t, StrokeOutline.path(pts, width + 5), Tokens.tutorInk, opacity: 0.22);
+    }
+    _fillInPage(
+      canvas,
+      t,
+      path,
+      color,
+      opacity: isHighlighter ? Tokens.highlighterOpacity : 1.0,
+      blendMode: (isHighlighter && lightPaper) ? BlendMode.multiply : BlendMode.srcOver,
+    );
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(LiveStrokePainter old) => old.color != color || old.live != live || old.width != width;
+  bool shouldRepaint(LiveStrokePainter old) =>
+      old.color != color ||
+      old.live != live ||
+      old.width != width ||
+      old.isHighlighter != isHighlighter ||
+      old.lightPaper != lightPaper ||
+      old.overridePoints != overridePoints ||
+      old.snappedHighlight != snappedHighlight;
 }
 
 /// The selection box in page units (ink bounds plus a margin), after [m] if given.

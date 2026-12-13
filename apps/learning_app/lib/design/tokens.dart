@@ -42,15 +42,77 @@ class Tokens {
 
   // Nominal student pen width in page units; pressure moves it between 0.55x and 1.45x.
   static const double penWidth = 2.5;
+  static const double penMinWidth = 0.8;
+  static const double penMaxWidth = 12.0;
 
-  // Pen choices: three colours and three sizes, no more (plan: fewer options that each feel
-  // right). Contrast measured on #FFFFFF and on paperDark #ECECE8.
-  static const penColorHex = ['#1C1C1E', '#0B57D0', '#C5221F']; // on white / paperDark: 17.0 / 14.4, 6.4 / 5.4, 5.8 / 4.9 to 1
-  static const penColorNames = ['Black', 'Blue', 'Red'];
+  // Pen choices: first three stay Black, Blue, Red for backward compatibility.
+  // Contrast measured on #FFFFFF and on paperDark #ECECE8.
+  static const penColorHex = [
+    '#1C1C1E',
+    '#0B57D0',
+    '#C5221F',
+    '#1E7E34',
+    '#6A1B9A',
+    '#B45309',
+  ];
+  static const penColorNames = ['Black', 'Blue', 'Red', 'Green', 'Purple', 'Amber'];
   static const penWidths = [1.6, penWidth, 4.0];
   static const sizeNames = ['Fine', 'Medium', 'Bold'];
 
+  // Highlighter choices: schema-valid 6-digit #RRGGBB; translucency applied via brush_version.
+  static const highlighterColorHex = [
+    '#FFE042',
+    '#7CE89A',
+    '#7AD7FF',
+    '#FF9ECF',
+    '#FFB86C',
+  ];
+  static const highlighterColorNames = ['Yellow', 'Mint', 'Sky', 'Rose', 'Amber'];
+  static const double highlighterOpacity = 0.36;
+  static const highlighterWidths = [12.0, 18.0, 28.0];
+  static const double highlighterMinWidth = 8.0;
+  static const double highlighterMaxWidth = 36.0;
+
   // Eraser radius in page units.
   static const eraserRadii = [5.0, 10.0, 20.0];
+  static const double eraserMinRadius = 4.0;
+  static const double eraserMaxRadius = 32.0;
   static const double marginX = 64;
+
+  // Multi-page & notebook library layout.
+  static const double pageGap = 24.0;
+  static const notebookCoverHex = [
+    '#3634A3',
+    '#0B57D0',
+    '#1E7E34',
+    '#B45309',
+    '#C5221F',
+    '#5E5CE6',
+    '#0E7490',
+    '#374151',
+  ];
+  static const notebookCoverNames = [
+    'Indigo',
+    'Cobalt',
+    'Forest',
+    'Amber',
+    'Crimson',
+    'Violet',
+    'Teal',
+    'Slate',
+  ];
+
+  // Translucent chrome & canvas backdrop.
+  static const glassBackground = CupertinoDynamicColor.withBrightness(
+    color: Color(0xCCFFFFFF),
+    darkColor: Color(0xCC1C1C1E),
+  );
+  static const glassBorder = CupertinoDynamicColor.withBrightness(
+    color: Color(0x1F000000),
+    darkColor: Color(0x26FFFFFF),
+  );
+  static const canvasBackdrop = CupertinoDynamicColor.withBrightness(
+    color: Color(0xFFF2F2F7),
+    darkColor: Color(0xFF141416),
+  );
 }

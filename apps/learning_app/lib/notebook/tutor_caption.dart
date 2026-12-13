@@ -1,5 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 
+import '../design/glass_surface.dart';
 import '../design/tokens.dart';
 
 /// What the tutor is doing. The strip is hidden in [idle].
@@ -29,6 +30,7 @@ class TutorCaption extends StatelessWidget {
     this.onNotWhatIWrote,
     this.onSolveTransfer,
     this.onToggleTutorInk,
+    this.onOpenConversation,
     this.tutorInkHidden = false,
   });
 
@@ -40,6 +42,7 @@ class TutorCaption extends StatelessWidget {
   final VoidCallback? onNotWhatIWrote;
   final VoidCallback? onSolveTransfer;
   final VoidCallback? onToggleTutorInk;
+  final VoidCallback? onOpenConversation;
   final bool tutorInkHidden;
 
   String get _status => switch (phase) {
@@ -65,74 +68,86 @@ class TutorCaption extends StatelessWidget {
       container: true,
       liveRegion: true,
       label: 'AI tutor',
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: Tokens.gapL, vertical: Tokens.gap),
-        color: CupertinoColors.secondarySystemBackground.resolveFrom(context),
-        child: Wrap(
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: Tokens.gapL,
-          runSpacing: Tokens.gap,
-          children: [
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(CupertinoIcons.pencil, size: 20, color: Tokens.tutorAccent.resolveFrom(context)),
-              const SizedBox(width: Tokens.gap),
-              Text('AI tutor', style: body.copyWith(fontWeight: FontWeight.w600)),
-            ]),
-            if (_status.isNotEmpty) Text(_status, style: secondary),
-            if (detail != null && detail != message) Text(detail!, style: secondary),
-            if (message != null)
-              Text(
-                message!,
-                style: detail != null && detail != message ? body.copyWith(fontWeight: FontWeight.w500) : body,
-              ),
-            if (phase == TutorPhase.yourTurn && onTypeReply != null)
-              CupertinoButton(
-                minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-                padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
-                onPressed: onTypeReply,
-                child: const Text('Type Reply'),
-              ),
-            if (onSolveTransfer != null)
-              CupertinoButton(
-                minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-                padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
-                onPressed: onSolveTransfer,
-                child: const Text('Solve Transfer on Page'),
-              ),
-            if (onNotWhatIWrote != null)
-              CupertinoButton(
-                minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-                padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
-                onPressed: onNotWhatIWrote,
-                child: const Text("That's Not What I Wrote"),
-              ),
-            if (onToggleTutorInk != null)
-              CupertinoButton(
-                minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-                padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
-                onPressed: onToggleTutorInk,
-                child: Text(tutorInkHidden ? 'Show Tutor Ink' : 'Hide Tutor Ink'),
-              ),
-            if (phase == TutorPhase.unavailable && onStop != null)
-              CupertinoButton(
-                minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-                padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
-                onPressed: onStop,
-                child: const Text('Close'),
-              ),
-            if (active && onStop != null)
-              CupertinoButton(
-                minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-                padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
-                onPressed: onStop,
-                child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(CupertinoIcons.stop_fill, size: 18),
-                  SizedBox(width: 6),
-                  Text('Stop'),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Tokens.gap, vertical: 4),
+        child: GlassSurface(
+          borderRadius: 14,
+          padding: const EdgeInsets.symmetric(horizontal: Tokens.gapL, vertical: Tokens.gap),
+          child: SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: Tokens.gapL,
+              runSpacing: Tokens.gap,
+              children: [
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(CupertinoIcons.sparkles, size: 20, color: Tokens.tutorAccent.resolveFrom(context)),
+                  const SizedBox(width: Tokens.gap),
+                  Text('AI tutor', style: body.copyWith(fontWeight: FontWeight.w600)),
                 ]),
-              ),
-          ],
+                if (_status.isNotEmpty) Text(_status, style: secondary),
+                if (detail != null && detail != message) Text(detail!, style: secondary),
+                if (message != null)
+                  Text(
+                    message!,
+                    style: detail != null && detail != message ? body.copyWith(fontWeight: FontWeight.w500) : body,
+                  ),
+                if (phase == TutorPhase.yourTurn && onTypeReply != null)
+                  CupertinoButton(
+                    minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+                    padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
+                    onPressed: onTypeReply,
+                    child: const Text('Type Reply'),
+                  ),
+                if (onSolveTransfer != null)
+                  CupertinoButton(
+                    minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+                    padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
+                    onPressed: onSolveTransfer,
+                    child: const Text('Solve Transfer on Page'),
+                  ),
+                if (onNotWhatIWrote != null)
+                  CupertinoButton(
+                    minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+                    padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
+                    onPressed: onNotWhatIWrote,
+                    child: const Text("That's Not What I Wrote"),
+                  ),
+                if (onToggleTutorInk != null)
+                  CupertinoButton(
+                    minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+                    padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
+                    onPressed: onToggleTutorInk,
+                    child: Text(tutorInkHidden ? 'Show Tutor Ink' : 'Hide Tutor Ink'),
+                  ),
+                if (onOpenConversation != null)
+                  CupertinoButton(
+                    minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+                    padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
+                    onPressed: onOpenConversation,
+                    child: Text('Open Chat', style: TextStyle(color: Tokens.tutorAccent.resolveFrom(context))),
+                  ),
+                if (phase == TutorPhase.unavailable && onStop != null)
+                  CupertinoButton(
+                    minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+                    padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
+                    onPressed: onStop,
+                    child: const Text('Close'),
+                  ),
+                if (active && onStop != null)
+                  CupertinoButton(
+                    minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+                    padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
+                    onPressed: onStop,
+                    child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(CupertinoIcons.stop_fill, size: 18),
+                      SizedBox(width: 6),
+                      Text('Stop'),
+                    ]),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );

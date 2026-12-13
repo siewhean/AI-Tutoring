@@ -9,12 +9,12 @@ import 'package:universal_ink/universal_ink.dart';
 import '../ai_writing/ink_stage.dart';
 import '../design/tokens.dart';
 import 'eraser.dart';
+import 'ink_smoothing.dart';
 import 'lasso.dart';
 import 'pencil_input.dart';
 
-/// Pen, eraser and lasso. The lasso picks ink to move, resize, delete, duplicate, recolour,
-/// or set as the question for Mark (it replaced the rectangle "Select Question" tool).
-enum Tool { pen, eraser, lasso, selectQuestion }
+/// Pen, highlighter, eraser, lasso and question selector.
+enum Tool { pen, highlighter, eraser, lasso, selectQuestion }
 
 /// Owns one page through its [SemanticNotebook]: the operation log on disk, the
 /// live strokes, the line objects and the question region. Every change goes
@@ -180,22 +180,31 @@ class NotebookController extends ChangeNotifier {
   /// playing. The tutor session sets it.
   void Function(int revision, bool questionChanged)? onStudentEdit;
 
-  /// Commit a finished pen stroke. Points are already in page units.
-  Future<void> commitStroke(List<InkPoint> points, {required String tool}) async {
+  /// Commit a finished pen or highlighter stroke. Points are already in page units.
+  Future<void> commitStroke(
+    List<InkPoint> points, {
+    required String tool,
+    bool? isHighlighter,
+    bool applySmoothing = true,
+  }) async {
     if (points.isEmpty) return;
+    final highlighter = isHighlighter ?? (this.tool == Tool.highlighter);
     // Clamp to the page so a stroke that slides off the edge is kept, not refused.
     final clamped = [
       for (final p in points)
         p.moved(p.x.clamp(0, Tokens.pageWidth).toDouble(), p.y.clamp(0, Tokens.pageHeight).toDouble())
     ];
+    final finalPoints = (!highlighter && applySmoothing && smoothingStrength > 0.01)
+        ? InkSmoother.smooth(clamped, strength: smoothingStrength)
+        : clamped;
     await _append(AddStroke(Stroke(
       strokeId: newId('s'),
       layer: InkLayer.studentInk,
       tool: tool,
-      brushVersion: 'pen-2', // smoothed variable-width outline (stroke_outline.dart)
-      width: Tokens.penWidths[penSize],
-      color: Tokens.penColorHex[penColor],
-      points: clamped,
+      brushVersion: highlighter ? 'highlighter-1' : 'pen-2',
+      width: highlighter ? highlighterWidth : penWidth,
+      color: highlighter ? Tokens.highlighterColorHex[highlighterColor] : Tokens.penColorHex[penColor],
+      points: finalPoints,
     )));
   }
 
@@ -205,6 +214,7 @@ class NotebookController extends ChangeNotifier {
     final hits = <String>[];
     for (final s in page.strokes.values) {
       if (s.layer != InkLayer.studentInk) continue;
+      if (eraseHighlighterOnly && !s.isHighlighter) continue;
       final b = s.bounds;
       if (x < b.x0 - radius || x > b.x1 + radius || y < b.y0 - radius || y > b.y1 + radius) continue;
       for (final pt in s.points) {
@@ -233,6 +243,7 @@ class NotebookController extends ChangeNotifier {
     for (final id in only ?? page.strokes.keys) {
       final s = page.strokes[id];
       if (s == null || s.layer != InkLayer.studentInk) continue;
+      if (eraseHighlighterOnly && !s.isHighlighter) continue;
       final cut = PartialErase.cut(s.points, s.width, path, radius);
       if (cut != null) out[id] = cut;
     }
@@ -290,20 +301,31 @@ class NotebookController extends ChangeNotifier {
     }
   }
 
-  /// Pen choices, as indexes into Tokens.penColorHex and Tokens.penWidths.
+  /// Pen choices and continuous tip width.
   int penColor = 0;
   int penSize = 1;
+  double penWidth = Tokens.penWidth;
+  double smoothingStrength = 0.45;
+  bool autoShapeEnabled = true;
+  bool scribbleToEraseEnabled = true;
+
+  /// Highlighter choices and continuous tip width.
+  int highlighterColor = 0;
+  int highlighterSize = 1;
+  double highlighterWidth = Tokens.highlighterWidths[1];
+  bool highlighterStraightLine = true;
 
   EraserMode eraserMode = EraserMode.partial;
   int eraserSize = 1;
-  double get eraserRadius => Tokens.eraserRadii[eraserSize];
+  double eraserRadius = Tokens.eraserRadii[1];
+  bool eraseHighlighterOnly = false;
 
-  /// The tool whose options popover is open, if any. Tapping the active pen or eraser again
-  /// opens it; any other tap or a pen-down on the page closes it.
+  /// The tool whose options popover is open, if any. Tapping the active pen, highlighter,
+  /// or eraser again opens it; any other tap or a pen-down on the page closes it.
   Tool? optionsFor;
 
   void tapTool(Tool t) {
-    if (t == tool && (t == Tool.pen || t == Tool.eraser)) {
+    if (t == tool && (t == Tool.pen || t == Tool.highlighter || t == Tool.eraser)) {
       optionsFor = optionsFor == t ? null : t;
       notifyListeners();
       return;
@@ -326,6 +348,50 @@ class NotebookController extends ChangeNotifier {
 
   void setPenSize(int i) {
     penSize = i;
+    penWidth = Tokens.penWidths[i];
+    notifyListeners();
+  }
+
+  void setPenWidth(double w) {
+    penWidth = w.clamp(Tokens.penMinWidth, Tokens.penMaxWidth).toDouble();
+    penSize = _nearestIndex(penWidth, Tokens.penWidths);
+    notifyListeners();
+  }
+
+  void setSmoothingStrength(double s) {
+    smoothingStrength = s.clamp(0.0, 1.0).toDouble();
+    notifyListeners();
+  }
+
+  void setAutoShapeEnabled(bool v) {
+    autoShapeEnabled = v;
+    notifyListeners();
+  }
+
+  void setScribbleToEraseEnabled(bool v) {
+    scribbleToEraseEnabled = v;
+    notifyListeners();
+  }
+
+  void setHighlighterColor(int i) {
+    highlighterColor = i;
+    notifyListeners();
+  }
+
+  void setHighlighterSize(int i) {
+    highlighterSize = i;
+    highlighterWidth = Tokens.highlighterWidths[i];
+    notifyListeners();
+  }
+
+  void setHighlighterWidth(double w) {
+    highlighterWidth = w.clamp(Tokens.highlighterMinWidth, Tokens.highlighterMaxWidth).toDouble();
+    highlighterSize = _nearestIndex(highlighterWidth, Tokens.highlighterWidths);
+    notifyListeners();
+  }
+
+  void setHighlighterStraightLine(bool v) {
+    highlighterStraightLine = v;
     notifyListeners();
   }
 
@@ -336,6 +402,55 @@ class NotebookController extends ChangeNotifier {
 
   void setEraserSize(int i) {
     eraserSize = i;
+    eraserRadius = Tokens.eraserRadii[i];
+    notifyListeners();
+  }
+
+  void setEraserRadius(double r) {
+    eraserRadius = r.clamp(Tokens.eraserMinRadius, Tokens.eraserMaxRadius).toDouble();
+    eraserSize = _nearestIndex(eraserRadius, Tokens.eraserRadii);
+    notifyListeners();
+  }
+
+  void setEraseHighlighterOnly(bool v) {
+    eraseHighlighterOnly = v;
+    notifyListeners();
+  }
+
+  static int _nearestIndex(double val, List<double> presets) {
+    var bestIdx = 0;
+    var bestDist = (val - presets[0]).abs();
+    for (var i = 1; i < presets.length; i++) {
+      final d = (val - presets[i]).abs();
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  /// Copies active tool & brush preferences from [other] without altering page ink.
+  void copyToolSettingsFrom(NotebookController other) {
+    tool = other.tool;
+    previousTool = other.previousTool;
+    fingerDraws = other.fingerDraws;
+    penColor = other.penColor;
+    penSize = other.penSize;
+    penWidth = other.penWidth;
+    smoothingStrength = other.smoothingStrength;
+    autoShapeEnabled = other.autoShapeEnabled;
+    scribbleToEraseEnabled = other.scribbleToEraseEnabled;
+    highlighterColor = other.highlighterColor;
+    highlighterSize = other.highlighterSize;
+    highlighterWidth = other.highlighterWidth;
+    highlighterStraightLine = other.highlighterStraightLine;
+    eraserMode = other.eraserMode;
+    eraserSize = other.eraserSize;
+    eraserRadius = other.eraserRadius;
+    eraseHighlighterOnly = other.eraseHighlighterOnly;
+    showLines = other.showLines;
+    showTutorInk = other.showTutorInk;
     notifyListeners();
   }
 
