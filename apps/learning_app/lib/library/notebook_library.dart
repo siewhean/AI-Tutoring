@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../design/tokens.dart';
+import '../notebook/paper.dart';
 
 class NotebookMeta {
   const NotebookMeta({
@@ -13,6 +14,8 @@ class NotebookMeta {
     required this.pageIds,
     required this.createdAt,
     required this.updatedAt,
+    this.paper = PaperStyle.ruled,
+    this.pagePaper = const {},
   });
 
   final String id;
@@ -22,11 +25,22 @@ class NotebookMeta {
   final DateTime createdAt;
   final DateTime updatedAt;
 
+  /// The paper new pages get, and every page without its own choice.
+  final PaperStyle paper;
+
+  /// Pages that chose a different paper from [paper], by page id.
+  final Map<String, PaperStyle> pagePaper;
+
+  /// The paper page [pageId] is drawn on.
+  PaperStyle paperOf(String pageId) => pagePaper[pageId] ?? paper;
+
   NotebookMeta copyWith({
     String? title,
     String? coverColorHex,
     List<String>? pageIds,
     DateTime? updatedAt,
+    PaperStyle? paper,
+    Map<String, PaperStyle>? pagePaper,
   }) =>
       NotebookMeta(
         id: id,
@@ -35,6 +49,8 @@ class NotebookMeta {
         pageIds: pageIds ?? this.pageIds,
         createdAt: createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
+        paper: paper ?? this.paper,
+        pagePaper: pagePaper ?? this.pagePaper,
       );
 
   Map<String, dynamic> toJson() => {
@@ -44,6 +60,8 @@ class NotebookMeta {
         'page_ids': pageIds,
         'created_at': createdAt.toUtc().toIso8601String(),
         'updated_at': updatedAt.toUtc().toIso8601String(),
+        'paper': paper.id,
+        if (pagePaper.isNotEmpty) 'page_paper': {for (final e in pagePaper.entries) e.key: e.value.id},
       };
 
   factory NotebookMeta.fromJson(Map<String, dynamic> j) => NotebookMeta(
@@ -55,6 +73,11 @@ class NotebookMeta {
         ],
         createdAt: DateTime.tryParse((j['created_at'] as String?) ?? '') ?? DateTime.now().toUtc(),
         updatedAt: DateTime.tryParse((j['updated_at'] as String?) ?? '') ?? DateTime.now().toUtc(),
+        paper: PaperStyle.fromId(j['paper'] as String?),
+        pagePaper: {
+          for (final e in ((j['page_paper'] as Map?) ?? const {}).entries)
+            e.key as String: PaperStyle.fromId(e.value as String?),
+        },
       );
 }
 
@@ -255,6 +278,23 @@ class NotebookLibraryStore extends ChangeNotifier {
         ),
       ];
     }
+    await _save();
+    notifyListeners();
+  }
+
+  /// Sets the paper of one page ([pageId]) or, with no page, of the whole notebook: the
+  /// notebook's default and every page.
+  Future<void> setPaper(String notebookId, PaperStyle style, {String? pageId}) async {
+    _replace(notebookId, (nb) {
+      if (pageId == null) return nb.copyWith(paper: style, pagePaper: const {}, updatedAt: _clock());
+      final pages = {...nb.pagePaper};
+      if (style == nb.paper) {
+        pages.remove(pageId);
+      } else {
+        pages[pageId] = style;
+      }
+      return nb.copyWith(pagePaper: pages, updatedAt: _clock());
+    });
     await _save();
     notifyListeners();
   }

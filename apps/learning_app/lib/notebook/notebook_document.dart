@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../library/notebook_library.dart';
 import 'notebook_controller.dart';
+import 'paper.dart';
 
 /// Owns all open pages (`NotebookController`) of a single [NotebookMeta]
 /// so the user can scroll continuously across pages, draw on any visible page,
@@ -29,6 +30,7 @@ class NotebookDocumentController extends ChangeNotifier {
     final controllers = <NotebookController>[];
     for (final pid in ids) {
       final c = await NotebookController.open(store.pageFile(meta.id, pid), pageId: pid);
+      c.paper = meta.paperOf(pid);
       controllers.add(c);
     }
     final doc = NotebookDocumentController._(store, meta, controllers);
@@ -72,11 +74,24 @@ class NotebookDocumentController extends ChangeNotifier {
     _meta = store.byId(_meta.id) ?? _meta;
     final c = await NotebookController.open(store.pageFile(_meta.id, nextId), pageId: nextId);
     c.copyToolSettingsFrom(activeController);
+    c.paper = _meta.paperOf(nextId);
     _attach(c);
     _pages.add(c);
     _activePageIndex = _pages.length - 1;
     notifyListeners();
     return c;
+  }
+
+  /// Puts the active page, or with [allPages] the whole notebook (and its new pages), on
+  /// [style] paper. Saved in the notebook index.
+  Future<void> setPaper(PaperStyle style, {bool allPages = false}) async {
+    final page = activeController.page.pageId;
+    await store.setPaper(_meta.id, style, pageId: allPages ? null : page);
+    _meta = store.byId(_meta.id) ?? _meta;
+    for (final c in _pages) {
+      c.paper = _meta.paperOf(c.page.pageId);
+    }
+    notifyListeners();
   }
 
   Future<void> close() async {

@@ -9,6 +9,7 @@ import 'package:universal_ink/universal_ink.dart';
 import '../design/tokens.dart';
 import 'align_guides.dart';
 import 'highlighter.dart';
+import 'paper.dart';
 import 'stroke_outline.dart';
 
 /// Maps page units to widget pixels: the page is scaled to fit and centred.
@@ -84,6 +85,7 @@ class CommittedInkPainter extends CustomPainter {
     required this.revision,
     required this.paper,
     required this.rule,
+    this.paperStyle = PaperStyle.ruled,
     this.pendingErase = const {},
     this.partialPreview = const {},
     required this.eraseVersion,
@@ -101,6 +103,7 @@ class CommittedInkPainter extends CustomPainter {
   final int revision;
   final Color paper;
   final Color rule;
+  final PaperStyle paperStyle;
   final Set<String> pendingErase;
 
   /// During a partial erase: what is left of each touched stroke, drawn instead of it.
@@ -124,13 +127,7 @@ class CommittedInkPainter extends CustomPainter {
     final pageRect = t.pageRect();
     canvas.drawRect(pageRect, Paint()..color = paper);
 
-    final rulePaint = Paint()
-      ..color = rule
-      ..strokeWidth = 1;
-    for (var y = Tokens.ruleSpacing * 3; y < Tokens.pageHeight; y += Tokens.ruleSpacing) {
-      canvas.drawLine(t.toScreen(0, y), t.toScreen(Tokens.pageWidth, y), rulePaint);
-    }
-    canvas.drawLine(t.toScreen(Tokens.marginX, 0), t.toScreen(Tokens.marginX, Tokens.pageHeight), rulePaint);
+    paperStyle.paint(canvas, t, rule);
 
     canvas.save();
     canvas.clipRect(pageRect);
@@ -227,6 +224,7 @@ class CommittedInkPainter extends CustomPainter {
   bool shouldRepaint(CommittedInkPainter old) =>
       old.revision != revision ||
       old.paper != paper ||
+      old.paperStyle != paperStyle ||
       old.eraseVersion != eraseVersion ||
       old.lines != lines ||
       old.region != region ||

@@ -35,6 +35,7 @@ import 'notebook_document.dart';
 import 'page_nav.dart';
 import 'page_painters.dart';
 import 'page_zoom.dart';
+import 'paper.dart';
 import 'pencil_input.dart';
 import 'shape_snap.dart';
 import 'tool_glyphs.dart';
@@ -427,6 +428,43 @@ class _NotebookScreenState extends State<NotebookScreen> {
     }
   }
 
+  /// Paper for this page (blank, ruled, grid or dots), or the same for every page.
+  Future<void> _choosePaper() async {
+    final doc = widget.document;
+    final page = c;
+    await showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        title: const Text('Paper'),
+        message: Text(doc == null ? 'For this page' : 'For this page. New pages use the notebook\'s paper.'),
+        actions: [
+          for (final style in PaperStyle.values)
+            CupertinoActionSheetAction(
+              isDefaultAction: style == page.paper,
+              onPressed: () async {
+                Navigator.pop(ctx);
+                if (doc != null) {
+                  await doc.setPaper(style);
+                } else {
+                  page.paper = style;
+                }
+              },
+              child: Text(style == page.paper ? '${style.label}  ✓' : style.label),
+            ),
+          if (doc != null)
+            CupertinoActionSheetAction(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await doc.setPaper(page.paper, allPages: true);
+              },
+              child: Text('Use ${page.paper.label} for Every Page'),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+      ),
+    );
+  }
+
   Future<void> _more() async {
     final importer = widget.pdfImporter ?? (Platform.isIOS ? IosPdfImporter() : null);
     await showCupertinoModalPopup<void>(
@@ -450,6 +488,13 @@ class _NotebookScreenState extends State<NotebookScreen> {
               },
               child: const Text('Clear Question Selection'),
             ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(ctx);
+              unawaited(_choosePaper());
+            },
+            child: const Text('Paper'),
+          ),
           CupertinoActionSheetAction(
             onPressed: () {
               c.fingerDraws = !c.fingerDraws;
@@ -1202,7 +1247,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         _live.replace(Highlighter.straight(pts.first, last), const []);
       } else if (_strokeTool == Tool.pen && _snap == null && c.snapShapes) {
         // Pen: a line, triangle, rectangle, circle or ellipse snaps clean; writing stays.
-        final snap = ShapeSnap.recognise(pts, ruleSpacing: Tokens.ruleSpacing, pageHeight: Tokens.pageHeight);
+        final snap = ShapeSnap.recognise(pts,
+            ruleSpacing: c.paper == PaperStyle.ruled ? Tokens.ruleSpacing : null, pageHeight: Tokens.pageHeight);
         if (snap == null) return;
         HapticFeedback.selectionClick();
         _snap = _snapBase = snap;
@@ -1874,6 +1920,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                         revision: c.revision,
                         paper: Tokens.paper(context),
                         rule: Tokens.rule(context),
+                        paperStyle: c.paper,
                         pendingErase: _pendingErase,
                         partialPreview: _partial,
                         eraseVersion: _eraseVersion,

@@ -10,6 +10,7 @@ import '../ai_writing/ink_stage.dart';
 import '../design/tokens.dart';
 import 'eraser.dart';
 import 'lasso.dart';
+import 'paper.dart';
 import 'pencil_input.dart';
 
 /// Pen, eraser and lasso. The lasso picks ink to move, resize, delete, duplicate, recolour,
@@ -110,6 +111,16 @@ class NotebookController extends ChangeNotifier {
 
   /// Shows the line objects with their L1, L2 labels: exactly what a Mark turn would send.
   bool showLines = false;
+
+  /// This page's paper. Set by the notebook (each page keeps its own); never copied between
+  /// pages with the tool settings.
+  PaperStyle get paper => _paper;
+  PaperStyle _paper = PaperStyle.ruled;
+  set paper(PaperStyle p) {
+    if (p == _paper) return;
+    _paper = p;
+    notifyListeners();
+  }
 
   /// Controls visibility of the tutor's ink and stage layer without touching student strokes.
   bool showTutorInk = true;
