@@ -195,7 +195,8 @@ class _NotebookScreenState extends State<NotebookScreen> {
       context: context,
       builder: (ctx) => ClarifySheet(
         form: form,
-        prompt: t.clarifyPrompt,
+        printed: t.clarifyIsPrinted,
+        prompt: t.clarifyIsPrinted ? (n) => 'Line $n of the picture: is this what it says?' : t.clarifyPrompt,
         onSend: (answers) {
           Navigator.pop(ctx);
           unawaited(t.sendClarify(answers));

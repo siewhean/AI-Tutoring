@@ -13,6 +13,7 @@ import '../lesson_player/tutor_speech.dart';
 import '../notebook/notebook_controller.dart';
 import '../ocr/dataset_recorder.dart';
 import '../ocr/on_device_ocr.dart';
+import '../ocr/printed_text.dart';
 import '../tutor/tutor_client.dart';
 import 'token_store.dart';
 import 'tutor_session.dart';
@@ -72,6 +73,7 @@ class TutorSetup {
         conversationLog: conversationLog,
         pageNumber: pageNumber,
         onDeviceReader: (onDeviceOcr && Platform.isIOS) ? OnDeviceCropReader(AppleVisionLineRecognizer()) : null,
+        printedReader: Platform.isIOS ? AppleVisionTextReader() : null,
         datasetRecorder: recorder,
         hasToken: () => client.token != null,
         redeemInvite: (code) async {

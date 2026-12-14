@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
@@ -11,6 +12,8 @@ import 'package:learning_app/learning_progress/review_queue.dart';
 import 'package:learning_app/lesson_player/lesson_player.dart';
 import 'package:learning_app/notebook/notebook_controller.dart';
 import 'package:learning_app/notebook/notebook_screen.dart';
+import 'package:learning_app/notebook/text_layer.dart';
+import 'package:learning_app/ocr/printed_text.dart';
 import 'package:learning_app/notebook/tutor_caption.dart';
 import 'package:learning_app/tutor/tutor_client.dart';
 import 'package:learning_app/tutor_session/tutor_session.dart';
@@ -18,6 +21,7 @@ import 'package:universal_ink/universal_ink.dart';
 
 import '../lesson_player/lesson_player_test.dart' show fixture, loadRepoPack;
 import '../test_support.dart' show loadFixtures, singaporeLocal;
+import '../notebook/pictures.dart';
 import '../tutor/fake_server.dart';
 
 void main() {
@@ -124,6 +128,81 @@ void main() {
     expect(tutor.phase, TutorPhase.yourTurn);
     expect(tutor.message, pack.render(pack.ref('example.step_subtract', {'b': 4})));
     expect(tutor.canTypeReply, isTrue); // this WAIT accepts ink and text
+  });
+
+  test('a typed question is read as written, beside handwritten working', () async {
+    await c.putText(const TextBox(id: 'tb1', at: Offset(80, 90), text: '3x + 7 = 22'));
+    await c.commitStroke(const [InkPoint(80, 160, 0), InkPoint(200, 164, 16)], tool: 'stylus');
+    await c.setQuestionRegion(const Region(60, 70, 300, 200));
+    answerNextTurnWith('ok_example');
+    await tutor.mark();
+    final req = server.to('/turn').single.request;
+    final labels = ((req['crop']! as Map)['labels'] as Map).cast<String, String>();
+    expect(labels['L1'], 'tb1.0');
+    expect((req['question']! as Map)['confirmed_text'], '3x + 7 = 22');
+    expect(req['confirmed_lines'], isNull, reason: 'the handwritten line is still read from the picture');
+    expect(server.to('/turn').single.body['image_base64'], isA<String>());
+    expect(c.notebook.byId('tb1.0')?.isLive, isTrue);
+    await c.stage.settled;
+  });
+
+  test('a box of typed lines only sends no picture, and the tutor circles a typed line', () async {
+    await c.putText(const TextBox(id: 'tb1', at: Offset(80, 90), text: '3x + 7 = 22\n3x = 15'));
+    await c.setQuestionRegion(const Region(60, 70, 400, 200));
+    answerNextTurnWith('ok_diagnose');
+    await tutor.mark();
+    final call = server.to('/turn').single;
+    expect(((call.request['crop']! as Map)['labels'] as Map), {'L1': 'tb1.0', 'L2': 'tb1.1'});
+    expect((call.request['question']! as Map)['confirmed_text'], '3x + 7 = 22');
+    expect(call.request['confirmed_lines'], {'L2': '3x = 15'});
+    expect(call.body['image_base64'], isNull);
+    await c.stage.settled;
+    final circle = c.stage.marks.singleWhere((m) => m.type == 'CIRCLE');
+    expect(circle.objectId, 'tb1.1');
+    expect(circle.bounds.y0, greaterThan(100), reason: 'around the second typed line');
+  });
+
+  test('printed equations are found in a line of printed text', () {
+    expect(TutorSession.printedEquation('Q3. Solve 3x + 7 = 22'), '3x + 7 = 22');
+    expect(TutorSession.printedEquation('(a) 2x \u2212 4 = 10'), '2x - 4 = 10');
+    expect(TutorSession.printedEquation('Name: ________'), isNull);
+  });
+
+  test('a worksheet photo under the box is read on the iPad, confirmed, then marked', () async {
+    tutor.dispose();
+    final reader = _FakePrintedReader([
+      (text: 'Name: ______', box: const Rect.fromLTWH(0.05, 0.05, 0.5, 0.1)),
+      (text: 'Q3. Solve 3x + 7 = 22', box: const Rect.fromLTWH(0.05, 0.2, 0.6, 0.15)),
+    ]);
+    tutor = TutorSession(
+      controller: c,
+      client: client,
+      pack: pack,
+      sleep: (_) async {},
+      printedReader: reader,
+      authorize: (cl) async {
+        if (client.sessionId == null) await client.startSession(pageId: 'p1', packSha256: pack.sha256);
+      },
+    )..player.reducedMotion = true;
+    await c.insertPhoto(await picture(200, 100), area: const Rect.fromLTWH(60, 60, 260, 130));
+    await c.commitStroke(const [InkPoint(80, 260, 0), InkPoint(200, 264, 16)], tool: 'stylus');
+    await c.setQuestionRegion(const Region(40, 40, 400, 300));
+
+    await tutor.mark();
+    expect(reader.calls, 1);
+    expect(server.to('/turn'), isEmpty, reason: 'nothing goes to the tutor before the student confirms');
+    expect(tutor.clarifyIsPrinted, isTrue);
+    expect(tutor.clarify!.entries.single.line.candidates, ['3x + 7 = 22']);
+    expect(tutor.clarify!.complete, isTrue, reason: 'the reading is picked already; Send confirms it');
+
+    answerNextTurnWith('ok_diagnose');
+    await tutor.sendClarify(tutor.clarify!.answers());
+    final req = server.to('/turn').single.request;
+    final labels = ((req['crop']! as Map)['labels'] as Map).cast<String, String>();
+    expect(labels['L1'], endsWith('.printed.0'));
+    expect((req['question']! as Map)['confirmed_text'], '3x + 7 = 22');
+    expect(reader.calls, 1, reason: 'read once per question box');
+    await c.stage.settled;
   });
 
   test('a typed reply answers the open question', () async {
@@ -537,4 +616,15 @@ void main() {
     final secondRegions = server.to('/turn').last.request['offered_regions'] as List;
     expect((secondRegions.single as Map)['id'], offeredId);
   });
+}
+
+class _FakePrintedReader implements PrintedTextReader {
+  _FakePrintedReader(this.lines);
+  final List<PrintedLine> lines;
+  int calls = 0;
+  @override
+  Future<List<PrintedLine>?> read(Uint8List png) async {
+    calls++;
+    return lines;
+  }
 }

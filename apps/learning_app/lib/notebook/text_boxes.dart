@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:universal_ink/universal_ink.dart' show Bounds, TextLineObject;
 
 import 'page_painters.dart';
 import 'text_layer.dart';
@@ -24,6 +25,36 @@ class TextBoxes {
     tp.dispose();
     return Rect.fromLTWH(b.at.dx, b.at.dy, b.width, h);
   }
+
+  /// What the tutor reads from [b]: one line per paragraph (a typed line break starts a new
+  /// one), each with the page area it covers. IDs are `<box id>.<n>`.
+  static List<TextLineObject> tutorLines(TextBox b, String pageId) {
+    final out = <TextLineObject>[];
+    var y = b.at.dy;
+    final paragraphs = b.text.split('\n');
+    for (var i = 0; i < paragraphs.length; i++) {
+      final tp = TextPainter(
+        text: TextSpan(text: paragraphs[i].isEmpty ? ' ' : paragraphs[i], style: style(b, 1)),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: b.width);
+      final h = tp.height, w = tp.width;
+      tp.dispose();
+      final text = paragraphs[i].trim();
+      if (text.isNotEmpty) {
+        out.add(TextLineObject(
+          objectId: '${b.id}.$i',
+          pageId: pageId,
+          bounds: Bounds(b.at.dx, y, b.at.dx + w, y + h),
+          text: text.length > maxTutorLine ? text.substring(0, maxTutorLine) : text,
+        ));
+      }
+      y += h;
+    }
+    return out;
+  }
+
+  /// The longest line the tutor takes (the protocol's limit for a confirmed line).
+  static const int maxTutorLine = 120;
 
   /// The box under [p] (page units), the newest on top, or null.
   static TextBox? hit(List<TextBox> boxes, Offset p, {double slop = 6}) {

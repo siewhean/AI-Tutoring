@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -5,10 +6,12 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import 'package:universal_ink/universal_ink.dart' show PageLog;
 
 import '../design/tokens.dart';
 import 'notebook_controller.dart';
 import 'page_painters.dart';
+import 'paper.dart';
 import 'text_boxes.dart';
 
 /// Notebook pages as a PDF: each page drawn as the student sees it (paper, photos, ink,
@@ -50,6 +53,35 @@ abstract final class PageExport {
       tp.dispose();
     }
     return rec.endRecording().toImage(size.width.round(), size.height.round());
+  }
+
+  /// Only the pictures (the imported document and photos) inside [area] (page units), on
+  /// plain white, as a PNG: what the iPad reads printed text from. No ink, notes or rules.
+  static Future<Uint8List> renderPictures(NotebookController c, Rect area, {double scale = 3}) async {
+    final page = const Rect.fromLTWH(0, 0, Tokens.pageWidth, Tokens.pageHeight).intersect(area);
+    final size = Size(Tokens.pageWidth * scale, Tokens.pageHeight * scale);
+    final rec = ui.PictureRecorder();
+    final canvas = Canvas(rec)..translate(-page.left * scale, -page.top * scale);
+    CommittedInkPainter(
+      page: PageLog(pageId: c.page.pageId, width: Tokens.pageWidth, height: Tokens.pageHeight),
+      revision: 0,
+      paper: Tokens.paperLight,
+      rule: Tokens.ruleLight,
+      paperStyle: PaperStyle.blank,
+      eraseVersion: 0,
+      lines: null,
+      region: null,
+      backgroundImage: c.backgroundImage,
+      backgroundVersion: c.backgroundVersion,
+      photos: c.photos.photos,
+      photoImage: c.photos.image,
+    ).paint(canvas, size);
+    final img = await rec
+        .endRecording()
+        .toImage(math.max(1, (page.width * scale).round()), math.max(1, (page.height * scale).round()));
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    img.dispose();
+    return data!.buffer.asUint8List();
   }
 
   /// [pages] as one PDF, a page each.

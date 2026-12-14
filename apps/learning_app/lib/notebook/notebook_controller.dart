@@ -13,6 +13,7 @@ import 'lasso.dart';
 import 'item_layer.dart';
 import 'paper.dart';
 import 'photos.dart';
+import 'text_boxes.dart';
 import 'text_layer.dart';
 import 'pencil_input.dart';
 
@@ -25,7 +26,61 @@ enum Tool { pen, highlighter, eraser, lasso, text }
 /// through [SemanticNotebook.apply], so the rules in packages/universal_ink
 /// (rising revision, no reused IDs, AI never touching student ink) always hold.
 class NotebookController extends ChangeNotifier {
-  NotebookController._(this.notebook, this.text, this.photos, [this._bgFile]);
+  NotebookController._(this.notebook, this.text, this.photos, [this._bgFile]) {
+    _syncTutorView();
+    text.addListener(_syncTutorView);
+    photos.addListener(_picturesChanged);
+  }
+
+  // Printed text read from the pictures in a question box and confirmed by the student.
+  List<TextLineObject> _printed = const [];
+  String? _printedFor; // the question region it was read for
+
+  /// The question region whose printed text has been read and confirmed, if any.
+  String? get printedReadFor => _printedFor;
+
+  /// Keeps [lines] (printed text the student confirmed) as lines the tutor reads for
+  /// [regionId]. They go when the pictures change.
+  void setPrintedLines(String regionId, List<TextLineObject> lines) {
+    _printed = List.of(lines);
+    _printedFor = regionId;
+    _syncTutorView();
+    notifyListeners();
+  }
+
+  void _picturesChanged() {
+    _printed = const [];
+    _printedFor = null;
+    _syncTutorView();
+  }
+
+  /// Where the imported document sits on the page (page units), or null for none.
+  Rect? get backgroundFrame {
+    final img = backgroundImage;
+    if (img == null) return null;
+    const box = Rect.fromLTRB(16, 16, Tokens.pageWidth - 16, Tokens.pageHeight - 16);
+    final s = min(box.width / img.width, box.height / img.height);
+    return Rect.fromLTWH(box.left, box.top, img.width * s, img.height * s);
+  }
+
+  /// Whether a photo or the imported document lies under [area] (page units).
+  bool picturesUnder(Rect area) =>
+      (backgroundFrame?.overlaps(area) ?? false) || photos.photos.any((p) => p.frame.overlaps(area));
+
+  /// Tells the page's semantic layer what is on the page besides ink: typed lines the tutor
+  /// reads as written, and photos and notes it must not write over.
+  void _syncTutorView() {
+    notebook.textLines = [
+      for (final b in text.boxes) ...TextBoxes.tutorLines(b, notebook.pageId),
+      if (_printedFor != null && notebook.byId(_printedFor!)?.isLive == true) ..._printed,
+    ];
+    notebook.blocked = [
+      for (final b in text.boxes) _bounds(TextBoxes.rectOf(b)),
+      for (final p in photos.photos) _bounds(p.frame),
+    ];
+  }
+
+  static Bounds _bounds(Rect r) => Bounds(r.left, r.top, r.right, r.bottom);
 
   static Future<NotebookController> open(File file, {String pageId = 'p1'}) async {
     final nb = await SemanticNotebook.open(file, pageId: pageId, width: Tokens.pageWidth, height: Tokens.pageHeight);
@@ -82,6 +137,7 @@ class NotebookController extends ChangeNotifier {
     backgroundImage?.dispose();
     backgroundImage = img;
     backgroundVersion++;
+    _picturesChanged();
     notifyListeners();
   }
 
@@ -95,6 +151,7 @@ class NotebookController extends ChangeNotifier {
     backgroundImage?.dispose();
     backgroundImage = null;
     backgroundVersion++;
+    _picturesChanged();
     notifyListeners();
   }
 

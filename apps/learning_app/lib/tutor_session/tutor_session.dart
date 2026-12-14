@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Rect;
 
 import 'package:education_protocol/education_protocol.dart';
 import 'package:flutter/foundation.dart';
@@ -6,15 +7,18 @@ import 'package:universal_ink/universal_ink.dart';
 
 import '../clarify/clarify.dart';
 import '../conversation/conversation_model.dart';
+import '../design/tokens.dart';
 import '../learning_progress/evidence_store.dart';
 import '../learning_progress/review_queue.dart';
 import '../lesson_player/lesson_player.dart';
 import '../lesson_player/notebook_page.dart';
 import '../lesson_player/tutor_speech.dart';
 import '../notebook/notebook_controller.dart';
+import '../notebook/page_export.dart';
 import '../notebook/tutor_caption.dart';
 import '../ocr/dataset_recorder.dart';
 import '../ocr/on_device_ocr.dart';
+import '../ocr/printed_text.dart';
 import '../tutor/tutor_client.dart';
 
 /// Size of the example region offered to the server, in page units.
@@ -40,6 +44,7 @@ class TutorSession extends ChangeNotifier {
     this.evidenceStore,
     this.reviewQueue,
     this.onDeviceReader,
+    this.printedReader,
     this.datasetRecorder,
     ConversationLog? conversationLog,
     this.pageNumber = 1,
@@ -75,6 +80,17 @@ class TutorSession extends ChangeNotifier {
   final EvidenceStore? evidenceStore;
   final ReviewQueueController? reviewQueue;
   final OnDeviceCropReader? onDeviceReader;
+
+  /// Reads printed text (worksheet photos, imported documents) in the question box on the
+  /// device; null where that is not available.
+  final PrintedTextReader? printedReader;
+
+  // Printed lines read from the pictures in the question box, waiting for the student to
+  // confirm them on the clarify sheet.
+  List<TextLineObject>? _printedPending;
+
+  /// The clarify sheet is asking about printed text read from a picture.
+  bool get clarifyIsPrinted => _printedPending != null && _clarify != null;
   final HandwritingDatasetRecorder? datasetRecorder;
   final bool Function()? _hasToken;
   final Future<void> Function(String inviteCode)? _redeemInvite;
@@ -264,10 +280,21 @@ class TutorSession extends ChangeNotifier {
     }
     final plan = notebook.planCrop(questionRegionId: q.objectId);
     if (plan.isEmpty) {
-      _say('Write the question inside the box first.');
+      _say('Write or type the question inside the box first.');
       return null;
     }
-    final png = withImage ? await CropRenderer(notebook).renderPng(plan, marginLabels: true) : null;
+    // Typed lines (and printed text the student has confirmed) are read as written: they go
+    // as confirmed text, never through a picture. A box of nothing else needs no picture.
+    var allText = true;
+    for (final id in plan.labels.values) {
+      final o = notebook.byId(id);
+      if (o is TextLineObject) {
+        confirmations.confirm(id, o.text);
+      } else {
+        allText = false;
+      }
+    }
+    final png = withImage && !allText ? await CropRenderer(notebook).renderPng(plan, marginLabels: true) : null;
     final liveExamples = notebook.live(kind: SemanticKind.exampleRegion).whereType<RegionObject>().toList();
     var region = liveExamples.firstOrNull;
     if (region != null && !_exampleRegionIsUsable(region, q)) {
@@ -319,6 +346,7 @@ class TutorSession extends ChangeNotifier {
     controller.stage.clearMarks();
     try {
       if (!await _ensureSession()) return;
+      if (await _askAboutPrinted()) return;
       final page = await _page(withImage: onDeviceReader == null);
       if (page == null) return;
       var base = confirmations.applyTo(page.base);
@@ -583,8 +611,85 @@ class TutorSession extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Printed text under the question box (a worksheet photo or imported document) is read on
+  /// the iPad, once per box, and shown to the student to confirm before the tutor uses it.
+  /// Only equations are kept ("Q3. Solve 3x + 7 = 22" gives "3x + 7 = 22"). True when the
+  /// sheet opened.
+  Future<bool> _askAboutPrinted() async {
+    final reader = printedReader;
+    final q = notebook.questionRegion;
+    if (reader == null || q == null || controller.printedReadFor == q.objectId) return false;
+    const pageRect = Rect.fromLTWH(0, 0, Tokens.pageWidth, Tokens.pageHeight);
+    final area = Rect.fromLTRB(q.bounds.x0, q.bounds.y0, q.bounds.x1, q.bounds.y1).intersect(pageRect);
+    if (area.isEmpty || !controller.picturesUnder(area)) return false;
+    final read = await reader.read(await PageExport.renderPictures(controller, area));
+    if (read == null) return false; // not available here: ink and typed lines only
+    final lines = <TextLineObject>[];
+    for (final l in read) {
+      final text = printedEquation(l.text);
+      if (text == null || lines.length >= maxPrintedLines) continue;
+      final b = l.box;
+      lines.add(TextLineObject(
+        objectId: '${q.objectId}.printed.${lines.length}',
+        pageId: notebook.pageId,
+        bounds: Bounds(area.left + b.left * area.width, area.top + b.top * area.height,
+            area.left + b.right * area.width, area.top + b.bottom * area.height),
+        text: text,
+        printed: true,
+      ));
+    }
+    if (lines.isEmpty) {
+      controller.setPrintedLines(q.objectId, const []); // nothing to ask; don't read again
+      return false;
+    }
+    _printedPending = lines;
+    final form = ClarifyForm(ClarifyOutcome([
+      for (var i = 0; i < lines.length; i++) (label: 'L${i + 1}', candidates: [lines[i].text], problem: 'printed'),
+    ]));
+    for (final e in form.entries) {
+      form.choose(e.label, 0);
+    }
+    _clarify = form;
+    _clarifyLabels = const {};
+    notifyListeners();
+    return true;
+  }
+
+  /// The most printed lines taken from one question box.
+  static const int maxPrintedLines = 8;
+
+  /// The equation in a line of printed text, without a leading number or instruction, or null
+  /// when the line has none.
+  static String? printedEquation(String raw) {
+    var s = normalizeMathOcr(raw);
+    if (!s.contains('=')) return null;
+    s = s.replaceFirst(RegExp(r'^(\(?[A-Za-z]?\d{0,2}[.)]\s*|[A-Za-z]{2,}[:.]?\s+)+'), '').trim();
+    return s.isEmpty || s.length > maxConfirmedLength ? null : s;
+  }
+
   /// The clarify sheet's answers: kept by line and sent with a new Mark.
   Future<void> sendClarify(Map<String, String> answers) async {
+    final printed = _printedPending;
+    if (printed != null) {
+      _printedPending = null;
+      _clarify = null;
+      final q = notebook.questionRegion;
+      if (q != null) {
+        controller.setPrintedLines(q.objectId, [
+          for (var i = 0; i < printed.length; i++)
+            if (answers['L${i + 1}'] case final text?)
+              TextLineObject(
+                  objectId: printed[i].objectId,
+                  pageId: printed[i].pageId,
+                  bounds: printed[i].bounds,
+                  text: text,
+                  printed: true),
+        ]);
+      }
+      notifyListeners();
+      await mark();
+      return;
+    }
     if (datasetRecorder?.enabled ?? false) {
       final source = _clarifyWasCorrection ? CaptureSource.clarifyCorrected : CaptureSource.clarifyConfirmed;
       for (final entry in answers.entries) {
@@ -612,6 +717,7 @@ class TutorSession extends ChangeNotifier {
 
   void cancelClarify() {
     _clarify = null;
+    _printedPending = null;
     notifyListeners();
   }
 

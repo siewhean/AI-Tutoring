@@ -38,6 +38,7 @@ class CropRenderer {
     final lines = <LineObject>[];
     for (final id in plan.labels.values) {
       final o = notebook.byId(id);
+      if (o is TextLineObject) continue; // typed or confirmed text: sent as text, not drawn
       if (o is! LineObject || !o.isLive) throw StateError('line $id is no longer live; plan the crop again');
       lines.add(o);
     }

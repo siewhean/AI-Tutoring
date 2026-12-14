@@ -159,6 +159,28 @@ void main() {
       expect((nb.byId(plan.labels['L2']!)! as LineObject).strokeIds, ['r2']);
     });
 
+    test('typed lines join the crop in reading order, and the tutor can name them', () async {
+      final nb = memoryPage();
+      await nb.apply(addOp(1, 'w1', [[80, 540], [200, 552]])); // handwritten working, below
+      nb.textLines = [
+        TextLineObject(objectId: 'tb1.0', pageId: 'p1', bounds: const Bounds(80, 500, 260, 520), text: '3x + 7 = 22'),
+        TextLineObject(objectId: 'tb2.0', pageId: 'p1', bounds: const Bounds(80, 900, 260, 920), text: 'far away'),
+      ];
+      final region = await nb.setQuestionRegion(const Bounds(60, 490, 400, 570));
+      final plan = nb.planCrop(questionRegionId: region.objectId);
+      expect(plan.labels, {'L1': 'tb1.0', 'L2': nb.lines.liveLines().single.objectId});
+      expect((nb.byId('tb1.0')! as TextLineObject).text, '3x + 7 = 22');
+      expect(nb.liveIds(), containsAll(['tb1.0', 'tb2.0']));
+      // The tutor's example space keeps clear of typed lines and blocked areas.
+      nb.blocked = [const Bounds(0, 0, 768, 480)];
+      final ex = await nb.allocateExampleRegion(minW: 300, minH: 200);
+      expect(ex, isNotNull);
+      for (final t in nb.textLines) {
+        expect(ex!.bounds.y0 >= t.bounds.y1 || ex.bounds.y1 <= t.bounds.y0 || ex.bounds.x0 >= t.bounds.x1, isTrue);
+      }
+      expect(ex!.bounds.y0, greaterThanOrEqualTo(480));
+    });
+
     test('a crop needs the live question region', () async {
       final nb = await d10Page();
       final old = await nb.setQuestionRegion(const Bounds(0, 0, 768, 1024));
