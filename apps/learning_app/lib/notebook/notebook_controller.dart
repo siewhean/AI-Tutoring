@@ -260,6 +260,30 @@ class NotebookController extends ChangeNotifier {
   int _fresh = 0; // the number of the newest new step (not an undo or redo)
   final Map<String, int> _opSeq = {};
 
+  // Steps across ink, notes and photos that one Undo takes back together (moving a lasso
+  // selection of ink and a photo): each step's seq maps to its bundle.
+  int? _bundle;
+  int _bundles = 0;
+  final Map<int, int> _bundleOfSeq = {};
+
+  int _nextSeq() {
+    final q = ++_seq;
+    if (_bundle != null) _bundleOfSeq[q] = _bundle!;
+    return q;
+  }
+
+  /// Runs [body]; every step it makes is one Undo.
+  Future<void> _together(Future<void> Function() body) async {
+    final was = _bundle;
+    if (was != null) return body(); // already inside one
+    _bundle = ++_bundles;
+    try {
+      await body();
+    } finally {
+      _bundle = was;
+    }
+  }
+
   Future<String> _append(OpPayload payload, {int? group, String? label}) async {
     final op = NotebookOp(
       opId: newId('op'),
@@ -271,7 +295,7 @@ class NotebookController extends ChangeNotifier {
     // The page changes before the first await inside apply; only the disk write is pending.
     final write = notebook.apply(op);
     if (group != null) _opGroup[op.opId] = group;
-    _opSeq[op.opId] = ++_seq;
+    _opSeq[op.opId] = _nextSeq();
     if (payload is! Undo && payload is! Redo) {
       _fresh = _seq;
       for (final (layer, _) in _sides) {
@@ -429,7 +453,7 @@ class NotebookController extends ChangeNotifier {
   }
 
   Future<void> _sideStep(Future<void> Function(int seq) step) async {
-    _fresh = ++_seq;
+    _fresh = _nextSeq();
     await step(_seq);
     onStudentEdit?.call(page.revision, false);
     notifyListeners();
@@ -465,10 +489,43 @@ class NotebookController extends ChangeNotifier {
     return words == null ? 'Redo' : 'Redo $words';
   }
 
-  Future<void> undo() async {
+  int? get _undoSeqNext {
+    final side = _undoSide;
+    if (side != null) return side.$1.undoSeq;
+    final t = page.undoCandidate(InkAuthor.student);
+    return t == null ? null : _opSeq[t];
+  }
+
+  int? get _redoSeqNext {
+    final side = _redoSide;
+    if (side != null) return side.$1.redoSeq;
+    final t = _inkRedo;
+    return t == null ? null : _opSeq[t];
+  }
+
+  Future<void> undo() => _stepBundle(() => _undoSeqNext, _undoOne);
+
+  Future<void> redo() => _stepBundle(() => _redoSeqNext, _redoOne);
+
+  /// Takes one step, and the rest of its bundle with it.
+  Future<void> _stepBundle(int? Function() next, Future<void> Function() one) async {
+    final b = _bundleOfSeq[next()];
+    final was = _bundle;
+    _bundle = b;
+    try {
+      await one();
+      while (b != null && _bundleOfSeq[next()] == b) {
+        await one();
+      }
+    } finally {
+      _bundle = was;
+    }
+  }
+
+  Future<void> _undoOne() async {
     final side = _undoSide;
     if (side != null) {
-      await side.$1.undo(++_seq);
+      await side.$1.undo(_nextSeq());
       notifyListeners();
       return;
     }
@@ -481,10 +538,10 @@ class NotebookController extends ChangeNotifier {
     }
   }
 
-  Future<void> redo() async {
+  Future<void> _redoOne() async {
     final side = _redoSide;
     if (side != null) {
-      await side.$1.redo(++_seq);
+      await side.$1.redo(_nextSeq());
       notifyListeners();
       return;
     }
@@ -707,16 +764,51 @@ class NotebookController extends ChangeNotifier {
 
   Iterable<Stroke> get selectedStrokes => [for (final id in selection) page.strokes[id]!];
 
-  void select(Set<String> ids) {
+  /// Typed notes and photos the lasso took along with the ink (they move, resize, copy and
+  /// delete with it). A photo picked on its own is [selectedPhoto] instead.
+  List<TextBox> get selectedTexts => [
+        for (final b in text.boxes)
+          if (_texts.contains(b.id)) b
+      ];
+  List<PagePhoto> get selectedPhotos => [
+        for (final ph in photos.photos)
+          if (_photos.contains(ph.id)) ph
+      ];
+  Set<String> _texts = {}, _photos = {};
+
+  /// Whether the lasso has picked anything that moves as a group.
+  bool get hasSelection => selection.isNotEmpty || selectedTexts.isNotEmpty || selectedPhotos.isNotEmpty;
+
+  /// Whether notes or photos ride with the ink (which then cannot be turned).
+  bool get selectionHasItems => selectedTexts.isNotEmpty || selectedPhotos.isNotEmpty;
+
+  /// The area the selection covers (page units): its ink's points, its notes and photos.
+  Rect? get selectionBounds {
+    Rect? r = Lasso.pointBounds(selectedStrokes);
+    for (final b in selectedTexts) {
+      final tr = TextBoxes.rectOf(b);
+      r = r == null ? tr : r.expandToInclude(tr);
+    }
+    for (final ph in selectedPhotos) {
+      r = r == null ? ph.frame : r.expandToInclude(ph.frame);
+    }
+    return r;
+  }
+
+  void select(Set<String> ids, {Set<String> texts = const {}, Set<String> photoIds = const {}}) {
     _selection = Set.of(ids);
+    _texts = Set.of(texts);
+    _photos = Set.of(photoIds);
     selectedPhoto = null;
     croppingPhoto = false;
     notifyListeners();
   }
 
   void clearSelection() {
-    if (_selection.isEmpty && selectedPhoto == null) return;
+    if (_selection.isEmpty && _texts.isEmpty && _photos.isEmpty && selectedPhoto == null) return;
     _selection = {};
+    _texts = {};
+    _photos = {};
     selectedPhoto = null;
     croppingPhoto = false;
     notifyListeners();
@@ -729,6 +821,8 @@ class NotebookController extends ChangeNotifier {
 
   void selectPhoto(String? id) {
     _selection = {};
+    _texts = {};
+    _photos = {};
     selectedPhoto = id;
     croppingPhoto = false;
     notifyListeners();
@@ -767,11 +861,29 @@ class NotebookController extends ChangeNotifier {
   /// Moves the selection by [delta] page units, kept inside the page. One undo step.
   Future<void> moveSelection(Offset delta) async {
     final ids = selection.toList();
-    final pts = Lasso.pointBounds(selectedStrokes);
-    if (ids.isEmpty || pts == null) return;
+    final pts = selectionBounds;
+    if (pts == null) return;
     final d = Lasso.clampMove(pts, delta, Tokens.pageWidth, Tokens.pageHeight);
     if (d.distance < 0.01) return;
-    await _append(TransformStrokes(ids, Lasso.translate(d)));
+    await _transformItems(Lasso.translate(d), () async {
+      if (ids.isNotEmpty) await _append(TransformStrokes(ids, Lasso.translate(d)));
+    });
+  }
+
+  /// Runs [ink] and moves the notes and photos riding with it by [m] (a move or a resize),
+  /// all as one Undo.
+  Future<void> _transformItems(List<double> m, Future<void> Function() ink) async {
+    final texts = selectedTexts, pics = selectedPhotos;
+    if (texts.isEmpty && pics.isEmpty) return ink();
+    await _together(() async {
+      await ink();
+      for (final b in texts) {
+        await putText(b.copyWith(at: Lasso.mapPoint(m, b.at)));
+      }
+      for (final ph in pics) {
+        await putPhoto(ph.copyWith(frame: Lasso.mapRect(m, ph.frame)));
+      }
+    });
   }
 
   /// Turns the selection by [angle] radians about [anchor]; nothing happens if any ink would
@@ -787,28 +899,46 @@ class NotebookController extends ChangeNotifier {
   /// Scales the selection about [anchor], kept inside the page. One undo step.
   Future<void> scaleSelection(Offset anchor, double scale) async {
     final ids = selection.toList();
-    final pts = Lasso.pointBounds(selectedStrokes);
-    if (ids.isEmpty || pts == null) return;
+    final pts = selectionBounds;
+    if (pts == null) return;
     final s = Lasso.clampScale(pts, anchor, scale, Tokens.pageWidth, Tokens.pageHeight);
     if ((s - 1).abs() < 0.005) return;
-    await _append(TransformStrokes(ids, Lasso.scaleAbout(anchor, s)), label: 'Resize');
+    final m = Lasso.scaleAbout(anchor, s);
+    await _transformItems(m, () async {
+      if (ids.isNotEmpty) await _append(TransformStrokes(ids, m), label: 'Resize');
+    });
   }
 
   Future<void> deleteSelection() async {
     final ids = selection.toList();
-    if (ids.isEmpty) return;
+    final texts = selectedTexts, pics = selectedPhotos;
+    if (ids.isEmpty && texts.isEmpty && pics.isEmpty) return;
     _selection = {};
-    await _append(EraseStrokes(ids), label: 'Delete');
+    _texts = {};
+    _photos = {};
+    await _together(() async {
+      if (ids.isNotEmpty) await _append(EraseStrokes(ids), label: 'Delete');
+      for (final b in texts) {
+        await removeText(b.id);
+      }
+      for (final ph in pics) {
+        await removePhoto(ph.id);
+      }
+    });
   }
 
   /// Copies the selection a little down and right; the copies become the selection.
-  Future<void> duplicateSelection() async {
+  Future<void> duplicateSelection() => _together(_duplicate);
+
+  Future<void> _duplicate() async {
     final strokes = selectedStrokes.toList();
-    final pts = Lasso.pointBounds(strokes);
-    if (strokes.isEmpty || pts == null) return;
+    final texts = selectedTexts, pics = selectedPhotos;
+    final pts = selectionBounds;
+    if (pts == null) return;
     final d = Lasso.clampMove(pts, const Offset(24, 24), Tokens.pageWidth, Tokens.pageHeight);
     final group = ++_groups;
-    final copies = <String>{};
+    final copies = <String>{}, textCopies = <String>{}, photoCopies = <String>{};
+    await _copyRiders(texts, [for (final ph in pics) await _photoBytes(ph)], d, textCopies, photoCopies);
     for (final s in strokes) {
       final id = newId('s');
       copies.add(id);
@@ -825,7 +955,33 @@ class NotebookController extends ChangeNotifier {
           group: group,
           label: 'Duplicate');
     }
-    select(copies);
+    select(copies, texts: textCopies, photoIds: photoCopies);
+  }
+
+  /// New copies of [texts] and [pics], moved by [d]; their ids go in [textIds] and [photoIds].
+  Future<void> _copyRiders(
+      List<TextBox> texts, List<CopiedPhoto?> pics, Offset d, Set<String> textIds, Set<String> photoIds) async {
+    for (final b in texts) {
+      final id = newId('t');
+      textIds.add(id);
+      await putText(TextBox(id: id, at: b.at + d, text: b.text, width: b.width, size: b.size, color: b.color));
+    }
+    for (final cp in pics) {
+      if (cp == null) continue;
+      final ph = PagePhoto(id: newId('ph'), frame: cp.photo.frame.shift(d), crop: cp.photo.crop, ext: cp.photo.ext);
+      photoIds.add(ph.id);
+      await _sideStep((seq) => photos.add(ph, cp.bytes, seq));
+    }
+  }
+
+  /// A photo's picture, to copy: its file, or for a page kept in memory its image as PNG.
+  Future<CopiedPhoto?> _photoBytes(PagePhoto photo) async {
+    final f = photos.pictureFile(photo);
+    if (f != null && await f.exists()) return CopiedPhoto(photo, await f.readAsBytes());
+    final png = await photos.image(photo.id)?.toByteData(format: ui.ImageByteFormat.png);
+    if (png == null) return null;
+    return CopiedPhoto(
+        PagePhoto(id: photo.id, frame: photo.frame, crop: photo.crop, ext: 'png'), png.buffer.asUint8List());
   }
 
   /// Where Copy puts things: the app's one clipboard, unless a test gives its own.
@@ -836,22 +992,20 @@ class NotebookController extends ChangeNotifier {
     final id = selectedPhoto;
     final photo = id == null ? null : photos.byId(id);
     if (photo != null) {
-      final f = photos.pictureFile(photo);
-      if (f != null && await f.exists()) {
-        clipboard.put(CopiedPhoto(photo, await f.readAsBytes()));
-        return true;
-      }
-      // A page kept only in memory: copy the decoded picture as PNG.
-      final png = await photos.image(photo.id)?.toByteData(format: ui.ImageByteFormat.png);
-      if (png == null) return false;
-      clipboard.put(CopiedPhoto(
-          PagePhoto(id: photo.id, frame: photo.frame, crop: photo.crop, ext: 'png'), png.buffer.asUint8List()));
+      final cp = await _photoBytes(photo);
+      if (cp == null) return false;
+      clipboard.put(cp);
       return true;
     }
     final strokes = selectedStrokes.toList();
-    final b = Lasso.pointBounds(strokes);
-    if (strokes.isEmpty || b == null) return false;
-    clipboard.put(CopiedInk(strokes, b));
+    final texts = selectedTexts;
+    final pics = [
+      for (final ph in selectedPhotos)
+        if (await _photoBytes(ph) case final cp?) cp
+    ];
+    final b = selectionBounds;
+    if (b == null) return false;
+    clipboard.put(CopiedInk(strokes, b, texts: texts, photos: pics));
     return true;
   }
 
@@ -860,6 +1014,12 @@ class NotebookController extends ChangeNotifier {
   /// Pastes the clipboard centred on [at] (page units) and kept on the page; the lasso picks
   /// what was pasted so it can be moved straight away. One undo step.
   Future<bool> paste(Offset at) async {
+    var done = false;
+    await _together(() async => done = await _paste(at));
+    return done;
+  }
+
+  Future<bool> _paste(Offset at) async {
     final clip = clipboard.clip;
     switch (clip) {
       case null:
@@ -868,7 +1028,8 @@ class NotebookController extends ChangeNotifier {
         final to = NotebookClipboard.placeAt(clip.bounds, at, Tokens.pageWidth, Tokens.pageHeight);
         final d = to.topLeft - clip.bounds.topLeft;
         final group = ++_groups;
-        final copies = <String>{};
+        final copies = <String>{}, textCopies = <String>{}, photoCopies = <String>{};
+        await _copyRiders(clip.texts, clip.photos, d, textCopies, photoCopies);
         for (final s in clip.strokes) {
           final id = newId('s');
           copies.add(id);
@@ -886,7 +1047,7 @@ class NotebookController extends ChangeNotifier {
               label: 'Paste');
         }
         setTool(Tool.lasso);
-        select(copies);
+        select(copies, texts: textCopies, photoIds: photoCopies);
       case CopiedPhoto():
         final frame = NotebookClipboard.placeAt(clip.photo.frame, at, Tokens.pageWidth, Tokens.pageHeight);
         final photo = PagePhoto(id: newId('ph'), frame: frame, crop: clip.photo.crop, ext: clip.photo.ext);

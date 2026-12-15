@@ -165,6 +165,13 @@ class Lasso {
     return true;
   }
 
+  /// [p] under the 2D matrix [m] ([a, b, c, d, tx, ty]).
+  static Offset mapPoint(List<double> m, Offset p) =>
+      Offset(m[0] * p.dx + m[2] * p.dy + m[4], m[1] * p.dx + m[3] * p.dy + m[5]);
+
+  /// [r] under [m], a move or a resize (no turn): the box of its mapped corners.
+  static Rect mapRect(List<double> m, Rect r) => Rect.fromPoints(mapPoint(m, r.topLeft), mapPoint(m, r.bottomRight));
+
   static List<double> scaleAbout(Offset anchor, double s) =>
       [s, 0, 0, s, anchor.dx - s * anchor.dx, anchor.dy - s * anchor.dy];
 

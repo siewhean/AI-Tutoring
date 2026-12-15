@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:universal_ink/universal_ink.dart';
 
 import 'photos.dart';
+import 'text_layer.dart';
 
 /// What the lasso copied: student ink, or one photo. It lives for as long as the app runs, so
 /// it pastes onto any page of any notebook.
@@ -14,10 +15,16 @@ sealed class Copied {
   Rect get bounds;
 }
 
-/// Strokes as they were on their page; [bounds] is where their points lay.
+/// Strokes as they were on their page, with any typed notes and photos the lasso took with
+/// them; [bounds] is where all of it lay.
 class CopiedInk extends Copied {
-  CopiedInk(List<Stroke> strokes, this.bounds) : strokes = List.unmodifiable(strokes);
+  CopiedInk(List<Stroke> strokes, this.bounds, {List<TextBox> texts = const [], List<CopiedPhoto> photos = const []})
+      : strokes = List.unmodifiable(strokes),
+        texts = List.unmodifiable(texts),
+        photos = List.unmodifiable(photos);
   final List<Stroke> strokes;
+  final List<TextBox> texts;
+  final List<CopiedPhoto> photos;
   @override
   final Rect bounds;
 }

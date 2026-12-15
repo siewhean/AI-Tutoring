@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:universal_ink/universal_ink.dart' show Bounds, TextLineObject;
 
+import 'lasso.dart';
 import 'page_painters.dart';
 import 'text_layer.dart';
 
@@ -75,12 +76,18 @@ class TextBoxesLayer extends StatelessWidget {
     this.hidden,
     this.moving,
     this.moveBy = Offset.zero,
+    this.riding = const {},
+    this.ridingMatrix,
   });
 
   final List<TextBox> boxes;
   final PageTransform fitted;
   final String? hidden, moving;
   final Offset moveBy; // page units
+
+  /// Notes moving with a lasso selection, placed by [ridingMatrix] until it is committed.
+  final Set<String> riding;
+  final List<double>? ridingMatrix;
 
   @override
   Widget build(BuildContext context) {
@@ -89,7 +96,12 @@ class TextBoxesLayer extends StatelessWidget {
         for (final b in boxes)
           if (b.id != hidden)
             () {
-              final at = b.id == moving ? b.at + moveBy : b.at;
+              final m = ridingMatrix;
+              final at = b.id == moving
+                  ? b.at + moveBy
+                  : m != null && riding.contains(b.id)
+                      ? Lasso.mapPoint(m, b.at)
+                      : b.at;
               final o = fitted.toScreen(at.dx, at.dy);
               return Positioned(
                 left: o.dx,

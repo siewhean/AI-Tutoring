@@ -9,6 +9,7 @@ import 'package:universal_ink/universal_ink.dart';
 import '../design/tokens.dart';
 import 'align_guides.dart';
 import 'highlighter.dart';
+import 'lasso.dart';
 import 'paper.dart';
 import 'photos.dart';
 import 'stroke_outline.dart';
@@ -95,6 +96,9 @@ class CommittedInkPainter extends CustomPainter {
     this.selection = const {},
     this.selectionMatrix,
     this.selectionVersion = 0,
+    this.selectionExtra,
+    this.selectionRegion,
+    this.selectionTurns = true,
     this.showTutorInk = true,
     this.backgroundImage,
     this.backgroundVersion = 0,
@@ -133,6 +137,16 @@ class CommittedInkPainter extends CustomPainter {
   final Set<String> selection;
   final List<double>? selectionMatrix;
   final int selectionVersion; // bumps whenever selection or selectionMatrix changes
+
+  /// Notes and photos riding with the selection: the area they cover (page units).
+  final Rect? selectionExtra;
+
+  /// The lasso loop the selection was picked with (page units), kept on the page as a shaded
+  /// region; null for a selection picked by a tap.
+  final List<Offset>? selectionRegion;
+
+  /// Whether the turn handle shows (not when notes or photos ride along).
+  final bool selectionTurns;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -202,8 +216,16 @@ class CommittedInkPainter extends CustomPainter {
           m: selection.contains(s.strokeId) ? selectionMatrix : null);
     }
 
-    final box = selectionBox(page, selection, selectionMatrix);
-    if (box != null) _paintSelection(canvas, t, box);
+    final box = selectionBox(page, selection, selectionMatrix, extra: selectionExtra);
+    if (box != null) {
+      final loop = selectionRegion;
+      if (loop != null && loop.length > 2) {
+        _paintRegion(canvas, t, [
+          for (final p in loop) selectionMatrix == null ? p : Lasso.mapPoint(selectionMatrix!, p),
+        ]);
+      }
+      _paintSelection(canvas, t, box, outline: loop == null, turns: selectionTurns);
+    }
 
     if (region != null) {
       final r = Rect.fromPoints(t.toScreen(region!.x0, region!.y0), t.toScreen(region!.x1, region!.y1));
@@ -405,8 +427,8 @@ class LiveStrokePainter extends CustomPainter {
 }
 
 /// The selection box in page units (ink bounds plus a margin), after [m] if given.
-Rect? selectionBox(PageLog page, Set<String> ids, List<double>? m) {
-  Rect? r;
+Rect? selectionBox(PageLog page, Set<String> ids, List<double>? m, {Rect? extra}) {
+  Rect? r = extra;
   for (final id in ids) {
     final s = page.strokes[id];
     if (s == null) continue;
@@ -437,7 +459,23 @@ class SelectionStyle {
   static const Color color = Color(0xFF0A84FF);
 }
 
-void _paintSelection(Canvas canvas, PageTransform t, Rect box) {
+/// The lasso loop kept around a selection: lightly shaded, with a dashed edge.
+void _paintRegion(Canvas canvas, PageTransform t, List<Offset> loop) {
+  final pts = [for (final p in loop) t.toScreen(p.dx, p.dy)];
+  final path = Path()..addPolygon(pts, true);
+  canvas.drawPath(path, Paint()..color = SelectionStyle.color.withAlpha(22));
+  final dash = Paint()
+    ..color = SelectionStyle.color
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.5;
+  for (final metric in path.computeMetrics()) {
+    for (var d = 0.0; d < metric.length; d += 10) {
+      canvas.drawPath(metric.extractPath(d, math.min(d + 5, metric.length)), dash);
+    }
+  }
+}
+
+void _paintSelection(Canvas canvas, PageTransform t, Rect box, {bool outline = true, bool turns = true}) {
   final r = Rect.fromPoints(t.toScreen(box.left, box.top), t.toScreen(box.right, box.bottom));
   final dash = Paint()
     ..color = SelectionStyle.color
@@ -451,12 +489,15 @@ void _paintSelection(Canvas canvas, PageTransform t, Rect box) {
     }
   }
 
-  dashed(r.topLeft, r.topRight);
-  dashed(r.topRight, r.bottomRight);
-  dashed(r.bottomRight, r.bottomLeft);
-  dashed(r.bottomLeft, r.topLeft);
+  if (outline) {
+    dashed(r.topLeft, r.topRight);
+    dashed(r.topRight, r.bottomRight);
+    dashed(r.bottomRight, r.bottomLeft);
+    dashed(r.bottomLeft, r.topLeft);
+  }
   canvas.drawCircle(r.bottomRight, SelectionStyle.handleRadius, Paint()..color = const Color(0xFFFFFFFF));
   canvas.drawCircle(r.bottomRight, SelectionStyle.handleRadius, dash);
+  if (!turns) return;
   // The turn handle: a short stalk up from the top edge to a round knob.
   final knob = SelectionStyle.rotateHandle(r.topLeft, r.topRight);
   canvas.drawLine(Offset(knob.dx, r.top), knob + const Offset(0, SelectionStyle.handleRadius), dash);

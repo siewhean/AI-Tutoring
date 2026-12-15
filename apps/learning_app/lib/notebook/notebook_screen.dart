@@ -1372,6 +1372,25 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   int? _pointer;
   // Lasso: drawing a loop, or moving or resizing the selection.
   final ValueNotifier<List<Offset>> _loop = ValueNotifier(const []);
+
+  /// The loop the current selection was drawn with (page units), kept as its region: a touch
+  /// anywhere inside it moves the selection. Null after a tap pick or once nothing is picked.
+  List<Offset>? _region;
+  List<Offset>? get _liveRegion => c.hasSelection ? _region : null;
+
+  /// The area the selection's notes and photos cover (page units), for its box.
+  Rect? get _itemsBox {
+    Rect? r;
+    for (final b in c.selectedTexts) {
+      final tr = TextBoxes.rectOf(b);
+      r = r == null ? tr : r.expandToInclude(tr);
+    }
+    for (final ph in c.selectedPhotos) {
+      r = r == null ? ph.frame : r.expandToInclude(ph.frame);
+    }
+    return r;
+  }
+
   _LassoDrag _drag = _LassoDrag.none;
   Offset _dragFrom = Offset.zero; // page units
   Offset _anchor = Offset.zero; // resize anchor, page units
@@ -2218,10 +2237,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         return;
       }
     }
-    final box = selectionBox(c.page, c.selection, null);
+    final box = selectionBox(c.page, c.selection, null, extra: _itemsBox);
     if (box != null) {
       final knob = SelectionStyle.rotateHandle(t.toScreen(box.left, box.top), t.toScreen(box.right, box.top));
-      if ((knob - e.localPosition).distance <= 22) {
+      if (!c.selectionHasItems && (knob - e.localPosition).distance <= 22) {
         final pts = Lasso.pointBounds(c.selectedStrokes)!;
         setState(() {
           _drag = _LassoDrag.rotate;
@@ -2232,7 +2251,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       }
       final handle = t.toScreen(box.right, box.bottom);
       if ((handle - e.localPosition).distance <= 22) {
-        final pts = Lasso.pointBounds(c.selectedStrokes)!;
+        final pts = c.selectionBounds!;
         _startGuides(skip: c.selection);
         setState(() {
           _drag = _LassoDrag.resize;
@@ -2241,7 +2260,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         });
         return;
       }
-      if (box.contains(p)) {
+      final region = _liveRegion;
+      if (box.contains(p) || (region != null && Lasso.contains(region, p))) {
         _startGuides(skip: c.selection);
         setState(() {
           _drag = _LassoDrag.move;
@@ -2251,6 +2271,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       }
     }
     c.clearSelection();
+    _region = null;
     _drag = _LassoDrag.loop;
     _loop.value = [p];
     // Holding still on the page, with something copied, offers Paste there.
@@ -2281,7 +2302,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         }
         _loop.value = [..._loop.value, p];
       case _LassoDrag.move:
-        final pts = Lasso.pointBounds(c.selectedStrokes);
+        final pts = c.selectionBounds;
         if (pts == null) return;
         var d = Lasso.clampMove(pts, p - _dragFrom, Tokens.pageWidth, Tokens.pageHeight);
         final targets = _targets;
@@ -2295,7 +2316,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           _selVersion++;
         });
       case _LassoDrag.resize:
-        final pts = Lasso.pointBounds(c.selectedStrokes);
+        final pts = c.selectionBounds;
         if (pts == null) return;
         final from = _dragFrom - _anchor, now = p - _anchor;
         final len2 = from.dx * from.dx + from.dy * from.dy;
@@ -2355,6 +2376,12 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
 
   double _turn = 0; // radians, while the turn handle is dragged
 
+  /// The kept loop follows the selection it surrounds.
+  void _moveRegion(List<double> m) {
+    final r = _region;
+    if (r != null) _region = [for (final p in r) Lasso.mapPoint(m, p)];
+  }
+
   static double _wrap(double a) => math.atan2(math.sin(a), math.cos(a));
 
   Future<void> _lassoUp() async {
@@ -2377,14 +2404,38 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
             c.select(id == null ? const {} : {id});
           }
         } else {
-          c.select(Lasso.pick(c.page.strokes.values, loop));
+          // Everything inside the loop: ink, and notes and photos whose middle is inside.
+          final strokes = Lasso.pick(c.page.strokes.values, loop);
+          final texts = {
+            for (final b in c.text.boxes)
+              if (Lasso.contains(loop, TextBoxes.rectOf(b).center)) b.id
+          };
+          final pics = {
+            for (final ph in c.photos.photos)
+              if (Lasso.contains(loop, ph.frame.center)) ph.id
+          };
+          if (strokes.isEmpty && texts.isEmpty && pics.length == 1) {
+            c.selectPhoto(pics.single); // one photo alone gets its own handles and Crop
+          } else {
+            c.select(strokes, texts: texts, photoIds: pics);
+            if (c.hasSelection) _region = loop;
+          }
         }
       case _LassoDrag.move:
-        if (m != null) await c.moveSelection(Offset(m[4], m[5]));
+        if (m != null) {
+          await c.moveSelection(Offset(m[4], m[5]));
+          _moveRegion(m);
+        }
       case _LassoDrag.resize:
-        if (m != null) await c.scaleSelection(_anchor, m[0]);
+        if (m != null) {
+          await c.scaleSelection(_anchor, m[0]);
+          _moveRegion(m);
+        }
       case _LassoDrag.rotate:
-        if (m != null) await c.rotateSelection(_anchor, _turn);
+        if (m != null) {
+          await c.rotateSelection(_anchor, _turn);
+          _moveRegion(m);
+        }
         _turn = 0;
       case _LassoDrag.photo:
         final live = _photoLive;
@@ -2466,7 +2517,11 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_commitTyping()));
       }
       final selected = c.selection;
-      final box = selectionBox(c.page, selected, _dragMatrix);
+      final itemsBox = _itemsBox;
+      final box = selectionBox(c.page, selected, _dragMatrix, extra: itemsBox);
+      final riding = _dragMatrix != null && c.selectionHasItems;
+      final ridingTexts = riding ? {for (final b in c.selectedTexts) b.id} : const <String>{};
+      final ridingPhotos = riding ? {for (final ph in c.selectedPhotos) ph.id} : const <String>{};
       final pickedId = c.tool == Tool.lasso ? c.selectedPhoto : null;
       final picked = pickedId == null ? null : (_photoLive ?? c.photos.byId(pickedId));
       final region = c.questionRegion;
@@ -2501,12 +2556,21 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                         backgroundVersion: c.backgroundVersion,
                         selection: selected,
                         selectionMatrix: _dragMatrix,
-                        selectionVersion: _selVersion + c.revision,
+                        selectionVersion: Object.hash(_selVersion, c.revision, c.text.version, c.photos.version),
+                        selectionExtra: itemsBox,
+                        selectionRegion: _liveRegion,
+                        selectionTurns: !c.selectionHasItems,
                         photos: [
-                          for (final ph in c.photos.photos) ph.id == _photoLive?.id ? _photoLive! : ph,
+                          for (final ph in c.photos.photos)
+                            if (ph.id == _photoLive?.id)
+                              _photoLive!
+                            else if (ridingPhotos.contains(ph.id))
+                              ph.copyWith(frame: Lasso.mapRect(_dragMatrix!, ph.frame))
+                            else
+                              ph,
                         ],
                         photoImage: c.photos.image,
-                        photoVersion: Object.hash(c.photos.version, c.photos.loaded, _photoLive),
+                        photoVersion: Object.hash(c.photos.version, c.photos.loaded, _photoLive, _selVersion),
                         cropping: picked != null && c.croppingPhoto ? picked.id : null,
                       ),
                     ),
@@ -2526,6 +2590,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                       hidden: _editing?.id,
                       moving: _textMoving,
                       moveBy: _textMoveBy,
+                      riding: ridingTexts,
+                      ridingMatrix: _dragMatrix,
                     ),
                   ),
                   if (_editing != null) _editor(_editing!, fitted),
@@ -2879,6 +2945,7 @@ class _SelectionActions extends StatelessWidget {
   /// Set as Question, Copy, Duplicate and Delete, then a swatch for each colour (saved ones too).
   static double widthFor(NotebookController c) {
     final marks = c.selectionIsHighlight;
+    if (c.selection.isEmpty) return 160; // notes and photos only: Copy, Duplicate, Delete
     final n = (marks ? Tokens.highlightColorHex : Tokens.penColorHex).length + c.colours.of(highlight: marks).length;
     return 280 + swatch * n;
   }
@@ -2907,6 +2974,7 @@ class _SelectionActions extends StatelessWidget {
     final label = CupertinoColors.label.resolveFrom(context);
     // Highlighter alone gets highlighter colours; any ink gets pen colours (marks keep theirs).
     final marks = c.selectionIsHighlight;
+    final ink = c.selection.isNotEmpty; // recolouring and the question are for ink
     final saved = c.colours.of(highlight: marks);
     final hexes = [...(marks ? Tokens.highlightColorHex : Tokens.penColorHex), ...saved];
     final names = [
@@ -2932,42 +3000,44 @@ class _SelectionActions extends StatelessWidget {
       ),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        CupertinoButton(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
-          onPressed: c.setQuestionFromSelection,
-          child: Text('Set as Question', style: TextStyle(color: Tokens.tutorAccent.resolveFrom(context))),
-        ),
+        if (ink)
+          CupertinoButton(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+            onPressed: c.setQuestionFromSelection,
+            child: Text('Set as Question', style: TextStyle(color: Tokens.tutorAccent.resolveFrom(context))),
+          ),
         _CopyButton(onCopy: c.copySelection, color: label),
         action('Duplicate', CupertinoIcons.plus_square_on_square, c.duplicateSelection),
         action('Delete', CupertinoIcons.trash, c.deleteSelection),
-        Flexible(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              for (var i = 0; i < hexes.length; i++)
-                Semantics(
-                  button: true,
-                  label: 'Make ${names[i]}',
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => c.recolorSelection(hexes[i]),
-                    child: SizedBox(
-                      width: swatch,
-                      height: Tokens.minTarget,
-                      child: Center(
-                        child: Container(
-                          width: 20,
-                          height: 20,
-                          decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(hexes[i])),
+        if (ink)
+          Flexible(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                for (var i = 0; i < hexes.length; i++)
+                  Semantics(
+                    button: true,
+                    label: 'Make ${names[i]}',
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => c.recolorSelection(hexes[i]),
+                      child: SizedBox(
+                        width: swatch,
+                        height: Tokens.minTarget,
+                        child: Center(
+                          child: Container(
+                            width: 20,
+                            height: 20,
+                            decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(hexes[i])),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-            ]),
+              ]),
+            ),
           ),
-        ),
       ]),
     );
   }
