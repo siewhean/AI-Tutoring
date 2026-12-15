@@ -305,50 +305,59 @@ class _DocumentCanvasState extends State<DocumentCanvas> with SingleTickerProvid
           onPointerCancel: _end,
           child: ClipRect(
             child: Stack(fit: StackFit.expand, children: [
-              Transform(
-                transform: _view.matrix,
-                child: Stack(clipBehavior: Clip.none, children: [
-                  for (var i = 0; i < doc.pageCount; i++)
-                    if (_visible(i, pageH, size))
-                      Positioned(
-                        key: ValueKey(doc.pages[i]),
-                        left: _fittedBase.offset.dx,
-                        top: _fittedBase.offset.dy + i * _pitch,
-                        width: pageW,
-                        height: pageH,
-                        child: DecoratedBox(
-                          decoration: const BoxDecoration(boxShadow: [
-                            BoxShadow(color: Color(0x18000000), blurRadius: 16, offset: Offset(0, 4)),
-                          ]),
-                          child: _PageCanvas(
-                            controller: doc.pages[i],
-                            embedded: _Embedding(
-                              optionsOwner: activeC,
-                              claim: _claimed.add,
-                              onWriting: (on) {
-                                _writing = math.max(0, _writing + (on ? 1 : -1));
-                                if (on) _pencilDown();
-                              },
-                              onActivate: () => doc.setActivePage(i),
-                              zoom: _view.zoom,
+              // The pages' stack is as tall as all the pages, not the screen: a box only takes
+              // touches inside its own size, so a screen-sized stack left every page below the
+              // first screenful deaf to the pen (page 2 on the iPad, 15 Dec).
+              Positioned(
+                left: 0,
+                top: 0,
+                width: size.width,
+                height: math.max(size.height, lastBottom + 16 + 56 + addRoom),
+                child: Transform(
+                  transform: _view.matrix,
+                  child: Stack(clipBehavior: Clip.none, children: [
+                    for (var i = 0; i < doc.pageCount; i++)
+                      if (_visible(i, pageH, size))
+                        Positioned(
+                          key: ValueKey(doc.pages[i]),
+                          left: _fittedBase.offset.dx,
+                          top: _fittedBase.offset.dy + i * _pitch,
+                          width: pageW,
+                          height: pageH,
+                          child: DecoratedBox(
+                            decoration: const BoxDecoration(boxShadow: [
+                              BoxShadow(color: Color(0x18000000), blurRadius: 16, offset: Offset(0, 4)),
+                            ]),
+                            child: _PageCanvas(
+                              controller: doc.pages[i],
+                              embedded: _Embedding(
+                                optionsOwner: activeC,
+                                claim: _claimed.add,
+                                onWriting: (on) {
+                                  _writing = math.max(0, _writing + (on ? 1 : -1));
+                                  if (on) _pencilDown();
+                                },
+                                onActivate: () => doc.setActivePage(i),
+                                zoom: _view.zoom,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                  if (widget.onAddPage != null)
-                    Positioned(
-                      left: _fittedBase.offset.dx,
-                      top: lastBottom + 16,
-                      width: pageW,
-                      height: 56,
-                      child: Center(
-                        child: CupertinoButton(
-                          onPressed: () => unawaited(widget.onAddPage!()),
-                          child: const Text('Add page'),
+                    if (widget.onAddPage != null)
+                      Positioned(
+                        left: _fittedBase.offset.dx,
+                        top: lastBottom + 16,
+                        width: pageW,
+                        height: 56,
+                        child: Center(
+                          child: CupertinoButton(
+                            onPressed: () => unawaited(widget.onAddPage!()),
+                            child: const Text('Add page'),
+                          ),
                         ),
                       ),
-                    ),
-                ]),
+                  ]),
+                ),
               ),
               Positioned(
                 top: Tokens.gap,
