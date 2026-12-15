@@ -528,7 +528,8 @@ class _NotebookScreenState extends State<NotebookScreen> {
     c.closeOptions();
     final doc = widget.document;
     var pages = [c];
-    if (doc != null && doc.pageCount > 1) {
+    final exportable = doc?.pagesForExport ?? const <NotebookController>[];
+    if (doc != null && exportable.length > 1) {
       final all = await showCupertinoModalPopup<bool>(
         context: context,
         builder: (ctx) => CupertinoActionSheet(
@@ -536,13 +537,13 @@ class _NotebookScreenState extends State<NotebookScreen> {
           actions: [
             CupertinoActionSheetAction(onPressed: () => Navigator.pop(ctx, false), child: const Text('This Page')),
             CupertinoActionSheetAction(
-                onPressed: () => Navigator.pop(ctx, true), child: Text('All ${doc.pageCount} Pages')),
+                onPressed: () => Navigator.pop(ctx, true), child: Text('All ${exportable.length} Pages')),
           ],
           cancelButton: CupertinoActionSheetAction(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
         ),
       );
       if (all == null || !mounted) return;
-      if (all) pages = List.of(doc.pages);
+      if (all) pages = exportable;
     }
     final title = widget.title;
     final size = MediaQuery.sizeOf(context);
@@ -1421,12 +1422,12 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   // it lifts, the shape follows the Pencil (_snap is the shape as it stands now).
   ShapeSnap? _snap, _snapBase;
   Offset _snapFrom = Offset.zero;
-  final ValueNotifier<List<InkPoint>?> _pulse = ValueNotifier(null); // the shape that just snapped
 
   // Alignment guides while a selection moves or resizes, or a snapped shape follows the
   // Pencil: what can be lined up with (gathered when the drag starts) and the guides showing.
   AlignTargets? _targets;
   final ValueNotifier<List<Guide>> _guides = ValueNotifier(const []);
+  final ValueNotifier<List<Stroke>> _aligned = ValueNotifier(const []); // ink being lined up with
 
   // ---- Text tool: a tap places or edits a typed note; the Pencil drags one to move it.
   TextBox? _editing; // the note being typed in
@@ -1532,6 +1533,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     final was = _guides.value;
     if (a.aligned && !_sameGuides(was, a.guides)) HapticFeedback.selectionClick();
     if (a.guides.isEmpty && was.isEmpty) return;
+    _aligned.value = [
+      for (final id in a.targets)
+        if (c.page.strokes[id] case final s?) s
+    ];
     _guides.value = a.guides;
   }
 
@@ -1539,10 +1544,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
 
   void _endGuides() {
     _targets = null;
+    _aligned.value = const [];
     _guides.value = const [];
   }
-
-  Timer? _pulseTimer;
 
   /// The tool the current stroke started with: a double tap or toolbar tap while the Pencil
   /// is down changes the next stroke, never this one.
@@ -1576,7 +1580,6 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         _snapFrom = Offset(last.x, last.y);
         _startGuides();
         _live.replace(snap.points, const []);
-        _flash(snap.points);
       }
     });
   }
@@ -1609,15 +1612,6 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     }
     _showGuides(a);
     return s;
-  }
-
-  /// A brief outline over a shape that just snapped, so the change is noticed. None with
-  /// Reduce Motion on.
-  void _flash(List<InkPoint> pts) {
-    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return;
-    _pulse.value = pts;
-    _pulseTimer?.cancel();
-    _pulseTimer = Timer(const Duration(milliseconds: 260), () => _pulse.value = null);
   }
 
   // Two-finger tap undoes, three-finger tap redoes; the same fingers otherwise scroll and zoom.
@@ -1790,9 +1784,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     _tapNoteTimer?.cancel();
     _holdTimer?.cancel();
     _pasteTimer?.cancel();
-    _pulseTimer?.cancel();
-    _pulse.dispose();
     _guides.dispose();
+    _aligned.dispose();
     _tapNote.dispose();
     super.dispose();
   }
@@ -1871,6 +1864,20 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   /// Touches that landed on a floating bar (the selection's or a photo's actions, or Paste):
   /// the bar's buttons take them, and the page draws, selects and scrolls nothing with them.
   final Set<int> _barTouches = {};
+
+  /// A floating bar at its normal size however far the notebook is zoomed: [place] lays it
+  /// out in screen points (it gets the page transform and size as they look on screen), and
+  /// the result is shrunk back by the zoom the notebook applies around this page.
+  Positioned _unzoomed(PageTransform t, Size view, Positioned Function(PageTransform t, Size view) place) {
+    final z = widget.embedded?.zoom ?? 1;
+    if (z == 1) return place(t, view);
+    final p = place(PageTransform(t.scale * z, t.offset * z), view * z);
+    return Positioned(
+      left: p.left == null ? null : p.left! / z,
+      top: p.top == null ? null : p.top! / z,
+      child: Transform.scale(scale: 1 / z, alignment: Alignment.topLeft, child: p.child),
+    );
+  }
 
   Positioned _shield(Positioned p) => Positioned(
         left: p.left,
@@ -2529,11 +2536,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                             painter: PhotoSelectionPainter(frame: picked.frame, cropping: c.croppingPhoto))),
                   IgnorePointer(
                       child: CustomPaint(
-                          painter: SnapPulsePainter(_pulse, CupertinoColors.systemBlue.resolveFrom(context)))),
-                  IgnorePointer(
-                      child: CustomPaint(
                           painter: GuidePainter(_guides, CupertinoColors.systemBlue.resolveFrom(context),
-                              zoom: _view.zoom * (widget.embedded?.zoom ?? 1)))),
+                              zoom: _view.zoom * (widget.embedded?.zoom ?? 1), targets: _aligned))),
                   if (_stripHere)
                     IgnorePointer(
                         child: CustomPaint(
@@ -2552,20 +2556,25 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                 ]),
               ),
               if (box != null && _drag == _LassoDrag.none && c.tool == Tool.lasso)
-                _shield(_SelectionActions.positioned(controller: c, box: box, t: t, view: size)),
+                _shield(_unzoomed(
+                    t, size, (t, view) => _SelectionActions.positioned(controller: c, box: box, t: t, view: view))),
               if (picked != null && _drag == _LassoDrag.none)
-                _shield(_PhotoActions.positioned(controller: c, frame: picked.frame, t: t, view: size)),
+                _shield(_unzoomed(t, size,
+                    (t, view) => _PhotoActions.positioned(controller: c, frame: picked.frame, t: t, view: view))),
               if (_stripHere) _stripHandle(t),
               if (_pasteAt != null && c.tool == Tool.lasso && c.canPaste)
-                _shield(_PasteBubble.positioned(
-                  at: _pasteAt!.$1,
-                  view: size,
-                  onPaste: () {
-                    final at = _pasteAt!.$2;
-                    setState(() => _pasteAt = null);
-                    unawaited(c.paste(at));
-                  },
-                )),
+                _shield(_unzoomed(
+                    t,
+                    size,
+                    (t, view) => _PasteBubble.positioned(
+                          at: _pasteAt!.$1 * (widget.embedded?.zoom ?? 1),
+                          view: view,
+                          onPaste: () {
+                            final at = _pasteAt!.$2;
+                            setState(() => _pasteAt = null);
+                            unawaited(c.paste(at));
+                          },
+                        ))),
               // Brief confirmation of a two- or three-finger tap.
               if (widget.embedded == null)
                 Positioned(
@@ -2580,18 +2589,17 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                   ),
                 ),
               // Shown while pinching and whenever the page is not at 100%; tap it to go back.
-              if (widget.embedded == null && (_pinching || _view.zoom != 1))
+              if (widget.embedded == null)
                 Positioned(
                   top: Tokens.gap,
                   right: Tokens.gap,
                   child: _ZoomBadge(
                     zoom: _view.zoom,
-                    onReset: _pinching
-                        ? null
-                        : () {
-                            _stopFling();
-                            setState(() => _view = PageZoom.fit);
-                          },
+                    pinching: _pinching,
+                    onReset: () {
+                      _stopFling();
+                      setState(() => _view = PageZoom.fit);
+                    },
                   ),
                 ),
             ]),
@@ -2603,37 +2611,90 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
 }
 
 /// The zoom level while pinching, so the student knows when the page is back at 100%.
-class _ZoomBadge extends StatelessWidget {
-  const _ZoomBadge({required this.zoom, this.onReset});
+class _ZoomBadge extends StatefulWidget {
+  const _ZoomBadge({required this.zoom, required this.pinching, this.onReset});
   final double zoom;
+
+  /// Shown while two fingers are zooming, then for [linger] after they lift, then it fades.
+  final bool pinching;
   final VoidCallback? onReset;
 
+  static const Duration linger = Duration(milliseconds: 1500);
+
   @override
-  Widget build(BuildContext context) => Semantics(
-        button: onReset != null,
-        label: 'Zoom ${(zoom * 100).round()} percent${onReset != null ? '. Double tap to fit the page' : ''}',
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onReset,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: Tokens.minTarget, minHeight: Tokens.minTarget),
-            child: Center(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
-                  borderRadius: BorderRadius.circular(10),
-                  boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 8, offset: Offset(0, 2))],
-                ),
-                child: ExcludeSemantics(
-                  child: Text('${(zoom * 100).round()}%',
-                      style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
+  State<_ZoomBadge> createState() => _ZoomBadgeState();
+}
+
+class _ZoomBadgeState extends State<_ZoomBadge> {
+  bool _shown = false;
+  Timer? _hide;
+
+  @override
+  void initState() {
+    super.initState();
+    _shown = widget.pinching;
+  }
+
+  @override
+  void didUpdateWidget(_ZoomBadge old) {
+    super.didUpdateWidget(old);
+    if (widget.pinching) {
+      _hide?.cancel();
+      _shown = true;
+    } else if (old.pinching) {
+      _hide?.cancel();
+      _hide = Timer(_ZoomBadge.linger, () {
+        if (mounted) setState(() => _shown = false);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _hide?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final zoom = widget.zoom;
+    final onReset = widget.pinching || zoom == 1 ? null : widget.onReset;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    return IgnorePointer(
+      ignoring: !_shown,
+      child: AnimatedOpacity(
+        opacity: _shown ? 1 : 0,
+        duration: reduce ? Duration.zero : const Duration(milliseconds: 250),
+        child: !_shown && zoom == 1
+            ? const SizedBox(width: Tokens.minTarget, height: Tokens.minTarget)
+            : Semantics(
+                button: onReset != null,
+                label: 'Zoom ${(zoom * 100).round()} percent${onReset != null ? '. Double tap to fit the page' : ''}',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onReset,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: Tokens.minTarget, minHeight: Tokens.minTarget),
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+                          borderRadius: BorderRadius.circular(10),
+                          boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 8, offset: Offset(0, 2))],
+                        ),
+                        child: ExcludeSemantics(
+                          child: Text('${(zoom * 100).round()}%',
+                              style: TextStyle(color: CupertinoColors.label.resolveFrom(context))),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-        ),
-      );
+      ),
+    );
+  }
 }
 
 /// A small pill that says what a finger tap did ("Undo", "Nothing to redo"), then fades.

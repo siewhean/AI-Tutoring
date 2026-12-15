@@ -18,12 +18,16 @@ class Guide {
 /// Where a moving thing lands after alignment: how far to nudge it (page units) and the
 /// guides to draw. [scale] is used by [AlignTargets.scaled] (1 = unchanged).
 class AlignSnap {
-  const AlignSnap(this.delta, this.guides, {this.scale = 1});
+  const AlignSnap(this.delta, this.guides, {this.scale = 1, this.targets = const {}});
   static const AlignSnap none = AlignSnap(Offset.zero, []);
 
   final Offset delta;
   final List<Guide> guides;
   final double scale;
+
+  /// The strokes being lined up with, so they can be highlighted. Empty when only the
+  /// page centre matched.
+  final Set<String> targets;
 
   bool get aligned => guides.isNotEmpty;
 }
@@ -31,9 +35,10 @@ class AlignSnap {
 /// One line something can line up with: an x (or y) and the box it belongs to, so the guide
 /// can span both.
 class _Mark {
-  const _Mark(this.value, this.box);
+  const _Mark(this.value, this.box, [this.strokeId]);
   final double value;
   final Rect box;
+  final String? strokeId; // null for the page centre
 }
 
 /// Alignment guides: while a selection moves or a snapped shape follows the Pencil, its
@@ -68,16 +73,16 @@ class AlignTargets {
       final r = Rect.fromLTRB(b.x0, b.y0, b.x1, b.y1);
       if (r.width < minSize && r.height < minSize) continue;
       for (final x in [r.left, r.center.dx, r.right]) {
-        xs.add(_Mark(x, r));
+        xs.add(_Mark(x, r, s.strokeId));
       }
       for (final y in [r.top, r.center.dy, r.bottom]) {
-        ys.add(_Mark(y, r));
+        ys.add(_Mark(y, r, s.strokeId));
       }
       if (_isStraight(s.points)) {
         for (final p in [s.points.first, s.points.last]) {
           final dot = Rect.fromLTWH(p.x, p.y, 0, 0);
-          xs.add(_Mark(p.x, dot));
-          ys.add(_Mark(p.y, dot));
+          xs.add(_Mark(p.x, dot, s.strokeId));
+          ys.add(_Mark(p.y, dot, s.strokeId));
         }
       }
     }
@@ -116,10 +121,14 @@ class AlignTargets {
     final dy = _best([moving.top, moving.center.dy, moving.bottom], _ys, tol);
     final delta = Offset(dx ?? 0, dy ?? 0);
     final r = moving.shift(delta);
-    return AlignSnap(delta, [
-      if (dx != null) ..._vertical([r.left, r.center.dx, r.right], r),
-      if (dy != null) ..._horizontal([r.top, r.center.dy, r.bottom], r),
-    ]);
+    final ids = <String>{};
+    return AlignSnap(
+        delta,
+        [
+          if (dx != null) ..._vertical([r.left, r.center.dx, r.right], r, ids),
+          if (dy != null) ..._horizontal([r.top, r.center.dy, r.bottom], r, ids),
+        ],
+        targets: ids);
   }
 
   /// [p] (a line's end or a box's corner) nudged onto a mark within [tol]; [x] and [y] say
@@ -129,10 +138,14 @@ class AlignTargets {
     final dy = y ? _best([p.dy], _ys, tol) : null;
     final q = p + Offset(dx ?? 0, dy ?? 0);
     final dot = Rect.fromLTWH(q.dx, q.dy, 0, 0);
-    return AlignSnap(q - p, [
-      if (dx != null) ..._vertical([q.dx], dot),
-      if (dy != null) ..._horizontal([q.dy], dot),
-    ]);
+    final ids = <String>{};
+    return AlignSnap(
+        q - p,
+        [
+          if (dx != null) ..._vertical([q.dx], dot, ids),
+          if (dy != null) ..._horizontal([q.dy], dot, ids),
+        ],
+        targets: ids);
   }
 
   /// A shape growing about [pivot] whose box is now [bounds]: the scale (about [pivot]) that
@@ -161,13 +174,15 @@ class AlignTargets {
     if (ratio == null || ratio <= 0) return AlignSnap.none;
     Offset grow(Offset p) => pivot + (p - pivot) * ratio;
     final r = Rect.fromPoints(grow(bounds.topLeft), grow(bounds.bottomRight));
+    final ids = <String>{};
     return AlignSnap(
         Offset.zero,
         [
-          ..._vertical([r.left, r.right], r),
-          ..._horizontal([r.top, r.bottom], r),
+          ..._vertical([r.left, r.right], r, ids),
+          ..._horizontal([r.top, r.bottom], r, ids),
         ],
-        scale: ratio);
+        scale: ratio,
+        targets: ids);
   }
 
   /// The smallest nudge that puts one of [values] on a mark within [tol], or null.
@@ -185,11 +200,12 @@ class AlignTargets {
   /// Exact matches below this count as "on" a mark once nudged.
   static const double _on = 0.5;
 
-  List<Guide> _vertical(List<double> xs, Rect moving) {
+  List<Guide> _vertical(List<double> xs, Rect moving, Set<String> ids) {
     final out = <Guide>{};
     for (final x in xs) {
       for (final m in _xs) {
         if ((m.value - x).abs() > _on) continue;
+        if (m.strokeId != null) ids.add(m.strokeId!);
         final top = math.min(moving.top, m.box.top), bottom = math.max(moving.bottom, m.box.bottom);
         out.add(Guide(Offset(m.value, top), Offset(m.value, bottom)));
       }
@@ -197,11 +213,12 @@ class AlignTargets {
     return _longestPerLine(out, vertical: true);
   }
 
-  List<Guide> _horizontal(List<double> ys, Rect moving) {
+  List<Guide> _horizontal(List<double> ys, Rect moving, Set<String> ids) {
     final out = <Guide>{};
     for (final y in ys) {
       for (final m in _ys) {
         if ((m.value - y).abs() > _on) continue;
+        if (m.strokeId != null) ids.add(m.strokeId!);
         final left = math.min(moving.left, m.box.left), right = math.max(moving.right, m.box.right);
         out.add(Guide(Offset(left, m.value), Offset(right, m.value)));
       }

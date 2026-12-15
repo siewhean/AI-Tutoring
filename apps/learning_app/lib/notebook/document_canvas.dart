@@ -360,20 +360,18 @@ class _DocumentCanvasState extends State<DocumentCanvas> with SingleTickerProvid
                   ),
                 ),
               ),
-              if (_pinching || _view.zoom != 1)
-                Positioned(
-                  top: Tokens.gap,
-                  right: Tokens.gap,
-                  child: _ZoomBadge(
-                    zoom: _view.zoom,
-                    onReset: _pinching
-                        ? null
-                        : () {
-                            _stopFling();
-                            setState(() => _view = PageZoom.fit);
-                          },
-                  ),
+              Positioned(
+                top: Tokens.gap,
+                right: Tokens.gap,
+                child: _ZoomBadge(
+                  zoom: _view.zoom,
+                  pinching: _pinching,
+                  onReset: () {
+                    _stopFling();
+                    setState(() => _view = PageZoom.fit);
+                  },
                 ),
+              ),
             ]),
           ),
         ),

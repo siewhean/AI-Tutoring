@@ -23,6 +23,10 @@ void main() {
     for (var i = 0; i < 3; i++) {
       await doc.pages[i].commitStroke(line(100.0 + i * 100), tool: 'stylus');
     }
+    await doc.settled;
+    expect(doc.pageCount, 4, reason: 'writing on the last page puts a blank page below it');
+    expect(doc.pages.last.hasContent, isFalse);
+    expect(doc.pagesForExport, hasLength(3));
     doc.setActivePage(0);
     return doc;
   }
@@ -32,7 +36,7 @@ void main() {
   test('delete keeps the ink on disk; undo puts the page back where it was', () async {
     final doc = await threePages();
     final deleted = await doc.deletePage(1);
-    expect(doc.pageCount, 2);
+    expect(doc.pageCount, 3);
     expect([firstY(doc, 0), firstY(doc, 1)], [100, 300]);
     final kept = Directory('${tmp.path}/notebooks/nb-default')
         .listSync()
@@ -42,17 +46,17 @@ void main() {
 
     // A new page never reuses the deleted page's id.
     final added = await doc.addPage();
-    expect(added.page.pageId, 'p4');
-    await doc.deletePage(2);
+    expect(added.page.pageId, 'p5');
+    await doc.deletePage(3);
 
     await doc.restorePage(deleted);
-    expect(doc.pageCount, 3);
+    expect(doc.pageCount, 4);
     expect([firstY(doc, 0), firstY(doc, 1), firstY(doc, 2)], [100, 200, 300]);
     expect(doc.activePageIndex, 1);
     await doc.close();
 
     final reopened = await NotebookLibraryStore.open(tmp);
-    expect(reopened.notebooks.first.pageIds, ['p1', 'p2', 'p3']);
+    expect(reopened.notebooks.first.pageIds, ['p1', 'p2', 'p3', 'p4']);
   });
 
   test('the only page cannot be deleted', () async {
@@ -67,7 +71,7 @@ void main() {
     final doc = await threePages();
     await doc.setPaper(PaperStyle.grid);
     final copy = await doc.duplicatePage(0);
-    expect(doc.pageCount, 4);
+    expect(doc.pageCount, 5);
     expect(doc.pages[1], copy);
     expect(doc.activePageIndex, 1);
     expect(firstY(doc, 1), 100);
@@ -76,8 +80,8 @@ void main() {
     await doc.close();
     final reopened = await NotebookLibraryStore.open(tmp);
     final nb = reopened.notebooks.first;
-    expect(nb.pageIds, ['p1', 'p4', 'p2', 'p3']);
-    expect(nb.paperOf('p4'), PaperStyle.grid);
+    expect(nb.pageIds, ['p1', 'p5', 'p2', 'p3', 'p4']);
+    expect(nb.paperOf('p5'), PaperStyle.grid);
   });
 
   test('reorder moves the page and keeps the same page active', () async {
@@ -88,7 +92,7 @@ void main() {
     expect([firstY(doc, 0), firstY(doc, 1), firstY(doc, 2)], [300, 100, 200]);
     expect(doc.activeController, active);
     await doc.close();
-    expect((await NotebookLibraryStore.open(tmp)).notebooks.first.pageIds, ['p3', 'p1', 'p2']);
+    expect((await NotebookLibraryStore.open(tmp)).notebooks.first.pageIds, ['p3', 'p1', 'p2', 'p4']);
   });
 
   testWidgets('the page list: delete offers Undo, and tapping a page opens it', (tester) async {
@@ -104,7 +108,7 @@ void main() {
                 ))));
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    expect(find.text('3 Pages'), findsOneWidget);
+    expect(find.text('4 Pages'), findsOneWidget);
 
     await tester.runAsync(() async {
       await tester.tap(find.bySemanticsLabel('Delete Page 2'));
@@ -112,14 +116,14 @@ void main() {
     });
     await tester.pump();
     expect(find.text('Page 2 deleted'), findsOneWidget);
-    expect(doc.pageCount, 2);
+    expect(doc.pageCount, 3);
 
     await tester.runAsync(() async {
       await tester.tap(find.text('Undo'));
       await Future<void>.delayed(const Duration(milliseconds: 100));
     });
     await tester.pump();
-    expect(doc.pageCount, 3);
+    expect(doc.pageCount, 4);
     expect(find.text('Add Page'), findsOneWidget);
 
     await tester.tap(find.bySemanticsLabel('Page 3'));

@@ -491,42 +491,17 @@ class LassoLoopPainter extends CustomPainter {
   bool shouldRepaint(LassoLoopPainter old) => old.loop != loop;
 }
 
-/// A brief outline over a shape that has just snapped (pen draw-and-hold).
-class SnapPulsePainter extends CustomPainter {
-  SnapPulsePainter(this.shape, this.color) : super(repaint: shape);
-
-  final ValueNotifier<List<InkPoint>?> shape; // page units; null when nothing is pulsing
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final pts = shape.value;
-    if (pts == null || pts.length < 2) return;
-    final t = PageTransform.fit(size);
-    final path = Path()..moveTo(t.toScreen(pts.first.x, pts.first.y).dx, t.toScreen(pts.first.x, pts.first.y).dy);
-    for (final p in pts.skip(1)) {
-      final o = t.toScreen(p.x, p.y);
-      path.lineTo(o.dx, o.dy);
-    }
-    canvas.drawPath(
-        path,
-        Paint()
-          ..color = color.withAlpha(110)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 6
-          ..strokeJoin = StrokeJoin.round
-          ..strokeCap = StrokeCap.round);
-  }
-
-  @override
-  bool shouldRepaint(SnapPulsePainter old) => old.shape != shape || old.color != color;
-}
-
 /// Alignment guides: thin lines (one screen point at any zoom) across things that line up.
+///
+/// The ink being lined up with ([targets]) gets a soft halo, so it is clear which line or
+/// shape the guide belongs to.
 class GuidePainter extends CustomPainter {
-  GuidePainter(this.guides, this.color, {this.zoom = 1}) : super(repaint: guides);
+  GuidePainter(this.guides, this.color, {this.zoom = 1, ValueNotifier<List<Stroke>>? targets})
+      : targets = targets ?? ValueNotifier(const []),
+        super(repaint: Listenable.merge([guides, if (targets != null) targets]));
 
   final ValueNotifier<List<Guide>> guides; // page units
+  final ValueNotifier<List<Stroke>> targets;
   final Color color;
   final double zoom; // how much the canvas is magnified, so the line stays one point wide
 
@@ -535,6 +510,22 @@ class GuidePainter extends CustomPainter {
     final gs = guides.value;
     if (gs.isEmpty) return;
     final t = PageTransform.fit(size);
+    final halo = Paint()
+      ..color = color.withAlpha(70)
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    for (final s in targets.value) {
+      if (s.points.isEmpty) continue;
+      final first = t.toScreen(s.points.first.x, s.points.first.y);
+      final path = Path()..moveTo(first.dx, first.dy);
+      for (final p in s.points.skip(1)) {
+        final o = t.toScreen(p.x, p.y);
+        path.lineTo(o.dx, o.dy);
+      }
+      halo.strokeWidth = s.width * t.scale + 8 / zoom;
+      canvas.drawPath(path, halo);
+    }
     final paint = Paint()
       ..color = color
       ..strokeWidth = 1 / zoom
@@ -550,7 +541,8 @@ class GuidePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(GuidePainter old) => old.guides != guides || old.color != color || old.zoom != zoom;
+  bool shouldRepaint(GuidePainter old) =>
+      old.guides != guides || old.targets != targets || old.color != color || old.zoom != zoom;
 }
 
 /// A box outlined on the page, in page units, lightly filled: the zoom writing box, or

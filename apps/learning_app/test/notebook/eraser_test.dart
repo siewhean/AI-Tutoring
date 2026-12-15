@@ -102,18 +102,23 @@ void main() {
       expect(s.width, Tokens.penWidths[0]);
     });
 
-    test('tapping the active pen or eraser opens its options; another tool closes them', () {
+    test('tapping the active pen or eraser opens its options; switching tools carries them over', () {
       c.tapTool(Tool.pen);
       expect(c.optionsFor, Tool.pen);
       c.tapTool(Tool.pen);
       expect(c.optionsFor, isNull);
       c.tapTool(Tool.eraser);
       expect(c.tool, Tool.eraser);
-      expect(c.optionsFor, isNull);
+      expect(c.optionsFor, isNull, reason: 'closed options stay closed on a switch');
       c.tapTool(Tool.eraser);
       expect(c.optionsFor, Tool.eraser);
       c.tapTool(Tool.pen);
-      expect(c.optionsFor, isNull);
+      expect(c.tool, Tool.pen);
+      expect(c.optionsFor, Tool.pen, reason: 'open options follow the new tool');
+      c.tapTool(Tool.highlighter);
+      expect(c.optionsFor, Tool.highlighter);
+      c.tapTool(Tool.lasso);
+      expect(c.optionsFor, isNull, reason: 'the lasso has no options');
     });
   });
 

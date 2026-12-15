@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -42,8 +43,47 @@ class NotebookDocumentController extends ChangeNotifier {
     for (var i = 0; i < controllers.length; i++) {
       doc._attach(controllers[i]);
     }
+    await doc._keepBlankPageAtEnd();
     return doc;
   }
+
+  Future<void>? _appending;
+  bool _closed = false;
+
+  /// Done once any blank page being added at the end is in place.
+  Future<void> get settled => _appending ?? Future<void>.value();
+
+  /// Like a paper pad: once anything is on the last page, a blank page waits below it, so
+  /// the student never has to add one by hand. It is not made active.
+  Future<void> _keepBlankPageAtEnd() {
+    if (_closed || _appending != null || _pages.isEmpty || !_pages.last.hasContent) return settled;
+    return _appending = _appendBlank();
+  }
+
+  Future<void> _appendBlank() async {
+    try {
+      final id = await store.addPage(_meta.id);
+      _meta = store.byId(_meta.id) ?? _meta;
+      final c = await NotebookController.open(store.pageFile(_meta.id, id), pageId: id);
+      c.copyToolSettingsFrom(activeController);
+      c.paper = _meta.paperOf(id);
+      c.colours = store.colours;
+      if (_closed) {
+        await c.close();
+        c.dispose();
+        return;
+      }
+      _attach(c);
+      _pages.add(c);
+      notifyListeners();
+    } finally {
+      _appending = null;
+    }
+  }
+
+  /// The pages worth exporting: all of them but a blank page waiting at the end.
+  List<NotebookController> get pagesForExport =>
+      _pages.length > 1 && !_pages.last.hasContent ? _pages.sublist(0, _pages.length - 1) : List.of(_pages);
 
   void _attach(NotebookController c) {
     c.addListener(() => _onPageChanged(c));
@@ -63,6 +103,7 @@ class NotebookDocumentController extends ChangeNotifier {
         _syncing = false;
       }
     }
+    if (identical(source, _pages.last)) unawaited(_keepBlankPageAtEnd());
     notifyListeners();
   }
 
@@ -96,6 +137,7 @@ class NotebookDocumentController extends ChangeNotifier {
     final c = await NotebookController.open(store.pageFile(_meta.id, nextId), pageId: nextId);
     c.copyToolSettingsFrom(activeController);
     c.paper = _meta.paperOf(nextId);
+    c.colours = store.colours;
     _attach(c);
     _pages.add(c);
     _activePageIndex = _pages.length - 1;
@@ -126,6 +168,7 @@ class NotebookDocumentController extends ChangeNotifier {
     final c = await NotebookController.open(store.pageFile(_meta.id, d.pageId), pageId: d.pageId);
     c.copyToolSettingsFrom(activeController);
     c.paper = _meta.paperOf(d.pageId);
+    c.colours = store.colours;
     _attach(c);
     final at = d.index.clamp(0, _pages.length);
     _pages.insert(at, c);
@@ -182,7 +225,9 @@ class NotebookDocumentController extends ChangeNotifier {
   }
 
   Future<void> close() async {
-    for (final c in _pages) {
+    _closed = true;
+    await settled;
+    for (final c in List.of(_pages)) {
       await c.close();
       c.dispose();
     }

@@ -45,6 +45,19 @@ void main() {
     expect(g.to.dy, 650, reason: 'to the bottom of the moving box');
   });
 
+  test('the ink being lined up with is named, so it can be highlighted', () {
+    // x 100 is the box's left edge and the line's left end.
+    final a = targets.box(const Rect.fromLTRB(103, 600, 163, 650), 4);
+    expect(a.targets, {'box', 'line'});
+    // Only the page centre: nothing to highlight.
+    final b = targets.box(const Rect.fromLTRB(356, 700, 416, 760), 4);
+    expect(b.aligned, isTrue);
+    expect(b.targets, isEmpty);
+    // A line end meeting the line's end.
+    final c = targets.point(const Offset(402, 520), 4, y: false);
+    expect(c.targets, {'line'});
+  });
+
   test('nothing locks beyond the tolerance', () {
     final a = targets.box(const Rect.fromLTRB(106, 600, 166, 650), 4);
     expect(a.aligned, isFalse);

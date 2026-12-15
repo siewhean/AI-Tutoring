@@ -79,10 +79,10 @@ void main() {
     expect(popover.top - button.bottom, lessThan(16));
     expect(popover.left, closeTo(button.left - 8, 1));
 
+    // Switching tools with the options open moves them to the new tool's button.
     await tester.tap(highlighter());
     await tester.pump();
-    await tester.tap(highlighter());
-    await tester.pump();
+    expect(c.optionsFor, Tool.highlighter);
     button = tester.getRect(highlighter());
     popover = tester.getRect(find.byType(ToolOptions));
     expect(popover.left, closeTo(button.left - 8, 1));
@@ -148,11 +148,14 @@ void main() {
       expect(c.tool, Tool.lasso);
     });
 
-    test('switching to the eraser closes an open pen popover', () {
+    test('switching to the eraser with the pen popover open shows the eraser options', () {
       c.tapTool(Tool.pen);
       expect(c.optionsFor, Tool.pen);
       c.pencilDoubleTap(PencilTapAction.switchEraser);
       expect(c.tool, Tool.eraser);
+      expect(c.optionsFor, Tool.eraser);
+      c.closeOptions();
+      c.pencilDoubleTap(PencilTapAction.switchEraser);
       expect(c.optionsFor, isNull);
     });
   });

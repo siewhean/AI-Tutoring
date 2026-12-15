@@ -109,6 +109,12 @@ class NotebookController extends ChangeNotifier {
 
   bool get hasBackground => backgroundImage != null;
 
+  /// Whether anything is on this page yet: the student's ink, a typed note or a photo.
+  bool get hasContent =>
+      text.boxes.isNotEmpty ||
+      photos.items.isNotEmpty ||
+      page.strokes.values.any((s) => s.layer == InkLayer.studentInk);
+
   Future<void> _loadBackgroundFromDisk() async {
     final f = _bgFile;
     if (f == null || !await f.exists()) return;
@@ -538,15 +544,20 @@ class NotebookController extends ChangeNotifier {
   Tool? optionsFor;
 
   void tapTool(Tool t) {
-    if (t == tool && (t == Tool.pen || t == Tool.highlighter || t == Tool.eraser)) {
+    if (t == tool && _hasOptions(t)) {
       optionsFor = optionsFor == t ? null : t;
       notifyListeners();
       return;
     }
-    optionsFor = null;
+    // With one tool's options open, switching tools shows the new tool's options instead
+    // (one popover at a time). Tools without options close them.
+    final keepOpen = optionsFor != null;
     setTool(t);
+    optionsFor = keepOpen && _hasOptions(t) ? t : null;
     notifyListeners();
   }
+
+  static bool _hasOptions(Tool t) => t == Tool.pen || t == Tool.highlighter || t == Tool.eraser;
 
   void closeOptions() {
     if (optionsFor == null) return;
@@ -982,11 +993,13 @@ class NotebookController extends ChangeNotifier {
   void pencilDoubleTap(PencilTapAction action) {
     switch (action) {
       case PencilTapAction.switchEraser:
-        optionsFor = null;
+        final keepOpen = optionsFor != null;
         setTool(tool == Tool.eraser ? (previousTool == Tool.eraser ? Tool.pen : previousTool) : Tool.eraser);
+        optionsFor = keepOpen && _hasOptions(tool) ? tool : null;
       case PencilTapAction.switchPrevious:
-        optionsFor = null;
+        final keepOpen = optionsFor != null;
         setTool(previousTool);
+        optionsFor = keepOpen && _hasOptions(tool) ? tool : null;
       case PencilTapAction.showColorPalette:
         // Opens (or closes) the options of the tool in hand. The lasso and text have none.
         if (tool == Tool.lasso || tool == Tool.text) break;
