@@ -1,13 +1,14 @@
 import 'dart:io';
 import 'dart:math';
 import 'dart:ui' show Offset, Rect;
-import 'dart:ui' as ui show Codec, FrameInfo, Image, instantiateImageCodec;
+import 'dart:ui' as ui show Codec, FrameInfo, Image, ImageByteFormat, instantiateImageCodec;
 
 import 'package:flutter/foundation.dart';
 import 'package:universal_ink/universal_ink.dart';
 
 import '../ai_writing/ink_stage.dart';
 import '../design/tokens.dart';
+import 'clipboard.dart';
 import 'custom_colours.dart';
 import 'eraser.dart';
 import 'lasso.dart';
@@ -770,6 +771,75 @@ class NotebookController extends ChangeNotifier {
           label: 'Duplicate');
     }
     select(copies);
+  }
+
+  /// Where Copy puts things: the app's one clipboard, unless a test gives its own.
+  NotebookClipboard clipboard = NotebookClipboard.instance;
+
+  /// Copies what the lasso has picked (the ink, or the photo). False when nothing is picked.
+  Future<bool> copySelection() async {
+    final id = selectedPhoto;
+    final photo = id == null ? null : photos.byId(id);
+    if (photo != null) {
+      final f = photos.pictureFile(photo);
+      if (f != null && await f.exists()) {
+        clipboard.put(CopiedPhoto(photo, await f.readAsBytes()));
+        return true;
+      }
+      // A page kept only in memory: copy the decoded picture as PNG.
+      final png = await photos.image(photo.id)?.toByteData(format: ui.ImageByteFormat.png);
+      if (png == null) return false;
+      clipboard.put(CopiedPhoto(
+          PagePhoto(id: photo.id, frame: photo.frame, crop: photo.crop, ext: 'png'), png.buffer.asUint8List()));
+      return true;
+    }
+    final strokes = selectedStrokes.toList();
+    final b = Lasso.pointBounds(strokes);
+    if (strokes.isEmpty || b == null) return false;
+    clipboard.put(CopiedInk(strokes, b));
+    return true;
+  }
+
+  bool get canPaste => !clipboard.isEmpty;
+
+  /// Pastes the clipboard centred on [at] (page units) and kept on the page; the lasso picks
+  /// what was pasted so it can be moved straight away. One undo step.
+  Future<bool> paste(Offset at) async {
+    final clip = clipboard.clip;
+    switch (clip) {
+      case null:
+        return false;
+      case CopiedInk():
+        final to = NotebookClipboard.placeAt(clip.bounds, at, Tokens.pageWidth, Tokens.pageHeight);
+        final d = to.topLeft - clip.bounds.topLeft;
+        final group = ++_groups;
+        final copies = <String>{};
+        for (final s in clip.strokes) {
+          final id = newId('s');
+          copies.add(id);
+          await _append(
+              AddStroke(Stroke(
+                strokeId: id,
+                layer: InkLayer.studentInk,
+                tool: s.tool,
+                brushVersion: s.brushVersion,
+                width: s.width,
+                color: s.color,
+                points: [for (final p in s.points) p.moved(p.x + d.dx, p.y + d.dy)],
+              )),
+              group: group,
+              label: 'Paste');
+        }
+        setTool(Tool.lasso);
+        select(copies);
+      case CopiedPhoto():
+        final frame = NotebookClipboard.placeAt(clip.photo.frame, at, Tokens.pageWidth, Tokens.pageHeight);
+        final photo = PagePhoto(id: newId('ph'), frame: frame, crop: clip.photo.crop, ext: clip.photo.ext);
+        await _sideStep((seq) => photos.add(photo, clip.bytes, seq));
+        setTool(Tool.lasso);
+        selectPhoto(photo.id);
+    }
+    return true;
   }
 
   /// Copies [strokes] (another page's student ink) onto this page as they are, as one undo

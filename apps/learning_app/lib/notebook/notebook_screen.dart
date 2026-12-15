@@ -446,6 +446,17 @@ class _NotebookScreenState extends State<NotebookScreen> {
     }
   }
 
+  /// Pastes what was copied in the middle of what is on screen of the page in use.
+  Future<void> _pasteInView() async {
+    c.closeOptions();
+    final page = c;
+    final doc = widget.document;
+    final area = doc == null ? null : _docCanvasController.visiblePageRect(doc.pages.indexOf(page));
+    const whole = Rect.fromLTWH(0, 0, Tokens.pageWidth, Tokens.pageHeight);
+    final room = area?.intersect(whole);
+    await page.paste((room == null || room.isEmpty ? whole : room).center);
+  }
+
   PhotoPicker? get _photoPicker => widget.photoPicker ?? (Platform.isIOS ? DevicePhotoPicker() : null);
 
   /// A photo from the library or the camera, placed in the middle of what is on screen and
@@ -633,6 +644,14 @@ class _NotebookScreenState extends State<NotebookScreen> {
             },
             child: const Text('Print'),
           ),
+          if (c.canPaste)
+            CupertinoActionSheetAction(
+              onPressed: () {
+                Navigator.pop(ctx);
+                unawaited(_pasteInView());
+              },
+              child: const Text('Paste'),
+            ),
           if (_photoPicker != null) ...[
             CupertinoActionSheetAction(
               onPressed: () {
@@ -1727,6 +1746,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     _flingTicker.dispose();
     _tapNoteTimer?.cancel();
     _holdTimer?.cancel();
+    _pasteTimer?.cancel();
     _pulseTimer?.cancel();
     _pulse.dispose();
     _guides.dispose();
@@ -1805,7 +1825,40 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   /// and scrolls nothing until it lifts (sh, 13 Dec).
   int? _dismissing;
 
+  /// Touches that landed on a floating bar (the selection's or a photo's actions, or Paste):
+  /// the bar's buttons take them, and the page draws, selects and scrolls nothing with them.
+  final Set<int> _barTouches = {};
+
+  Positioned _shield(Positioned p) => Positioned(
+        left: p.left,
+        top: p.top,
+        right: p.right,
+        bottom: p.bottom,
+        width: p.width,
+        height: p.height,
+        child: Listener(
+          onPointerDown: (e) {
+            _barTouches.add(e.pointer);
+            widget.embedded?.claim(e.pointer);
+          },
+          child: p.child,
+        ),
+      );
+
+  /// Where a lasso press-and-hold offered Paste (screen point, page point). It goes with
+  /// Paste or with the next touch, which does nothing else (like closing tool options).
+  (Offset, Offset)? _pasteAt;
+  Timer? _pasteTimer;
+  Offset _pasteFrom = Offset.zero;
+
   void _down(PointerDownEvent e, PageTransform t) {
+    if (_barTouches.contains(e.pointer)) return;
+    if (_pasteAt != null && _pointer == null) {
+      setState(() => _pasteAt = null);
+      _dismissing = e.pointer;
+      widget.embedded?.claim(e.pointer);
+      return;
+    }
     final owner = widget.embedded?.optionsOwner ?? c;
     if (owner.optionsFor != null && _pointer == null) {
       owner.closeOptions();
@@ -1874,7 +1927,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   }
 
   void _move(PointerMoveEvent e, PageTransform t) {
-    if (e.pointer == _dismissing) return;
+    if (e.pointer == _dismissing || _barTouches.contains(e.pointer)) return;
     if (_navMove(e)) return;
     if (e.pointer != _pointer) return;
     BakeoffProbe.instance.move(e);
@@ -1918,6 +1971,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   }
 
   Future<void> _up(PointerEvent e) async {
+    if (_barTouches.remove(e.pointer)) return;
     if (e.pointer == _dismissing) {
       _dismissing = null;
       return;
@@ -1998,6 +2052,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   }
 
   void _cancel(PointerCancelEvent e) {
+    if (_barTouches.remove(e.pointer)) return;
     if (e.pointer == _dismissing) {
       _dismissing = null;
       return;
@@ -2024,6 +2079,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     _eraserAt.value = null;
     _eraseVersion++;
     _loop.value = const [];
+    _pasteTimer?.cancel();
+    _pasteTimer = null;
     setState(() {
       _drag = _LassoDrag.none;
       _dragMatrix = null;
@@ -2086,12 +2143,32 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     c.clearSelection();
     _drag = _LassoDrag.loop;
     _loop.value = [p];
+    // Holding still on the page, with something copied, offers Paste there.
+    _pasteTimer?.cancel();
+    _pasteTimer = null;
+    if (c.canPaste) {
+      final screen = _pasteFrom = e.localPosition;
+      _pasteTimer = Timer(Highlighter.hold, () {
+        _pasteTimer = null;
+        if (!mounted || _drag != _LassoDrag.loop) return;
+        HapticFeedback.selectionClick();
+        _loop.value = const [];
+        setState(() {
+          _drag = _LassoDrag.none;
+          _pasteAt = (screen, p);
+        });
+      });
+    }
   }
 
   void _lassoMove(PointerEvent e, PageTransform t) {
     final p = t.toPage(e.localPosition);
     switch (_drag) {
       case _LassoDrag.loop:
+        if (_pasteTimer != null && (e.localPosition - _pasteFrom).distance > _holdSlop) {
+          _pasteTimer!.cancel();
+          _pasteTimer = null;
+        }
         _loop.value = [..._loop.value, p];
       case _LassoDrag.move:
         final pts = Lasso.pointBounds(c.selectedStrokes);
@@ -2171,6 +2248,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   static double _wrap(double a) => math.atan2(math.sin(a), math.cos(a));
 
   Future<void> _lassoUp() async {
+    _pasteTimer?.cancel();
+    _pasteTimer = null;
     final drag = _drag, m = _dragMatrix;
     _drag = _LassoDrag.none;
     switch (drag) {
@@ -2360,9 +2439,19 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                 ]),
               ),
               if (box != null && _drag == _LassoDrag.none && c.tool == Tool.lasso)
-                _SelectionActions.positioned(controller: c, box: box, t: t, view: size),
+                _shield(_SelectionActions.positioned(controller: c, box: box, t: t, view: size)),
               if (picked != null && _drag == _LassoDrag.none)
-                _PhotoActions.positioned(controller: c, frame: picked.frame, t: t, view: size),
+                _shield(_PhotoActions.positioned(controller: c, frame: picked.frame, t: t, view: size)),
+              if (_pasteAt != null && c.tool == Tool.lasso && c.canPaste)
+                _shield(_PasteBubble.positioned(
+                  at: _pasteAt!.$1,
+                  view: size,
+                  onPaste: () {
+                    final at = _pasteAt!.$2;
+                    setState(() => _pasteAt = null);
+                    unawaited(c.paste(at));
+                  },
+                )),
               // Brief confirmation of a two- or three-finger tap.
               if (widget.embedded == null)
                 Positioned(
@@ -2465,14 +2554,94 @@ class _TapNote extends StatelessWidget {
   }
 }
 
-/// Actions for a picked photo: crop it (then Done), or delete it.
+/// Copy, for the selection and photo bars. A tick stands in for a moment to show it worked;
+/// press and hold with the lasso on any page (or More > Paste) to paste.
+class _CopyButton extends StatefulWidget {
+  const _CopyButton({required this.onCopy, required this.color});
+  final Future<bool> Function() onCopy;
+  final Color color;
+
+  @override
+  State<_CopyButton> createState() => _CopyButtonState();
+}
+
+class _CopyButtonState extends State<_CopyButton> {
+  bool _copied = false;
+  Timer? _timer;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _copy() async {
+    if (!await widget.onCopy() || !mounted) return;
+    HapticFeedback.selectionClick();
+    setState(() => _copied = true);
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        label: _copied ? 'Copied' : 'Copy',
+        hint: _copied ? null : 'Then press and hold with the lasso to paste',
+        child: CupertinoButton(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+          onPressed: _copy,
+          child: ExcludeSemantics(
+            child: Icon(_copied ? CupertinoIcons.checkmark_alt : CupertinoIcons.doc_on_doc,
+                color: _copied ? CupertinoColors.systemGreen.resolveFrom(context) : widget.color, size: 22),
+          ),
+        ),
+      );
+}
+
+/// Paste, offered where the lasso was pressed and held.
+class _PasteBubble extends StatelessWidget {
+  const _PasteBubble({required this.onPaste});
+  final VoidCallback onPaste;
+
+  static const double width = 92, height = 48;
+
+  static Positioned positioned({required Offset at, required Size view, required VoidCallback onPaste}) {
+    final left = (at.dx - width / 2).clamp(8.0, math.max(8.0, view.width - width - 8)).toDouble();
+    var top = at.dy - height - 28; // above the Pencil tip, clear of the hand
+    if (top < 8) top = math.min(at.dy + 28, view.height - height - 8);
+    return Positioned(left: left, top: top, child: _PasteBubble(onPaste: onPaste));
+  }
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 4))],
+        ),
+        child: CupertinoButton(
+          padding: EdgeInsets.zero,
+          minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+          onPressed: onPaste,
+          child: Text('Paste', style: TextStyle(color: CupertinoColors.systemBlue.resolveFrom(context))),
+        ),
+      );
+}
+
+/// Actions for a picked photo: crop it (then Done), copy it, or delete it.
 class _PhotoActions extends StatelessWidget {
   const _PhotoActions({required this.controller});
   final NotebookController controller;
 
-  static const double width = 200, height = 52;
+  static const double width = 244, height = 52;
 
-  static Widget positioned(
+  static Positioned positioned(
       {required NotebookController controller, required Rect frame, required PageTransform t, required Size view}) {
     final top = t.toScreen(frame.left, frame.top), bottom = t.toScreen(frame.right, frame.bottom);
     final left = ((top.dx + bottom.dx) / 2 - width / 2).clamp(8.0, math.max(8.0, view.width - width - 8)).toDouble();
@@ -2503,6 +2672,7 @@ class _PhotoActions extends StatelessWidget {
           child: Text(c.croppingPhoto ? 'Done' : 'Crop',
               style: TextStyle(color: blue, fontWeight: c.croppingPhoto ? FontWeight.w600 : FontWeight.w400)),
         ),
+        _CopyButton(onCopy: c.copySelection, color: label),
         Semantics(
           button: true,
           label: 'Delete Photo',
@@ -2531,14 +2701,14 @@ class _SelectionActions extends StatelessWidget {
 
   static const double height = 52, swatch = 36;
 
-  /// Set as Question, Duplicate and Delete, then a swatch for each colour (saved ones too).
+  /// Set as Question, Copy, Duplicate and Delete, then a swatch for each colour (saved ones too).
   static double widthFor(NotebookController c) {
     final marks = c.selectionIsHighlight;
     final n = (marks ? Tokens.highlightColorHex : Tokens.penColorHex).length + c.colours.of(highlight: marks).length;
-    return 236 + swatch * n;
+    return 280 + swatch * n;
   }
 
-  static Widget positioned(
+  static Positioned positioned(
       {required NotebookController controller, required Rect box, required PageTransform t, required Size view}) {
     final width = math.min(widthFor(controller), math.max(200.0, view.width - 16));
     final top = t.toScreen(box.left, box.top), bottom = t.toScreen(box.right, box.bottom);
@@ -2593,6 +2763,7 @@ class _SelectionActions extends StatelessWidget {
           onPressed: c.setQuestionFromSelection,
           child: Text('Set as Question', style: TextStyle(color: Tokens.tutorAccent.resolveFrom(context))),
         ),
+        _CopyButton(onCopy: c.copySelection, color: label),
         action('Duplicate', CupertinoIcons.plus_square_on_square, c.duplicateSelection),
         action('Delete', CupertinoIcons.trash, c.deleteSelection),
         Flexible(
