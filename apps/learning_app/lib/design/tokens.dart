@@ -58,6 +58,9 @@ class Tokens {
 
   static const sizeNames = ['Fine', 'Medium', 'Bold'];
 
+  /// The drawing tools' names, in the order of the Tool enum.
+  static const toolNames = ['Pen', 'Highlighter', 'Eraser', 'Lasso', 'Text'];
+
   /// Highlighter: translucent colours drawn behind ink (schema-valid #RRGGBB; the translucency
   /// comes from brush_version), three quick widths and a slider range, in page units.
   static const highlightColorHex = [

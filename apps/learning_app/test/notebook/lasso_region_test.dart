@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:learning_app/notebook/clipboard.dart';
 import 'package:learning_app/notebook/notebook_controller.dart';

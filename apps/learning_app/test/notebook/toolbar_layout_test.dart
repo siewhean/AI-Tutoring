@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:learning_app/notebook/notebook_controller.dart';
+import 'package:learning_app/notebook/notebook_prefs.dart';
 import 'package:learning_app/notebook/notebook_screen.dart';
 import 'package:learning_app/notebook/pencil_input.dart';
 import 'package:learning_app/notebook/tool_glyphs.dart';
@@ -158,5 +159,52 @@ void main() {
       c.pencilDoubleTap(PencilTapAction.switchEraser);
       expect(c.optionsFor, isNull);
     });
+  });
+
+  testWidgets('picking a tool shows its name at the top for a moment', (tester) async {
+    await pump(tester, const Size(1180, 820));
+    await tester.tap(find.bySemanticsLabel('Lasso'));
+    await tester.pump();
+    expect(find.text('Lasso'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('Lasso'), findsNothing);
+  });
+
+  testWidgets('the tools move to a side, open their options beside them, and drag back to the top bar', (tester) async {
+    const size = Size(1180, 820);
+    await pump(tester, size);
+    await tester.runAsync(() => c.prefs.setToolPlace(ToolPlace.right));
+    await tester.pumpWidget(CupertinoApp(home: NotebookScreen(controller: c, title: 'Page 2')));
+    await tester.pump();
+    await tester.pump();
+
+    final p = tester.getRect(pen()), h = tester.getRect(highlighter());
+    expect(p.right, greaterThan(size.width - 80), reason: 'down the right side');
+    expect(h.top, greaterThan(p.top), reason: 'in a column');
+    expect(p.top, greaterThan(200), reason: 'out of the top bar');
+
+    await tester.tap(pen()); // pen already in hand: opens its options
+    await tester.pump();
+    expect(tester.getRect(find.byType(ToolOptions)).right, lessThanOrEqualTo(p.left));
+
+    // Drag the handle to the bottom left.
+    c.closeOptions();
+    await tester.pump();
+    final handle = tester.getCenter(find.bySemanticsLabel('Move Tools'));
+    await tester.dragFrom(handle, Offset(80 - handle.dx, size.height - 60 - handle.dy));
+    await tester.pump();
+    expect(c.prefs.toolPlace, ToolPlace.bottomLeft);
+    final q = tester.getRect(pen());
+    expect(q.left, lessThan(120));
+    expect(q.bottom, greaterThan(size.height - 140));
+
+    // And up to the top left: back into the top bar.
+    final h2 = tester.getCenter(find.bySemanticsLabel('Move Tools'));
+    await tester.dragFrom(h2, Offset(60 - h2.dx, 160 - h2.dy));
+    await tester.pump();
+    expect(c.prefs.toolPlace, ToolPlace.topLeft);
+    expect(find.bySemanticsLabel('Move Tools'), findsNothing);
+    expect(tester.getRect(pen()).top, lessThan(80));
   });
 }

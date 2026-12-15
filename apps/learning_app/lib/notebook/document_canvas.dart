@@ -362,7 +362,7 @@ class _DocumentCanvasState extends State<DocumentCanvas> with SingleTickerProvid
               ),
               Positioned(
                 top: Tokens.gap,
-                right: Tokens.gap,
+                left: Tokens.gap,
                 child: _ZoomBadge(
                   zoom: _view.zoom,
                   pinching: _pinching,

@@ -104,6 +104,30 @@ void main() {
       expect(find.text('Subtract 7 from both sides'), findsOneWidget);
     });
 
+    testWidgets('a tap opens the keyboard; a tap away closes the note and starts nothing', (tester) async {
+      final (area, t) = await open(tester);
+      final g = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: 62);
+      await g.down(area.topLeft + t.toScreen(120, 300));
+      await g.up();
+      await tester.pump();
+      await tester.pump();
+      expect(tester.testTextInput.isVisible, isTrue, reason: 'the keyboard is up without a second tap');
+      await tester.enterText(find.byType(CupertinoTextField), 'x = 4');
+      await tester.pump();
+
+      await tester.runAsync(() async {
+        final away = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: 63);
+        await away.down(area.topLeft + t.toScreen(400, 700));
+        await away.up();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(CupertinoTextField), findsNothing, reason: 'the tap away only closed the note');
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(c.text.boxes.single.text, 'x = 4');
+    });
+
     testWidgets('with the text tool, the Pencil drags a note to move it', (tester) async {
       await tester.runAsync(() => c.putText(note));
       final (area, t) = await open(tester);

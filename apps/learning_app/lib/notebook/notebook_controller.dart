@@ -10,6 +10,7 @@ import '../ai_writing/ink_stage.dart';
 import '../design/tokens.dart';
 import 'clipboard.dart';
 import 'custom_colours.dart';
+import 'notebook_prefs.dart';
 import 'eraser.dart';
 import 'lasso.dart';
 import 'item_layer.dart';
@@ -557,6 +558,9 @@ class NotebookController extends ChangeNotifier {
   /// Saved custom colours, shared by every page and notebook (the library sets this).
   CustomColours colours = CustomColours.memory();
 
+  /// Notebook settings shared by every page and notebook (the library sets this).
+  NotebookPrefs prefs = NotebookPrefs.memory();
+
   /// Pen choices: a preset colour (or a custom one, which wins while set), one of three quick
   /// sizes, and the width the slider fine-tunes.
   int penColor = 0;
@@ -735,6 +739,7 @@ class NotebookController extends ChangeNotifier {
     previousTool = other.previousTool;
     fingerDraws = other.fingerDraws;
     colours = other.colours;
+    prefs = other.prefs;
     penColor = other.penColor;
     penCustom = other.penCustom;
     penSize = other.penSize;

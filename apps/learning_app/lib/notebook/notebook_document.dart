@@ -37,6 +37,7 @@ class NotebookDocumentController extends ChangeNotifier {
       final c = await NotebookController.open(store.pageFile(meta.id, pid), pageId: pid);
       c.paper = meta.paperOf(pid);
       c.colours = store.colours;
+      c.prefs = store.prefs;
       controllers.add(c);
     }
     final doc = NotebookDocumentController._(store, meta, controllers);
@@ -68,6 +69,7 @@ class NotebookDocumentController extends ChangeNotifier {
       c.copyToolSettingsFrom(activeController);
       c.paper = _meta.paperOf(id);
       c.colours = store.colours;
+      c.prefs = store.prefs;
       if (_closed) {
         await c.close();
         c.dispose();
@@ -138,6 +140,7 @@ class NotebookDocumentController extends ChangeNotifier {
     c.copyToolSettingsFrom(activeController);
     c.paper = _meta.paperOf(nextId);
     c.colours = store.colours;
+    c.prefs = store.prefs;
     _attach(c);
     _pages.add(c);
     _activePageIndex = _pages.length - 1;
@@ -169,6 +172,7 @@ class NotebookDocumentController extends ChangeNotifier {
     c.copyToolSettingsFrom(activeController);
     c.paper = _meta.paperOf(d.pageId);
     c.colours = store.colours;
+    c.prefs = store.prefs;
     _attach(c);
     final at = d.index.clamp(0, _pages.length);
     _pages.insert(at, c);

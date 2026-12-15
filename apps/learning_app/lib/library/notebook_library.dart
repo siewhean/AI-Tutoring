@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../design/tokens.dart';
 import '../notebook/custom_colours.dart';
+import '../notebook/notebook_prefs.dart';
 import '../notebook/paper.dart';
 
 /// The orders the library can list notebooks in.
@@ -112,6 +113,9 @@ class NotebookLibraryStore extends ChangeNotifier {
 
   /// Custom pen and highlighter colours, shared by every notebook.
   final CustomColours colours;
+
+  /// Notebook settings (where the tools sit), shared by every notebook.
+  NotebookPrefs prefs = NotebookPrefs.memory();
   final DateTime Function() _clock;
   List<NotebookMeta> _notebooks;
 
@@ -162,6 +166,7 @@ class NotebookLibraryStore extends ChangeNotifier {
     final root = await Directory('${documentsDir.path}/notebooks').create(recursive: true);
     final indexFile = File('${root.path}/index.json');
     final colours = await CustomColours.open(File('${root.path}/colours.json'));
+    final prefs = await NotebookPrefs.open(File('${root.path}/settings.json'));
     final notebooks = <NotebookMeta>[];
     var sort = LibrarySort.opened;
 
@@ -193,7 +198,9 @@ class NotebookLibraryStore extends ChangeNotifier {
           updatedAt: ts,
         ));
       }
-      final store = NotebookLibraryStore._(root, notebooks, now, colours).._sort = sort;
+      final store = NotebookLibraryStore._(root, notebooks, now, colours)
+        .._sort = sort
+        ..prefs = prefs;
       await store._save();
       return store;
     }
@@ -203,7 +210,8 @@ class NotebookLibraryStore extends ChangeNotifier {
     final recovered =
         await _migrateLegacyPages(root, now(), id: _freeId(root, notebooks, now()), title: recoveredTitle);
     final store = NotebookLibraryStore._(root, recovered == null ? notebooks : [recovered, ...notebooks], now, colours)
-      .._sort = sort;
+      .._sort = sort
+      ..prefs = prefs;
     if (recovered != null) await store._save();
     return store;
   }

@@ -31,6 +31,7 @@ import 'eraser.dart';
 import 'finger_taps.dart';
 import 'highlighter.dart';
 import 'lasso.dart';
+import 'notebook_prefs.dart';
 import 'notebook_controller.dart';
 import 'notebook_document.dart';
 import 'page_export.dart';
@@ -144,6 +145,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
     widget._controller?.addListener(_changed);
     widget.document?.addListener(_docChanged);
     _attachTutor(tutor);
+    _shownTool = c.tool;
     BakeoffProbe.instance.start();
     final doc = widget.document, page = widget.initialPage;
     if (doc != null && page != null && page < doc.pageCount) {
@@ -176,6 +178,8 @@ class _NotebookScreenState extends State<NotebookScreen> {
     widget.document?.removeListener(_docChanged);
     _observedTutor?.removeListener(_tutorChanged);
     _fallbackLog.dispose();
+    _toolNoteTimer?.cancel();
+    _toolNote.dispose();
     super.dispose();
   }
 
@@ -196,10 +200,45 @@ class _NotebookScreenState extends State<NotebookScreen> {
 
   void _docChanged() {
     _attachTutor(tutor);
+    _noteTool();
     if (mounted) setState(() {});
   }
 
-  void _changed() => setState(() {});
+  Future<void> _setToolPlace(ToolPlace p) async {
+    c.closeOptions();
+    await c.prefs.setToolPlace(p);
+    if (mounted) setState(() {});
+  }
+
+  /// Where a tool's options open from its button: (button point, popover point, nudge).
+  static (Alignment, Alignment, Offset) _optionsAnchor(ToolPlace p) => switch (p) {
+        ToolPlace.topLeft => (Alignment.bottomLeft, Alignment.topLeft, const Offset(-Tokens.gap, Tokens.gap)),
+        ToolPlace.topRight => (Alignment.bottomRight, Alignment.topRight, const Offset(Tokens.gap, Tokens.gap)),
+        ToolPlace.left => (Alignment.centerRight, Alignment.centerLeft, const Offset(Tokens.gap * 2, 0)),
+        ToolPlace.right => (Alignment.centerLeft, Alignment.centerRight, const Offset(-Tokens.gap * 2, 0)),
+        ToolPlace.bottomLeft => (Alignment.topLeft, Alignment.bottomLeft, const Offset(-Tokens.gap, -Tokens.gap * 2)),
+        ToolPlace.bottomRight => (Alignment.topRight, Alignment.bottomRight, const Offset(Tokens.gap, -Tokens.gap * 2)),
+      };
+
+  /// The tool's name, shown for a moment at the top centre whenever the tool changes.
+  final ValueNotifier<String?> _toolNote = ValueNotifier(null);
+  Timer? _toolNoteTimer;
+  Tool? _shownTool;
+
+  void _noteTool() {
+    final t = c.tool;
+    final was = _shownTool;
+    _shownTool = t;
+    if (was == null || was == t) return;
+    _toolNote.value = Tokens.toolNames[t.index];
+    _toolNoteTimer?.cancel();
+    _toolNoteTimer = Timer(const Duration(milliseconds: 1200), () => _toolNote.value = null);
+  }
+
+  void _changed() {
+    _noteTool();
+    setState(() {});
+  }
 
   void _tutorChanged() {
     if (!mounted) return;
@@ -839,6 +878,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
           )
         : widget.pages;
 
+    final place = c.prefs.toolPlace;
     final pageStack = Stack(children: [
       Positioned.fill(
         child: doc != null
@@ -859,16 +899,39 @@ class _NotebookScreenState extends State<NotebookScreen> {
           right: 0,
           child: Center(child: PageNavBar(nav: nav)),
         ),
+      if (place.floating)
+        Positioned.fill(
+          child: _ToolPalette(
+            controller: c,
+            links: _toolLinks,
+            place: place,
+            liftAbove: nav != null,
+            onPlace: _setToolPlace,
+          ),
+        ),
+      // The tool just picked, for a moment, so the student knows what is in hand.
+      Positioned(
+        top: Tokens.gap,
+        left: 0,
+        right: 0,
+        child: IgnorePointer(
+          child: ValueListenableBuilder<String?>(
+            valueListenable: _toolNote,
+            builder: (context, note, _) => Center(child: _TapNote(note)),
+          ),
+        ),
+      ),
       if (c.optionsFor != null)
-        // Options hang just under their own tool button, never in the top centre.
+        // Options open beside their own tool button, never in the top centre.
         Positioned(
           top: 0,
           left: 0,
           child: CompositedTransformFollower(
             link: _toolLinks[c.optionsFor]!,
             showWhenUnlinked: false,
-            targetAnchor: Alignment.bottomLeft,
-            offset: const Offset(-Tokens.gap, Tokens.gap),
+            targetAnchor: _optionsAnchor(place).$1,
+            followerAnchor: _optionsAnchor(place).$2,
+            offset: _optionsAnchor(place).$3,
             child: ToolOptions(controller: c),
           ),
         ),
@@ -908,6 +971,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
               onStop: tutor?.stop ?? () => setState(() => _phase = TutorPhase.idle),
               onMore: _more,
               links: _toolLinks,
+              toolsInBar: !place.floating,
             ),
             if (!_conversationOpen)
               if (tutor == null)
@@ -1048,7 +1112,11 @@ class _Toolbar extends StatelessWidget {
     required this.links,
     required this.conversationOpen,
     required this.onToggleConversation,
+    this.toolsInBar = true,
   });
+
+  /// Whether the drawing tools stand in this bar (otherwise they float over the page).
+  final bool toolsInBar;
 
   /// The width kept empty at the top centre of the screen. iPadOS keeps that strip for its
   /// own multitasking control and cancels every second quick tap there (measured on iPad
@@ -1082,22 +1150,8 @@ class _Toolbar extends StatelessWidget {
       _IconButton(icon: CupertinoIcons.arrow_uturn_right, label: 'Redo', onPressed: c.canRedo ? c.redo : null),
     ]);
 
-    Widget tool(Tool t, {required Widget glyph, required String label}) => CompositedTransformTarget(
-          link: links[t]!,
-          child: _IconButton(glyph: glyph, label: label, selected: c.tool == t, onPressed: () => c.tapTool(t)),
-        );
-
-    final tools = Row(mainAxisSize: MainAxisSize.min, children: [
-      tool(Tool.pen,
-          glyph: ToolGlyph.pen(ink: strokeColor(c.penHex)),
-          label: 'Pen, ${c.penColorName}, ${Tokens.sizeNames[c.penSize]}'),
-      tool(Tool.highlighter,
-          glyph: ToolGlyph.highlighter(ink: strokeColor(c.highlightHex)),
-          label: 'Highlighter, ${c.highlightColorName}, ${Tokens.sizeNames[c.highlightSize]}'),
-      tool(Tool.eraser, glyph: const ToolGlyph.eraser(), label: 'Eraser'),
-      tool(Tool.lasso, glyph: const ToolGlyph.lasso(), label: 'Lasso'),
-      tool(Tool.text, glyph: const ToolGlyph.text(), label: 'Text'),
-    ]);
+    final tools =
+        toolsInBar ? Row(mainAxisSize: MainAxisSize.min, children: _toolButtons(c, links)) : const SizedBox.shrink();
 
     final mark = _MarkButton(active: tutorActive, onPressed: tutorActive ? onStop : onMark);
     final more = _IconButton(icon: CupertinoIcons.ellipsis_circle, label: 'More', onPressed: onMore);
@@ -1456,6 +1510,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   Offset _textFrom = Offset.zero, _textMoveBy = Offset.zero; // page units
   bool _textDragged = false;
   int? _textTouch; // a finger that may be a tap to place a note
+  bool _closingNote = false; // this touch landed while a note was open
   Offset _textTouchAt = Offset.zero;
 
   /// The editor's area on screen (local), so touches inside it go to the text field.
@@ -1500,12 +1555,15 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     await _textTap(p, hit: moved);
   }
 
-  /// A tap with the text tool: edit the note under it, or start a new one there.
+  /// A tap with the text tool: edit the note under it, or start a new one there. While a
+  /// note is open, a tap away from it only closes it (and the keyboard), as in Notes.
   Future<void> _textTap(Offset p, {TextBox? hit}) async {
     hit ??= TextBoxes.hit(c.text.boxes, p);
     if (hit != null && hit.id == _editing?.id) return;
+    final wasEditing = _editing != null || _closingNote;
+    _closingNote = false;
     await _commitTyping();
-    if (!mounted) return;
+    if (!mounted || (wasEditing && hit == null)) return;
     final fresh = hit == null;
     var box = hit ??
         TextBox(
@@ -1525,7 +1583,11 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       _editing = box;
       _typing.text = box.text;
     });
+    // Once the field is on screen, so it takes focus and the keyboard comes up.
     _typingFocus.requestFocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _editing?.id == box.id && !_typingFocus.hasFocus) _typingFocus.requestFocus();
+    });
   }
 
   /// Saves the note being typed (an emptied note is removed) and stops editing.
@@ -1984,6 +2046,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     }
     if (e.pointer == _dismissing) return;
     if (_editorRect(t)?.contains(e.localPosition) ?? false) return; // the text field's own touch
+    // A touch away from an open note closes it; the field may lose focus before the lift.
+    _closingNote = c.tool == Tool.text && _editing != null;
     if (c.tool == Tool.text && e.kind == PointerDeviceKind.touch && _pointer == null) {
       _textTouch = e.pointer; // a finger tap places a note; a drag still scrolls
       _textTouchAt = e.localPosition;
@@ -2496,6 +2560,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         padding: EdgeInsets.zero,
         maxLines: null,
         keyboardType: TextInputType.multiline,
+        // A Pencil tap opens the keyboard: with Scribble on, iPadOS would show only its
+        // handwriting palette for a field the Pencil focused.
+        stylusHandwritingEnabled: false,
         placeholder: 'Type here',
         decoration: BoxDecoration(
           border: Border.all(color: blue.withAlpha(110)),
@@ -2658,7 +2725,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
               if (widget.embedded == null)
                 Positioned(
                   top: Tokens.gap,
-                  right: Tokens.gap,
+                  left: Tokens.gap,
                   child: _ZoomBadge(
                     zoom: _view.zoom,
                     pinching: _pinching,
@@ -2760,6 +2827,156 @@ class _ZoomBadgeState extends State<_ZoomBadge> {
               ),
       ),
     );
+  }
+}
+
+/// The five drawing tool buttons, each a target its options popover can follow.
+List<Widget> _toolButtons(NotebookController c, Map<Tool, LayerLink> links) {
+  Widget tool(Tool t, {required Widget glyph, required String label}) => CompositedTransformTarget(
+        link: links[t]!,
+        child: _IconButton(glyph: glyph, label: label, selected: c.tool == t, onPressed: () => c.tapTool(t)),
+      );
+  return [
+    tool(Tool.pen,
+        glyph: ToolGlyph.pen(ink: strokeColor(c.penHex)),
+        label: 'Pen, ${c.penColorName}, ${Tokens.sizeNames[c.penSize]}'),
+    tool(Tool.highlighter,
+        glyph: ToolGlyph.highlighter(ink: strokeColor(c.highlightHex)),
+        label: 'Highlighter, ${c.highlightColorName}, ${Tokens.sizeNames[c.highlightSize]}'),
+    tool(Tool.eraser, glyph: const ToolGlyph.eraser(), label: 'Eraser'),
+    tool(Tool.lasso, glyph: const ToolGlyph.lasso(), label: 'Lasso'),
+    tool(Tool.text, glyph: const ToolGlyph.text(), label: 'Text'),
+  ];
+}
+
+/// The drawing tools floating over the page at [place]: a row in a corner, or a column down
+/// a side. Drag its handle and let go near another corner or side to move it there; let go
+/// near the top left and the tools go back into the top bar.
+class _ToolPalette extends StatefulWidget {
+  const _ToolPalette({
+    required this.controller,
+    required this.links,
+    required this.place,
+    required this.onPlace,
+    this.liftAbove = false,
+  });
+
+  final NotebookController controller;
+  final Map<Tool, LayerLink> links;
+  final ToolPlace place;
+  final ValueChanged<ToolPlace> onPlace;
+
+  /// Whether the page buttons sit at the bottom centre, so bottom corners rise above them
+  /// when the screen is too narrow for both.
+  final bool liftAbove;
+
+  @override
+  State<_ToolPalette> createState() => _ToolPaletteState();
+}
+
+class _ToolPaletteState extends State<_ToolPalette> {
+  Offset? _dragAt; // the palette's top left while it is dragged
+  Offset _grab = Offset.zero; // where on the palette the finger holds it
+  final GlobalKey _box = GlobalKey();
+
+  // The palette's size: a handle and five 44-point buttons, inside 4 points of padding.
+  static const double _thick = Tokens.minTarget + 8, _long = 28 + 5 * Tokens.minTarget + 8;
+
+  /// Where the palette sits for [p] in an area of [size], given its own [box] size.
+  Offset _origin(ToolPlace p, Size size, Size box) {
+    const g = Tokens.gap;
+    final lift = widget.liftAbove && size.width < 2 * box.width + 360 ? 60.0 : 0.0;
+    return switch (p) {
+      ToolPlace.topLeft => const Offset(g, g),
+      ToolPlace.topRight => Offset(size.width - box.width - g, g),
+      ToolPlace.left => Offset(g, (size.height - box.height) / 2),
+      ToolPlace.right => Offset(size.width - box.width - g, (size.height - box.height) / 2),
+      ToolPlace.bottomLeft => Offset(g, size.height - box.height - g - lift),
+      ToolPlace.bottomRight => Offset(size.width - box.width - g, size.height - box.height - g - lift),
+    };
+  }
+
+  /// The place whose spot is nearest [centre]: the top and bottom thirds pick a corner, the
+  /// middle third a side.
+  static ToolPlace nearest(Offset centre, Size size) {
+    final left = centre.dx < size.width / 2;
+    if (centre.dy < size.height / 3) return left ? ToolPlace.topLeft : ToolPlace.topRight;
+    if (centre.dy > size.height * 2 / 3) return left ? ToolPlace.bottomLeft : ToolPlace.bottomRight;
+    return left ? ToolPlace.left : ToolPlace.right;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final vertical = _dragAt == null && widget.place.vertical;
+    final label = CupertinoColors.tertiaryLabel.resolveFrom(context);
+    final handle = Semantics(
+      label: 'Move Tools',
+      hint: 'Drag to a corner or side of the page',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanStart: (d) {
+          final box = _box.currentContext?.findRenderObject() as RenderBox?;
+          if (box == null) return;
+          final parent = context.findRenderObject() as RenderBox;
+          final at = parent.globalToLocal(box.localToGlobal(Offset.zero));
+          setState(() {
+            _grab = parent.globalToLocal(d.globalPosition) - at;
+            _dragAt = at;
+          });
+        },
+        onPanUpdate: (d) {
+          final parent = context.findRenderObject() as RenderBox;
+          setState(() => _dragAt = parent.globalToLocal(d.globalPosition) - _grab);
+        },
+        onPanEnd: (_) => _drop(),
+        onPanCancel: _drop,
+        child: SizedBox(
+          width: vertical ? Tokens.minTarget : 28,
+          height: vertical ? 28 : Tokens.minTarget,
+          child: Center(
+            child: Container(
+              width: vertical ? 22 : 5,
+              height: vertical ? 5 : 22,
+              decoration: BoxDecoration(color: label, borderRadius: BorderRadius.circular(3)),
+            ),
+          ),
+        ),
+      ),
+    );
+    final buttons = _toolButtons(c, widget.links);
+    final palette = Container(
+      key: _box,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: const [BoxShadow(color: Color(0x2A000000), blurRadius: 16, offset: Offset(0, 4))],
+      ),
+      child: vertical
+          ? Column(mainAxisSize: MainAxisSize.min, children: [handle, ...buttons])
+          : Row(mainAxisSize: MainAxisSize.min, children: [handle, ...buttons]),
+    );
+    return LayoutBuilder(builder: (context, box) {
+      final size = Size(box.maxWidth, box.maxHeight);
+      final mine = vertical ? const Size(_thick, _long) : const Size(_long, _thick);
+      final at = _dragAt ?? _origin(widget.place, size, mine);
+      return Stack(children: [
+        Positioned(left: at.dx, top: at.dy, child: palette),
+      ]);
+    });
+  }
+
+  void _drop() {
+    final at = _dragAt;
+    if (at == null) return;
+    final parent = context.findRenderObject() as RenderBox?;
+    final mine = (_box.currentContext?.findRenderObject() as RenderBox?)?.size ?? Size.zero;
+    setState(() => _dragAt = null);
+    if (parent == null) return;
+    final next = nearest(at + mine.center(Offset.zero), parent.size);
+    HapticFeedback.selectionClick();
+    widget.onPlace(next);
   }
 }
 
