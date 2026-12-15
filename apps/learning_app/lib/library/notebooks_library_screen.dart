@@ -9,6 +9,7 @@ import '../learning_progress/review_bank.dart';
 import '../learning_progress/review_queue.dart';
 import '../learning_progress/review_screen.dart';
 import '../notebook/page_painters.dart';
+import 'handwriting_search.dart';
 import 'notebook_library.dart';
 
 /// Apple Notes / Goodnotes-inspired Library screen for browsing, creating,
@@ -21,10 +22,18 @@ class NotebooksLibraryScreen extends StatefulWidget {
     this.reviewQueue,
     this.reviewBank,
     this.onStartReview,
+    this.onOpenSearchHit,
+    this.handwritingSearch,
   });
 
   final NotebookLibraryStore store;
   final void Function(NotebookMeta notebook) onOpenNotebook;
+
+  /// Opens a notebook at the page where a search found the words, marked.
+  final void Function(SearchHit hit)? onOpenSearchHit;
+
+  /// Searches handwriting; one for [store] by default.
+  final HandwritingSearch? handwritingSearch;
   final ReviewQueueController? reviewQueue;
   final ReviewBank? reviewBank;
   final void Function(String equation, String prompt)? onStartReview;
@@ -37,6 +46,37 @@ class _NotebooksLibraryScreenState extends State<NotebooksLibraryScreen> {
   final TextEditingController _search = TextEditingController();
   String _query = '';
 
+  // Words in the student's writing: read after a short pause in typing; a newer query
+  // stops an older search.
+  late final HandwritingSearch _writing = widget.handwritingSearch ?? HandwritingSearch(widget.store);
+  List<SearchHit> _hits = const [];
+  bool _searching = false;
+  int _generation = 0;
+  Timer? _debounce;
+
+  void _queryChanged(String v) {
+    setState(() => _query = v);
+    _debounce?.cancel();
+    final gen = ++_generation;
+    if (v.trim().length < 2) {
+      setState(() {
+        _hits = const [];
+        _searching = false;
+      });
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 350), () async {
+      if (!mounted || gen != _generation) return;
+      setState(() => _searching = true);
+      final hits = await _writing.search(v, cancelled: () => gen != _generation);
+      if (!mounted || gen != _generation) return;
+      setState(() {
+        _hits = hits;
+        _searching = false;
+      });
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -48,6 +88,7 @@ class _NotebooksLibraryScreenState extends State<NotebooksLibraryScreen> {
   void dispose() {
     widget.store.removeListener(_changed);
     widget.reviewQueue?.removeListener(_changed);
+    _debounce?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -256,6 +297,7 @@ class _NotebooksLibraryScreenState extends State<NotebooksLibraryScreen> {
               if (nb.title.toLowerCase().contains(q)) nb
           ];
     final dueCount = widget.reviewQueue?.due.length ?? 0;
+    final secondary = CupertinoColors.secondaryLabel.resolveFrom(context);
 
     return CupertinoPageScaffold(
       backgroundColor: Tokens.canvasBackdrop.resolveFrom(context),
@@ -335,38 +377,72 @@ class _NotebooksLibraryScreenState extends State<NotebooksLibraryScreen> {
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                   child: CupertinoSearchTextField(
                     controller: _search,
-                    placeholder: 'Search notebooks',
-                    onChanged: (v) => setState(() => _query = v),
+                    placeholder: 'Search notebooks and writing',
+                    onChanged: _queryChanged,
                   ),
                 ),
                 Expanded(
-                  child: filtered.isEmpty
-                      ? Center(
-                          child: Text(
-                            'No matching notebooks',
-                            style: TextStyle(color: CupertinoColors.secondaryLabel.resolveFrom(context)),
-                          ),
-                        )
-                      : GridView.builder(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                  child: CustomScrollView(slivers: [
+                    if (filtered.isNotEmpty)
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                        sliver: SliverGrid(
                           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: cols,
                             crossAxisSpacing: 16,
                             mainAxisSpacing: 16,
                             childAspectRatio: 0.78,
                           ),
-                          itemCount: filtered.length,
-                          itemBuilder: (context, index) {
-                            final nb = filtered[index];
-                            return _NotebookCard(
-                              notebook: nb,
-                              subtitle: '${nb.pageIds.length} ${nb.pageIds.length == 1 ? 'page' : 'pages'} · '
-                                  '${_relativeTime(nb.updatedAt)}',
-                              onTap: () => widget.onOpenNotebook(nb),
-                              onMore: () => unawaited(_showNotebookMenu(nb)),
-                            );
-                          },
+                          delegate: SliverChildBuilderDelegate(
+                            childCount: filtered.length,
+                            (context, index) {
+                              final nb = filtered[index];
+                              return _NotebookCard(
+                                notebook: nb,
+                                subtitle: '${nb.pageIds.length} ${nb.pageIds.length == 1 ? 'page' : 'pages'} · '
+                                    '${_relativeTime(nb.updatedAt)}',
+                                onTap: () => widget.onOpenNotebook(nb),
+                                onMore: () => unawaited(_showNotebookMenu(nb)),
+                              );
+                            },
+                          ),
                         ),
+                      ),
+                    if (q.length >= 2) ...[
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+                          child: Row(children: [
+                            Text(
+                              'In Your Writing',
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: secondary),
+                            ),
+                            const SizedBox(width: 8),
+                            if (_searching) const CupertinoActivityIndicator(radius: 8),
+                          ]),
+                        ),
+                      ),
+                      if (!_searching && _hits.isEmpty)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                            child: Text('No pages with these words', style: TextStyle(color: secondary)),
+                          ),
+                        ),
+                      SliverList.builder(
+                        itemCount: _hits.length,
+                        itemBuilder: (context, i) => _SearchHitRow(
+                          hit: _hits[i],
+                          onTap: () => widget.onOpenSearchHit?.call(_hits[i]),
+                        ),
+                      ),
+                      const SliverToBoxAdapter(child: SizedBox(height: 24)),
+                    ] else if (filtered.isEmpty)
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Center(child: Text('No matching notebooks', style: TextStyle(color: secondary))),
+                      ),
+                  ]),
                 ),
               ],
             );
@@ -375,6 +451,52 @@ class _NotebooksLibraryScreenState extends State<NotebooksLibraryScreen> {
       ),
     );
   }
+}
+
+/// One place a search found the words: the notebook and page, and the line itself.
+class _SearchHitRow extends StatelessWidget {
+  const _SearchHitRow({required this.hit, required this.onTap});
+  final SearchHit hit;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        label: '${hit.notebook.title}, page ${hit.pageIndex + 1}: ${hit.text}',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            constraints: const BoxConstraints(minHeight: Tokens.minTarget),
+            decoration: BoxDecoration(
+              color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: ExcludeSemantics(
+              child: Row(children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(
+                      hit.text,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 17, color: CupertinoColors.label.resolveFrom(context)),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${hit.notebook.title} · Page ${hit.pageIndex + 1}',
+                      style: TextStyle(fontSize: 13, color: CupertinoColors.secondaryLabel.resolveFrom(context)),
+                    ),
+                  ]),
+                ),
+                Icon(CupertinoIcons.chevron_right, size: 16, color: CupertinoColors.tertiaryLabel.resolveFrom(context)),
+              ]),
+            ),
+          ),
+        ),
+      );
 }
 
 class _NotebookCard extends StatelessWidget {

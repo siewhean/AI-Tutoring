@@ -552,3 +552,29 @@ class GuidePainter extends CustomPainter {
   @override
   bool shouldRepaint(GuidePainter old) => old.guides != guides || old.color != color || old.zoom != zoom;
 }
+
+/// A box outlined on the page, in page units, lightly filled: the zoom writing box, or
+/// where a search found the words.
+class PageBoxPainter extends CustomPainter {
+  PageBoxPainter(this.box, this.color, {this.fill = 18});
+  final Rect box;
+  final Color color;
+  final int fill;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = PageTransform.fit(size);
+    final r = Rect.fromPoints(t.toScreen(box.left, box.top), t.toScreen(box.right, box.bottom));
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(r, const Radius.circular(4)),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = color,
+    );
+    canvas.drawRect(r, Paint()..color = color.withAlpha(fill));
+  }
+
+  @override
+  bool shouldRepaint(PageBoxPainter old) => old.box != box || old.color != color || old.fill != fill;
+}

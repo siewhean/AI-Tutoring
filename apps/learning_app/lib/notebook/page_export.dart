@@ -25,7 +25,8 @@ abstract final class PageExport {
   static const double pdfWidth = 595.28;
 
   /// [c]'s page as a picture, [scale] pixels per page unit.
-  static Future<ui.Image> render(NotebookController c, {double scale = scale}) {
+  /// [withText] false leaves typed notes out (search reads those as text, not as a picture).
+  static Future<ui.Image> render(NotebookController c, {double scale = scale, bool withText = true}) {
     final size = Size(Tokens.pageWidth * scale, Tokens.pageHeight * scale);
     final rec = ui.PictureRecorder();
     final canvas = Canvas(rec);
@@ -45,7 +46,7 @@ abstract final class PageExport {
       photoImage: c.photos.image,
     ).paint(canvas, size);
     final t = PageTransform.fit(size);
-    for (final b in c.text.boxes) {
+    for (final b in withText ? c.text.boxes : c.text.boxes.take(0)) {
       final tp = TextPainter(
           text: TextSpan(text: b.text, style: TextBoxes.style(b, t.scale)), textDirection: TextDirection.ltr)
         ..layout(maxWidth: b.width * t.scale);

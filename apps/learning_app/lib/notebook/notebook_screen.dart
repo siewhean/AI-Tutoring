@@ -71,7 +71,9 @@ class NotebookScreen extends StatefulWidget {
   })  : _controller = controller,
         document = null,
         tutorForPage = null,
-        conversationLog = null;
+        conversationLog = null,
+        initialPage = null,
+        initialFound = null;
 
   const NotebookScreen.document({
     super.key,
@@ -84,6 +86,8 @@ class NotebookScreen extends StatefulWidget {
     this.pdfImporter,
     this.photoPicker,
     this.pdfOutput = const SystemPdfOutput(),
+    this.initialPage,
+    this.initialFound,
   })  : _controller = null,
         tutor = null,
         pages = null;
@@ -109,6 +113,11 @@ class NotebookScreen extends StatefulWidget {
 
   /// Where an exported PDF goes: the share sheet or the print dialog.
   final PdfOutput pdfOutput;
+
+  /// Opens the notebook at this page (0-based), with [initialFound] (page units) marked: where
+  /// a search found the words.
+  final int? initialPage;
+  final Rect? initialFound;
 
   @override
   State<NotebookScreen> createState() => _NotebookScreenState();
@@ -136,6 +145,15 @@ class _NotebookScreenState extends State<NotebookScreen> {
     widget.document?.addListener(_docChanged);
     _attachTutor(tutor);
     BakeoffProbe.instance.start();
+    final doc = widget.document, page = widget.initialPage;
+    if (doc != null && page != null && page < doc.pageCount) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final found = widget.initialFound;
+        _docCanvasController.scrollToPage(page, y: found?.top);
+        if (found != null) doc.pages[page].showFound(found);
+      });
+    }
   }
 
   @override
@@ -1919,6 +1937,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   }
 
   void _down(PointerDownEvent e, PageTransform t) {
+    if (c.found != null) c.showFound(null); // the search mark goes with the next touch
     if (e.pointer == _stripGrab) {
       _stripGrabFrom = c.stripAt - t.toPage(e.localPosition);
       return;
@@ -2518,7 +2537,13 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                   if (_stripHere)
                     IgnorePointer(
                         child: CustomPaint(
-                            painter: ZoomBoxPainter(c.stripRect, CupertinoColors.systemBlue.resolveFrom(context)))),
+                            painter: PageBoxPainter(c.stripRect, CupertinoColors.systemBlue.resolveFrom(context)))),
+                  if (c.found != null)
+                    IgnorePointer(
+                        child: CustomPaint(
+                            painter: PageBoxPainter(
+                                c.found!.inflate(4), CupertinoColors.systemOrange.resolveFrom(context),
+                                fill: 50))),
                   if (c.tool == Tool.eraser)
                     IgnorePointer(
                         child: CustomPaint(

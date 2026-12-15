@@ -27,7 +27,7 @@ void main() {
 
     test('at the right edge of the page the box drops to the next line at the margin', () {
       final edge = Offset(Tokens.pageWidth - size.width, 96);
-      final next = ZoomStrip.afterStroke(edge, size, Rect.fromLTRB(600, 100, Tokens.pageWidth - 10, 150));
+      final next = ZoomStrip.afterStroke(edge, size, const Rect.fromLTRB(600, 100, Tokens.pageWidth - 10, 150));
       expect(next.dx, ZoomStrip.margin);
       expect(next.dy, 96 + ZoomStrip.lineStep(size));
       expect(ZoomStrip.lineStep(size) % Tokens.ruleSpacing, 0, reason: 'whole ruled lines');
@@ -37,7 +37,7 @@ void main() {
       expect(ZoomStrip.step(const Offset(10, 10), size, -1), const Offset(0, 10));
       expect(ZoomStrip.clampAt(const Offset(2000, 2000), size),
           Offset(Tokens.pageWidth - size.width, Tokens.pageHeight - size.height));
-      expect(ZoomStrip.newLine(Offset(100, Tokens.pageHeight - 60), size).dy, Tokens.pageHeight - size.height);
+      expect(ZoomStrip.newLine(const Offset(100, Tokens.pageHeight - 60), size).dy, Tokens.pageHeight - size.height);
     });
   });
 

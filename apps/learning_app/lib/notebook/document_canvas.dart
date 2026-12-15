@@ -4,7 +4,8 @@ part of 'notebook_screen.dart';
 class DocumentCanvasController {
   _DocumentCanvasState? _state;
 
-  void scrollToPage(int index) => _state?.scrollToPage(index);
+  /// Shows page [index]; with [y] (page units), that part of it a third of the way down.
+  void scrollToPage(int index, {double? y}) => _state?.scrollToPage(index, y: y);
 
   /// The part of page [index] that is on screen, in page units (may reach past the page).
   Rect? visiblePageRect(int index) => _state?.visiblePageRect(index);
@@ -137,12 +138,13 @@ class _DocumentCanvasState extends State<DocumentCanvas> with SingleTickerProvid
     return Rect.fromPoints(toPage(Offset.zero), toPage(Offset(_viewSize.width, _viewSize.height)));
   }
 
-  void scrollToPage(int index) {
+  void scrollToPage(int index, {double? y}) {
     if (doc.pageCount == 0) return;
     _stopFling();
     final clamped = index.clamp(0, doc.pageCount - 1);
     doc.setActivePage(clamped);
-    final pageTop = _fittedBase.offset.dy + clamped * _pitch;
+    var pageTop = _fittedBase.offset.dy + clamped * _pitch;
+    if (y != null) pageTop += y * _fittedBase.scale - _viewSize.height / (3 * _view.zoom);
     final next =
         PageZoom(_view.zoom, Offset(_view.pan.dx, -pageTop * _view.zoom + 8)).clamped(_viewSize, _totalFittedBounds);
     setState(() => _view = next);

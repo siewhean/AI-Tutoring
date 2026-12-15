@@ -54,8 +54,10 @@ class _AppRootState extends State<_AppRoot> {
     NotebookLibraryStore store,
     NotebookMeta meta,
     ReviewQueueController? queue,
-    ReviewBank? bank,
-  ) {
+    ReviewBank? bank, {
+    int? page,
+    Rect? found,
+  }) {
     Navigator.of(context).push(CupertinoPageRoute<void>(
       builder: (_) => _NotebookWorkspaceRoute(
         docs: docs,
@@ -63,6 +65,8 @@ class _AppRootState extends State<_AppRoot> {
         meta: meta,
         reviewQueue: queue,
         reviewBank: bank,
+        initialPage: page,
+        initialFound: found,
       ),
     ));
   }
@@ -91,6 +95,8 @@ class _AppRootState extends State<_AppRoot> {
           reviewQueue: queue,
           reviewBank: bank,
           onOpenNotebook: (nb) => _openNotebook(context, docs, store, nb, queue, bank),
+          onOpenSearchHit: (hit) =>
+              _openNotebook(context, docs, store, hit.notebook, queue, bank, page: hit.pageIndex, found: hit.box),
           onStartReview: (eq, prompt) {
             final target = store.notebooks.first;
             Navigator.of(context).push(CupertinoPageRoute<void>(
@@ -118,6 +124,8 @@ class _NotebookWorkspaceRoute extends StatefulWidget {
     this.reviewQueue,
     this.reviewBank,
     this.initialReview,
+    this.initialPage,
+    this.initialFound,
   });
 
   final Directory docs;
@@ -126,6 +134,8 @@ class _NotebookWorkspaceRoute extends StatefulWidget {
   final ReviewQueueController? reviewQueue;
   final ReviewBank? reviewBank;
   final ({String equation, String prompt})? initialReview;
+  final int? initialPage;
+  final Rect? initialFound;
 
   @override
   State<_NotebookWorkspaceRoute> createState() => _NotebookWorkspaceRouteState();
@@ -268,6 +278,8 @@ class _NotebookWorkspaceRouteState extends State<_NotebookWorkspaceRoute> {
       conversationLog: _conversation,
       reviewQueue: widget.reviewQueue,
       reviewBank: widget.reviewBank,
+      initialPage: widget.initialPage,
+      initialFound: widget.initialFound,
     );
   }
 }

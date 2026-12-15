@@ -620,6 +620,15 @@ class NotebookController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Where a search found the words on this page (page units), marked until the next touch.
+  Rect? found;
+
+  void showFound(Rect? box) {
+    if (found == box) return;
+    found = box;
+    notifyListeners();
+  }
+
   /// Zoom writing: whether the magnified pane is open (the same on every page), and where
   /// its box sits on this page (page units). The pane sets the box's size from its own.
   bool stripOpen = false;

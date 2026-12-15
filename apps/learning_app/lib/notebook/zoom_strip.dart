@@ -300,27 +300,3 @@ class _AdvanceMark extends CustomPainter {
   @override
   bool shouldRepaint(_AdvanceMark old) => old.color != color;
 }
-
-/// The box's outline on the page, in page units.
-class ZoomBoxPainter extends CustomPainter {
-  ZoomBoxPainter(this.box, this.color);
-  final Rect box;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final t = PageTransform.fit(size);
-    final r = Rect.fromPoints(t.toScreen(box.left, box.top), t.toScreen(box.right, box.bottom));
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(r, const Radius.circular(4)),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2
-        ..color = color,
-    );
-    canvas.drawRect(r, Paint()..color = color.withAlpha(18));
-  }
-
-  @override
-  bool shouldRepaint(ZoomBoxPainter old) => old.box != box || old.color != color;
-}
