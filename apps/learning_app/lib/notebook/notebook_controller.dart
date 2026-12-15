@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'dart:math';
-import 'dart:ui' show Offset, Rect;
+import 'dart:ui' show Offset, Rect, Size;
 import 'dart:ui' as ui show Codec, FrameInfo, Image, ImageByteFormat, instantiateImageCodec;
 
 import 'package:flutter/foundation.dart';
@@ -17,6 +17,7 @@ import 'paper.dart';
 import 'photos.dart';
 import 'text_boxes.dart';
 import 'text_layer.dart';
+import 'zoom_strip.dart';
 import 'pencil_input.dart';
 
 /// Pen, eraser and lasso. The lasso picks ink to move, resize, delete, duplicate, recolour,
@@ -619,6 +620,38 @@ class NotebookController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Zoom writing: whether the magnified pane is open (the same on every page), and where
+  /// its box sits on this page (page units). The pane sets the box's size from its own.
+  bool stripOpen = false;
+  Offset stripAt = const Offset(ZoomStrip.margin, 96);
+  Size stripSize = const Size(400, 80);
+  Rect get stripRect => stripAt & stripSize;
+
+  /// Opens or closes the pane; [at] puts the box there (top-left, page units) on opening.
+  void setStripOpen(bool open, {Offset? at}) {
+    if (open && at != null) stripAt = ZoomStrip.clampAt(at, stripSize);
+    if (stripOpen == open && at == null) return;
+    stripOpen = open;
+    notifyListeners();
+  }
+
+  void moveStripTo(Offset at) {
+    final next = ZoomStrip.clampAt(at, stripSize);
+    if (next == stripAt) return;
+    stripAt = next;
+    notifyListeners();
+  }
+
+  void setStripSize(Size size) {
+    if (size == stripSize) return;
+    stripSize = size;
+    stripAt = ZoomStrip.clampAt(stripAt, size);
+    notifyListeners();
+  }
+
+  void stepStrip(int direction) => moveStripTo(ZoomStrip.step(stripAt, stripSize, direction));
+  void stripNewLine() => moveStripTo(ZoomStrip.newLine(stripAt, stripSize));
+
   /// Copies active tool & brush preferences from [other] without altering page ink.
   void copyToolSettingsFrom(NotebookController other) {
     tool = other.tool;
@@ -640,6 +673,8 @@ class NotebookController extends ChangeNotifier {
     eraseHighlightOnly = other.eraseHighlightOnly;
     showLines = other.showLines;
     showTutorInk = other.showTutorInk;
+    stripOpen = other.stripOpen;
+    stripSize = other.stripSize;
     notifyListeners();
   }
 

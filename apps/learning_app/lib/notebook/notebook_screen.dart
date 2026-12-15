@@ -46,6 +46,7 @@ import 'shape_snap.dart';
 import 'text_boxes.dart';
 import 'text_layer.dart';
 import 'tool_glyphs.dart';
+import 'zoom_strip.dart';
 import 'tutor_caption.dart';
 
 import 'tool_options_popover.dart';
@@ -446,6 +447,19 @@ class _NotebookScreenState extends State<NotebookScreen> {
     }
   }
 
+  /// Opens the zoom writing pane with its box near the top of what is on screen, or closes it.
+  void _toggleZoomWriting() {
+    c.closeOptions();
+    if (c.stripOpen) {
+      c.setStripOpen(false);
+      return;
+    }
+    final doc = widget.document;
+    final area = doc == null ? null : _docCanvasController.visiblePageRect(doc.pages.indexOf(c));
+    final top = area == null ? 96.0 : area.top + 48;
+    c.setStripOpen(true, at: Offset(ZoomStrip.margin, top));
+  }
+
   /// Pastes what was copied in the middle of what is on screen of the page in use.
   Future<void> _pasteInView() async {
     c.closeOptions();
@@ -644,6 +658,13 @@ class _NotebookScreenState extends State<NotebookScreen> {
             },
             child: const Text('Print'),
           ),
+          CupertinoActionSheetAction(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _toggleZoomWriting();
+            },
+            child: Text(c.stripOpen ? 'Hide Zoom Writing' : 'Zoom Writing'),
+          ),
           if (c.canPaste)
             CupertinoActionSheetAction(
               onPressed: () {
@@ -799,7 +820,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
           )
         : widget.pages;
 
-    final notesCanvas = Stack(children: [
+    final pageStack = Stack(children: [
       Positioned.fill(
         child: doc != null
             ? DocumentCanvas(
@@ -832,6 +853,10 @@ class _NotebookScreenState extends State<NotebookScreen> {
             child: ToolOptions(controller: c),
           ),
         ),
+    ]);
+    final notesCanvas = Column(children: [
+      Expanded(child: pageStack),
+      if (c.stripOpen) ZoomStripPane(controller: c),
     ]);
 
     final conversationPanel = ConversationPanel(
@@ -1851,7 +1876,53 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   Timer? _pasteTimer;
   Offset _pasteFrom = Offset.zero;
 
+  /// The zoom writing box shows on the page in use only.
+  bool get _stripHere => c.stripOpen && (widget.embedded == null || identical(widget.embedded!.optionsOwner, c));
+
+  /// The touch dragging the zoom writing box by its handle, and where on the box it took hold.
+  int? _stripGrab;
+  Offset? _stripGrabFrom;
+
+  Positioned _stripHandle(PageTransform t) {
+    // On the box's left edge, halfway down, so it stays in view even at the top of the page.
+    final edge = t.toScreen(c.stripAt.dx, c.stripAt.dy + c.stripSize.height / 2);
+    return Positioned(
+      left: edge.dx - Tokens.minTarget / 2,
+      top: edge.dy - Tokens.minTarget / 2,
+      child: Listener(
+        onPointerDown: (e) {
+          _stripGrab = e.pointer;
+          _stripGrabFrom = null;
+          widget.embedded?.claim(e.pointer);
+        },
+        child: Semantics(
+          container: true,
+          label: 'Zoom writing box',
+          hint: 'Drag to move',
+          child: Container(
+            width: Tokens.minTarget,
+            height: Tokens.minTarget,
+            alignment: Alignment.center,
+            child: Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: CupertinoColors.systemBlue.resolveFrom(context),
+              ),
+              child: const Icon(CupertinoIcons.move, size: 18, color: Color(0xFFFFFFFF)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _down(PointerDownEvent e, PageTransform t) {
+    if (e.pointer == _stripGrab) {
+      _stripGrabFrom = c.stripAt - t.toPage(e.localPosition);
+      return;
+    }
     if (_barTouches.contains(e.pointer)) return;
     if (_pasteAt != null && _pointer == null) {
       setState(() => _pasteAt = null);
@@ -1927,6 +1998,11 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   }
 
   void _move(PointerMoveEvent e, PageTransform t) {
+    if (e.pointer == _stripGrab) {
+      final from = _stripGrabFrom;
+      if (from != null) c.moveStripTo(t.toPage(e.localPosition) + from);
+      return;
+    }
     if (e.pointer == _dismissing || _barTouches.contains(e.pointer)) return;
     if (_navMove(e)) return;
     if (e.pointer != _pointer) return;
@@ -1971,6 +2047,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   }
 
   Future<void> _up(PointerEvent e) async {
+    if (e.pointer == _stripGrab) {
+      _stripGrab = _stripGrabFrom = null;
+      return;
+    }
     if (_barTouches.remove(e.pointer)) return;
     if (e.pointer == _dismissing) {
       _dismissing = null;
@@ -2052,6 +2132,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   }
 
   void _cancel(PointerCancelEvent e) {
+    if (e.pointer == _stripGrab) {
+      _stripGrab = _stripGrabFrom = null;
+      return;
+    }
     if (_barTouches.remove(e.pointer)) return;
     if (e.pointer == _dismissing) {
       _dismissing = null;
@@ -2431,6 +2515,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                       child: CustomPaint(
                           painter: GuidePainter(_guides, CupertinoColors.systemBlue.resolveFrom(context),
                               zoom: _view.zoom * (widget.embedded?.zoom ?? 1)))),
+                  if (_stripHere)
+                    IgnorePointer(
+                        child: CustomPaint(
+                            painter: ZoomBoxPainter(c.stripRect, CupertinoColors.systemBlue.resolveFrom(context)))),
                   if (c.tool == Tool.eraser)
                     IgnorePointer(
                         child: CustomPaint(
@@ -2442,6 +2530,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                 _shield(_SelectionActions.positioned(controller: c, box: box, t: t, view: size)),
               if (picked != null && _drag == _LassoDrag.none)
                 _shield(_PhotoActions.positioned(controller: c, frame: picked.frame, t: t, view: size)),
+              if (_stripHere) _stripHandle(t),
               if (_pasteAt != null && c.tool == Tool.lasso && c.canPaste)
                 _shield(_PasteBubble.positioned(
                   at: _pasteAt!.$1,
