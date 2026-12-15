@@ -300,9 +300,10 @@ class CommittedInkPainter extends CustomPainter {
 /// The frame and handles of a selected photo: round corners to resize, or, while cropping,
 /// bars on each edge.
 class PhotoSelectionPainter extends CustomPainter {
-  PhotoSelectionPainter({required this.frame, required this.cropping});
+  PhotoSelectionPainter({required this.frame, required this.cropping, this.locked = false});
   final Rect frame; // page units
   final bool cropping;
+  final bool locked; // outlined only: a locked photo has no handles
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -314,6 +315,7 @@ class PhotoSelectionPainter extends CustomPainter {
       ..strokeWidth = 1.5;
     final fill = Paint()..color = const Color(0xFFFFFFFF);
     canvas.drawRect(r, line);
+    if (locked) return;
     if (cropping) {
       const half = 14.0, thick = 5.0;
       for (final (c, across) in [
@@ -337,7 +339,8 @@ class PhotoSelectionPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(PhotoSelectionPainter old) => old.frame != frame || old.cropping != cropping;
+  bool shouldRepaint(PhotoSelectionPainter old) =>
+      old.frame != frame || old.cropping != cropping || old.locked != locked;
 }
 
 /// Only the stroke being drawn right now. Repaints on every pointer move, alone.

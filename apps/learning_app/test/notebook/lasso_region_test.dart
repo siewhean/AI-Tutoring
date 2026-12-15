@@ -131,4 +131,45 @@ void main() {
     expect(c.text.boxes.single.at.dy, closeTo(300, 0.5));
     expect(c.selection, hasLength(1), reason: 'still picked after the move');
   });
+
+  test('a locked photo stays out of the lasso loop, keeps its lock on reopen, and Undo unlocks it', () async {
+    await fill();
+    final photo = c.photos.photos.single;
+    c.selectPhoto(photo.id);
+    await c.setPhotoLocked(true);
+    expect(c.photos.photos.single.locked, isTrue);
+    expect(c.photos.photos.single.frame, photo.frame);
+
+    final again = await NotebookController.open(File('${tmp.path}/p1.jsonl'));
+    expect(again.photos.photos.single.locked, isTrue, reason: 'saved with the page');
+    await again.close();
+
+    await c.undo();
+    expect(c.photos.photos.single.locked, isFalse);
+  });
+
+  testWidgets('a loop around a locked photo takes only the ink', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1024, 1366));
+    await tester.runAsync(() async {
+      await c.commitStroke(hLine(100, 200, 150), tool: 'stylus');
+      await c.insertPhoto(await picture(100, 50), area: const Rect.fromLTWH(100, 180, 100, 50));
+      await c.setPhotoLocked(true);
+    });
+    await tester.pumpWidget(CupertinoApp(home: NotebookScreen(controller: c, title: 'Page 1')));
+    c.setTool(Tool.lasso);
+    c.clearSelection();
+    await tester.pump();
+    final area = tester.getRect(find.byType(ClipRect).last);
+    final t = PageTransform.fit(area.size);
+    Offset screen(double x, double y) => area.topLeft + t.toScreen(x, y);
+    final loop = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: 72);
+    await loop.down(screen(60, 120));
+    for (final p in const [Offset(400, 120), Offset(400, 300), Offset(60, 300), Offset(60, 121)]) {
+      await loop.moveTo(screen(p.dx, p.dy));
+    }
+    await loop.up();
+    await tester.pump();
+    expect(c.selection, hasLength(1));
+    expect(c.selectedPhotos, isEmpty, reason: 'the locked photo stays put');
+  });
 }

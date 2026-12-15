@@ -176,4 +176,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(badge(), 0);
   });
+
+  testWidgets('with Pinch to Zoom off, two fingers scroll but never zoom', (tester) async {
+    tester.view.physicalSize = const Size(1024, 768);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final doc = (await tester.runAsync(() async {
+      final store = await NotebookLibraryStore.open(tmp);
+      final d = await NotebookDocumentController.open(store, store.notebooks.first);
+      await d.activeController.prefs.setPinchZoom(false);
+      return d;
+    }))!;
+    addTearDown(() async {
+      await tester.runAsync(doc.close);
+    });
+    await tester.pumpWidget(CupertinoApp(home: NotebookScreen.document(document: doc, title: 'Notes')));
+    await tester.pump();
+    Rect pageRect() => tester.getRect(find.bySemanticsLabel(RegExp('^Notebook page')).first);
+    final before = pageRect();
+    final a = await tester.startGesture(const Offset(400, 400), pointer: 80);
+    final b = await tester.startGesture(const Offset(500, 400), pointer: 81);
+    for (var i = 1; i <= 10; i++) {
+      await a.moveTo(Offset(400 - 5.0 * i, 400));
+      await b.moveTo(Offset(500 + 5.0 * i, 400));
+      await tester.pump();
+    }
+    expect(pageRect().width, closeTo(before.width, 0.5), reason: 'spreading two fingers does not zoom');
+    await a.up();
+    await b.up();
+    await tester.pumpAndSettle();
+    expect(pageRect().width, closeTo(before.width, 0.5));
+  });
 }

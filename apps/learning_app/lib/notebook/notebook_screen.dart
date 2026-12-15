@@ -716,6 +716,15 @@ class _NotebookScreenState extends State<NotebookScreen> {
               },
             ),
             PanelSwitch(
+              icon: CupertinoIcons.zoom_in,
+              label: 'Pinch to Zoom',
+              value: page.prefs.pinchZoom,
+              onChanged: (on) async {
+                await page.prefs.setPinchZoom(on);
+                refresh(() {});
+              },
+            ),
+            PanelSwitch(
               icon: CupertinoIcons.hand_draw,
               label: 'Draw with Finger',
               value: page.fingerDraws,
@@ -1764,7 +1773,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     }
     final focal = _focal;
     final next = _pinching
-        ? PageZoom.pinch(_gestureStart, _focalStart, focal, _spanStart > 0 ? _span / _spanStart : 1)
+        ? PageZoom.pinch(
+            _gestureStart, _focalStart, focal, _spanStart > 0 && c.prefs.pinchZoom ? _span / _spanStart : 1)
         : _view.panBy(focal - _lastFocal);
     _lastFocal = focal;
     _velocity.addPosition(e.timeStamp, focal);
@@ -2238,7 +2248,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   void _lassoDown(PointerEvent e, PageTransform t) {
     final p = t.toPage(e.localPosition);
     final picked = c.selectedPhoto == null ? null : c.photos.byId(c.selectedPhoto!);
-    if (picked != null) {
+    if (picked != null && !picked.locked) {
       final grab = PhotoGeometry.handleAt(picked.frame, p, 22 * _screenPt, cropping: c.croppingPhoto);
       if (grab != PhotoHandle.none) {
         if (grab == PhotoHandle.inside) _startGuides();
@@ -2426,7 +2436,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           };
           final pics = {
             for (final ph in c.photos.photos)
-              if (Lasso.contains(loop, ph.frame.center)) ph.id
+              if (!ph.locked && Lasso.contains(loop, ph.frame.center)) ph.id
           };
           if (strokes.isEmpty && texts.isEmpty && pics.length == 1) {
             c.selectPhoto(pics.single); // one photo alone gets its own handles and Crop
@@ -2616,7 +2626,8 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                   if (picked != null)
                     IgnorePointer(
                         child: CustomPaint(
-                            painter: PhotoSelectionPainter(frame: picked.frame, cropping: c.croppingPhoto))),
+                            painter: PhotoSelectionPainter(
+                                frame: picked.frame, cropping: c.croppingPhoto, locked: picked.locked))),
                   IgnorePointer(
                       child: CustomPaint(
                           painter: GuidePainter(_guides, CupertinoColors.systemBlue.resolveFrom(context),
@@ -3047,7 +3058,7 @@ class _PhotoActions extends StatelessWidget {
   const _PhotoActions({required this.controller});
   final NotebookController controller;
 
-  static const double width = 244, height = 52;
+  static const double width = 290, height = 52;
 
   static Positioned positioned(
       {required NotebookController controller, required Rect frame, required PageTransform t, required Size view}) {
@@ -3064,6 +3075,38 @@ class _PhotoActions extends StatelessWidget {
     final c = controller;
     final label = CupertinoColors.label.resolveFrom(context);
     final blue = CupertinoColors.systemBlue.resolveFrom(context);
+    final id = c.selectedPhoto;
+    final locked = id != null && (c.photos.byId(id)?.locked ?? false);
+    Widget lock() => Semantics(
+          button: true,
+          label: locked ? 'Unlock Photo' : 'Lock Photo',
+          child: CupertinoButton(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+            onPressed: () => c.setPhotoLocked(!locked),
+            child: ExcludeSemantics(
+                child: locked
+                    ? Text('Unlock', style: TextStyle(color: blue))
+                    : Icon(CupertinoIcons.lock, color: label, size: 22)),
+          ),
+        );
+    if (locked) {
+      return Container(
+        height: height,
+        decoration: BoxDecoration(
+          color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 16, offset: Offset(0, 4))],
+        ),
+        padding: const EdgeInsets.only(left: 14, right: 4),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(CupertinoIcons.lock_fill, size: 18, color: CupertinoColors.secondaryLabel.resolveFrom(context)),
+          const SizedBox(width: 6),
+          Text('Locked', style: TextStyle(color: CupertinoColors.secondaryLabel.resolveFrom(context))),
+          lock(),
+        ]),
+      );
+    }
     return Container(
       height: height,
       decoration: BoxDecoration(
@@ -3091,6 +3134,7 @@ class _PhotoActions extends StatelessWidget {
             child: ExcludeSemantics(child: Icon(CupertinoIcons.trash, color: label, size: 22)),
           ),
         ),
+        lock(),
       ]),
     );
   }

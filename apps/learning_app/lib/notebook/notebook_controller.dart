@@ -854,6 +854,15 @@ class NotebookController extends ChangeNotifier {
     return photo;
   }
 
+  /// Locks or unlocks the picked photo. One undo step.
+  Future<void> setPhotoLocked(bool locked) async {
+    final id = selectedPhoto;
+    final photo = id == null ? null : photos.byId(id);
+    if (photo == null || photo.locked == locked) return;
+    croppingPhoto = false;
+    await putPhoto(photo.copyWith(locked: locked));
+  }
+
   Future<void> deleteSelectedPhoto() async {
     final id = selectedPhoto;
     if (id == null) return;

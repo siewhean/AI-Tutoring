@@ -228,7 +228,8 @@ class _DocumentCanvasState extends State<DocumentCanvas> with SingleTickerProvid
     }
     final focal = _focal;
     final next = _pinching
-        ? PageZoom.pinch(_gestureStart, _focalStart, focal, _spanStart > 0 ? _span / _spanStart : 1)
+        ? PageZoom.pinch(_gestureStart, _focalStart, focal,
+            _spanStart > 0 && doc.activeController.prefs.pinchZoom ? _span / _spanStart : 1)
         : _view.panBy(focal - _lastFocal);
     _lastFocal = focal;
     _velocity.addPosition(e.timeStamp, focal);

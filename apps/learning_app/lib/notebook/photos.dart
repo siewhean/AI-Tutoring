@@ -12,12 +12,16 @@ import 'item_layer.dart';
 /// saved beside the page as `<page>.photo-<id>.jpg`, so it moves and is deleted with the page.
 @immutable
 class PagePhoto {
-  const PagePhoto({required this.id, required this.frame, this.crop = full, this.ext = 'jpg'});
+  const PagePhoto({required this.id, required this.frame, this.crop = full, this.ext = 'jpg', this.locked = false});
 
   final String id;
   final Rect frame;
   final Rect crop;
   final String ext;
+
+  /// A locked photo (a worksheet, say) stays put: the lasso loop never takes it, and a tap
+  /// on it offers only Unlock.
+  final bool locked;
 
   static const Rect full = Rect.fromLTRB(0, 0, 1, 1);
 
@@ -30,14 +34,15 @@ class PagePhoto {
     return Rect.fromLTWH(frame.left - crop.left * w, frame.top - crop.top * h, w, h);
   }
 
-  PagePhoto copyWith({Rect? frame, Rect? crop}) =>
-      PagePhoto(id: id, frame: frame ?? this.frame, crop: crop ?? this.crop, ext: ext);
+  PagePhoto copyWith({Rect? frame, Rect? crop, bool? locked}) =>
+      PagePhoto(id: id, frame: frame ?? this.frame, crop: crop ?? this.crop, ext: ext, locked: locked ?? this.locked);
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'ext': ext,
         'frame': [frame.left, frame.top, frame.right, frame.bottom],
         'crop': [crop.left, crop.top, crop.right, crop.bottom],
+        if (locked) 'locked': true,
       };
 
   factory PagePhoto.fromJson(Map<String, dynamic> j) {
@@ -50,15 +55,21 @@ class PagePhoto {
         id: j['id'] as String,
         ext: j['ext'] as String? ?? 'jpg',
         frame: r(j['frame'], Rect.zero),
-        crop: r(j['crop'], full));
+        crop: r(j['crop'], full),
+        locked: j['locked'] == true);
   }
 
   @override
   bool operator ==(Object other) =>
-      other is PagePhoto && other.id == id && other.frame == frame && other.crop == crop && other.ext == ext;
+      other is PagePhoto &&
+      other.id == id &&
+      other.frame == frame &&
+      other.crop == crop &&
+      other.ext == ext &&
+      other.locked == locked;
 
   @override
-  int get hashCode => Object.hash(id, frame, crop, ext);
+  int get hashCode => Object.hash(id, frame, crop, ext, locked);
 }
 
 /// Which handle of a selected photo is under a touch.
