@@ -8,6 +8,7 @@ import 'package:universal_ink/universal_ink.dart';
 
 import '../ai_writing/ink_stage.dart';
 import '../design/tokens.dart';
+import 'custom_colours.dart';
 import 'eraser.dart';
 import 'lasso.dart';
 import 'item_layer.dart';
@@ -309,7 +310,7 @@ class NotebookController extends ChangeNotifier {
       // translucent, drawn behind the ink and never read as handwriting.
       brushVersion: highlight ? 'highlighter-1' : 'pen-2',
       width: highlight ? highlightWidth : penWidth,
-      color: highlight ? Tokens.highlightColorHex[highlightColor] : Tokens.penColorHex[penColor],
+      color: highlight ? highlightHex : penHex,
       points: clamped,
     )));
   }
@@ -488,8 +489,16 @@ class NotebookController extends ChangeNotifier {
     }
   }
 
-  /// Pen choices: a colour, one of three quick sizes, and the width the slider fine-tunes.
+  /// Saved custom colours, shared by every page and notebook (the library sets this).
+  CustomColours colours = CustomColours.memory();
+
+  /// Pen choices: a preset colour (or a custom one, which wins while set), one of three quick
+  /// sizes, and the width the slider fine-tunes.
   int penColor = 0;
+  String? penCustom;
+  String get penHex => penCustom ?? Tokens.penColorHex[penColor];
+  String get penColorName =>
+      penCustom == null ? Tokens.penColorNames[penColor] : 'Custom ${ColourField.describe(penCustom!)}';
   int penSize = 1;
   final List<double> _penWidths = [...Tokens.penWidths];
   double get penWidth => _penWidths[penSize];
@@ -505,6 +514,11 @@ class NotebookController extends ChangeNotifier {
 
   /// Highlighter choices, as for the pen. Holding still straightens the mark.
   int highlightColor = 0;
+  String? highlightCustom;
+  String get highlightHex => highlightCustom ?? Tokens.highlightColorHex[highlightColor];
+  String get highlightColorName => highlightCustom == null
+      ? Tokens.highlightColorNames[highlightColor]
+      : 'Custom ${ColourField.describe(highlightCustom!)}';
   int highlightSize = 1;
   final List<double> _highlightWidths = [...Tokens.highlightWidths];
   double get highlightWidth => _highlightWidths[highlightSize];
@@ -540,6 +554,18 @@ class NotebookController extends ChangeNotifier {
 
   void setPenColor(int i) {
     penColor = i;
+    penCustom = null;
+    notifyListeners();
+  }
+
+  /// Draws with [hex], a colour from the picker or a saved custom swatch.
+  void setPenCustom(String hex) {
+    penCustom = hex.toUpperCase();
+    notifyListeners();
+  }
+
+  void setHighlightCustom(String hex) {
+    highlightCustom = hex.toUpperCase();
     notifyListeners();
   }
 
@@ -556,6 +582,7 @@ class NotebookController extends ChangeNotifier {
 
   void setHighlightColor(int i) {
     highlightColor = i;
+    highlightCustom = null;
     notifyListeners();
   }
 
@@ -596,11 +623,14 @@ class NotebookController extends ChangeNotifier {
     tool = other.tool;
     previousTool = other.previousTool;
     fingerDraws = other.fingerDraws;
+    colours = other.colours;
     penColor = other.penColor;
+    penCustom = other.penCustom;
     penSize = other.penSize;
     _penWidths.setAll(0, other._penWidths);
     snapShapes = other.snapShapes;
     highlightColor = other.highlightColor;
+    highlightCustom = other.highlightCustom;
     highlightSize = other.highlightSize;
     _highlightWidths.setAll(0, other._highlightWidths);
     eraserMode = other.eraserMode;

@@ -31,6 +31,7 @@ class NotebookDocumentController extends ChangeNotifier {
     for (final pid in ids) {
       final c = await NotebookController.open(store.pageFile(meta.id, pid), pageId: pid);
       c.paper = meta.paperOf(pid);
+      c.colours = store.colours;
       controllers.add(c);
     }
     final doc = NotebookDocumentController._(store, meta, controllers);

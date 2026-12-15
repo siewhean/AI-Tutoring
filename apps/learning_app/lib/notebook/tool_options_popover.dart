@@ -3,22 +3,66 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../design/fluid_motion.dart';
 import '../design/glass_surface.dart';
 import '../design/tokens.dart';
+import 'colour_picker.dart';
+import 'custom_colours.dart';
 import 'eraser.dart';
 import 'notebook_controller.dart';
 import 'page_painters.dart';
 
 /// Options for the active pen, highlighter or eraser, opened by tapping it again (or by a
 /// Pencil double tap set to "Show colour palette"); it hangs just under its own button.
-/// Colours, three quick sizes (the slider fine-tunes the one in use) with a live preview,
-/// and the tool's switch. Every choice is a 44 point target named for VoiceOver.
-class ToolOptions extends StatelessWidget {
+/// Colours (presets, up to eight saved ones, and + for the colour field), three quick sizes
+/// (the slider fine-tunes the one in use) with a live preview, and the tool's switch. Every
+/// choice is a 44 point target named for VoiceOver.
+class ToolOptions extends StatefulWidget {
   const ToolOptions({super.key, required this.controller});
 
   final NotebookController controller;
 
   @override
-  Widget build(BuildContext context) {
-    final c = controller;
+  State<ToolOptions> createState() => _ToolOptionsState();
+}
+
+class _ToolOptionsState extends State<ToolOptions> {
+  /// The colour field is open (for the tool whose options these are).
+  bool _picking = false;
+
+  @override
+  void didUpdateWidget(ToolOptions old) {
+    super.didUpdateWidget(old);
+    if (old.controller != widget.controller) _picking = false;
+  }
+
+  Future<void> _confirmRemove(String hex, {required bool highlight}) async {
+    final colours = widget.controller.colours;
+    final remove = await showCupertinoDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (context) => CupertinoAlertDialog(
+        title: const Text('Remove This Colour?'),
+        content: Text('Ink already drawn in ${ColourField.describe(hex)} stays as it is.'),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (remove == true) await colours.remove(hex, highlight: highlight);
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: widget.controller.colours, builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
+    final c = widget.controller;
     final label = CupertinoColors.label.resolveFrom(context);
     final secondary = CupertinoColors.secondaryLabel.resolveFrom(context);
     final selectedRing = CupertinoColors.systemBlue.resolveFrom(context);
@@ -28,15 +72,20 @@ class ToolOptions extends StatelessWidget {
       required bool selected,
       required VoidCallback onTap,
       required Widget child,
+      VoidCallback? onLongPress,
+      String? hint,
     }) =>
         Semantics(
           button: true,
           selected: selected,
           label: name,
+          hint: hint,
+          onLongPress: onLongPress,
           child: FluidPressable(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: onTap,
+              onLongPress: onLongPress,
               child: SizedBox.square(
                 dimension: Tokens.minTarget,
                 child: Center(
@@ -160,28 +209,81 @@ class ToolOptions extends StatelessWidget {
           ),
         );
 
-    final List<Widget> rows;
-    if (c.optionsFor == Tool.pen) {
-      final activeColor = strokeColor(Tokens.penColorHex[c.penColor]);
-      rows = [
+    // Presets, then saved colours (press and hold to remove), then + for the colour field.
+    List<Widget> colourRows({required bool highlight}) {
+      final presets = highlight ? Tokens.highlightColorHex : Tokens.penColorHex;
+      final names = highlight ? Tokens.highlightColorNames : Tokens.penColorNames;
+      final custom = highlight ? c.highlightCustom : c.penCustom;
+      final preset = highlight ? c.highlightColor : c.penColor;
+      final current = highlight ? c.highlightHex : c.penHex;
+      final saved = c.colours.of(highlight: highlight);
+      void useCustom(String hex) => highlight ? c.setHighlightCustom(hex) : c.setPenCustom(hex);
+      Widget dot(String hex) => Container(
+            width: 24,
+            height: 24,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: highlight ? strokeColor(hex).withAlpha(200) : strokeColor(hex),
+              border: highlight ? Border.all(color: Tokens.glassBorder.resolveFrom(context)) : null,
+            ),
+          );
+      return [
         Wrap(
           alignment: WrapAlignment.center,
           crossAxisAlignment: WrapCrossAlignment.center,
           spacing: 2,
           children: [
-            for (var i = 0; i < Tokens.penColorHex.length; i++)
+            for (var i = 0; i < presets.length; i++)
               choice(
-                name: Tokens.penColorNames[i],
-                selected: c.penColor == i,
-                onTap: () => c.setPenColor(i),
-                child: Container(
-                  width: 24,
-                  height: 24,
-                  decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(Tokens.penColorHex[i])),
-                ),
+                name: names[i],
+                selected: custom == null && preset == i,
+                onTap: () => highlight ? c.setHighlightColor(i) : c.setPenColor(i),
+                child: dot(presets[i]),
               ),
+            for (final hex in saved)
+              choice(
+                name: 'Custom ${ColourField.describe(hex)}',
+                hint: 'Press and hold to remove',
+                selected: custom == hex,
+                onTap: () => useCustom(hex),
+                onLongPress: () => _confirmRemove(hex, highlight: highlight),
+                child: dot(hex),
+              ),
+            choice(
+              name: _picking ? 'Hide colour field' : 'New colour',
+              selected: _picking,
+              onTap: () => setState(() => _picking = !_picking),
+              child: Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: secondary, width: 1.5),
+                ),
+                child: Icon(_picking ? CupertinoIcons.chevron_up : CupertinoIcons.add, size: 14, color: label),
+              ),
+            ),
           ],
         ),
+        if (_picking) ...[
+          const SizedBox(height: 6),
+          ColourPicker(
+            highlight: highlight,
+            current: current,
+            saved: saved.contains(current),
+            full: c.colours.isFull(highlight: highlight),
+            onChanged: useCustom,
+            onSave: () => c.colours.add(current, highlight: highlight),
+          ),
+        ],
+      ];
+    }
+
+    final List<Widget> rows;
+    if (c.optionsFor == Tool.pen) {
+      final activeColor = strokeColor(c.penHex);
+      rows = [
+        ...colourRows(highlight: false),
         const SizedBox(height: 6),
         presetRow(
           selectedIndex: c.penSize,
@@ -201,29 +303,9 @@ class ToolOptions extends StatelessWidget {
         toggleRow('Snap shapes when held', c.snapShapes, c.setSnapShapes),
       ];
     } else if (c.optionsFor == Tool.highlighter) {
-      final activeColor = strokeColor(Tokens.highlightColorHex[c.highlightColor]);
+      final activeColor = strokeColor(c.highlightHex);
       rows = [
-        Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 2,
-          children: [
-            for (var i = 0; i < Tokens.highlightColorHex.length; i++)
-              choice(
-                name: Tokens.highlightColorNames[i],
-                selected: c.highlightColor == i,
-                onTap: () => c.setHighlightColor(i),
-                child: Container(
-                  width: 24,
-                  height: 24,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: strokeColor(Tokens.highlightColorHex[i]).withAlpha(200),
-                    border: Border.all(color: Tokens.glassBorder.resolveFrom(context)),
-                  ),
-                ),
-              ),
-          ],
-        ),
+        ...colourRows(highlight: true),
         const SizedBox(height: 6),
         presetRow(
           selectedIndex: c.highlightSize,
@@ -273,7 +355,7 @@ class ToolOptions extends StatelessWidget {
 
     return OriginPopover(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 320, maxHeight: 420),
+        constraints: const BoxConstraints(maxWidth: 320, maxHeight: 560),
         child: GlassSurface(
           borderRadius: 18,
           padding: const EdgeInsets.all(12),

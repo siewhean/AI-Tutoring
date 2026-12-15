@@ -26,6 +26,7 @@ import '../pdf/pdf_importer.dart';
 import '../tutor_session/tutor_session.dart';
 import '../tutor_session/tutor_setup.dart';
 import 'align_guides.dart';
+import 'custom_colours.dart';
 import 'eraser.dart';
 import 'finger_taps.dart';
 import 'highlighter.dart';
@@ -1025,11 +1026,11 @@ class _Toolbar extends StatelessWidget {
 
     final tools = Row(mainAxisSize: MainAxisSize.min, children: [
       tool(Tool.pen,
-          glyph: ToolGlyph.pen(ink: strokeColor(Tokens.penColorHex[c.penColor])),
-          label: 'Pen, ${Tokens.penColorNames[c.penColor]}, ${Tokens.sizeNames[c.penSize]}'),
+          glyph: ToolGlyph.pen(ink: strokeColor(c.penHex)),
+          label: 'Pen, ${c.penColorName}, ${Tokens.sizeNames[c.penSize]}'),
       tool(Tool.highlighter,
-          glyph: ToolGlyph.highlighter(ink: strokeColor(Tokens.highlightColorHex[c.highlightColor])),
-          label: 'Highlighter, ${Tokens.highlightColorNames[c.highlightColor]}, ${Tokens.sizeNames[c.highlightSize]}'),
+          glyph: ToolGlyph.highlighter(ink: strokeColor(c.highlightHex)),
+          label: 'Highlighter, ${c.highlightColorName}, ${Tokens.sizeNames[c.highlightSize]}'),
       tool(Tool.eraser, glyph: const ToolGlyph.eraser(), label: 'Eraser'),
       tool(Tool.lasso, glyph: const ToolGlyph.lasso(), label: 'Lasso'),
       tool(Tool.text, glyph: const ToolGlyph.text(), label: 'Text'),
@@ -1429,7 +1430,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           id: c.newId('t'),
           at: Offset.zero,
           text: '',
-          color: Tokens.penColorHex[c.penColor],
+          color: c.penHex,
         );
     if (fresh) {
       // The tap marks where the first line sits; the note fits inside the page.
@@ -2325,10 +2326,9 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                   RepaintBoundary(
                       child: CustomPaint(
                           painter: c.tool == Tool.highlighter
-                              ? LiveStrokePainter(_live, strokeColor(Tokens.highlightColorHex[c.highlightColor]),
+                              ? LiveStrokePainter(_live, strokeColor(c.highlightHex),
                                   width: c.highlightWidth, highlight: true)
-                              : LiveStrokePainter(_live, strokeColor(Tokens.penColorHex[c.penColor]),
-                                  width: c.penWidth))),
+                              : LiveStrokePainter(_live, strokeColor(c.penHex), width: c.penWidth))),
                   ListenableBuilder(
                     listenable: c.text,
                     builder: (context, _) => TextBoxesLayer(
@@ -2529,16 +2529,31 @@ class _SelectionActions extends StatelessWidget {
   const _SelectionActions({required this.controller});
   final NotebookController controller;
 
-  static const double width = 360, height = 52;
+  static const double height = 52, swatch = 36;
+
+  /// Set as Question, Duplicate and Delete, then a swatch for each colour (saved ones too).
+  static double widthFor(NotebookController c) {
+    final marks = c.selectionIsHighlight;
+    final n = (marks ? Tokens.highlightColorHex : Tokens.penColorHex).length + c.colours.of(highlight: marks).length;
+    return 236 + swatch * n;
+  }
 
   static Widget positioned(
       {required NotebookController controller, required Rect box, required PageTransform t, required Size view}) {
+    final width = math.min(widthFor(controller), math.max(200.0, view.width - 16));
     final top = t.toScreen(box.left, box.top), bottom = t.toScreen(box.right, box.bottom);
     final left = ((top.dx + bottom.dx) / 2 - width / 2).clamp(8.0, math.max(8.0, view.width - width - 8)).toDouble();
     // Above the turn handle, or below the box when there is no room above.
     var y = top.dy - height - 10 - SelectionStyle.rotateReach - SelectionStyle.handleRadius;
     if (y < 8) y = math.min(bottom.dy + 10, view.height - height - 8);
-    return Positioned(left: left, top: y, child: _SelectionActions(controller: controller));
+    return Positioned(
+      left: left,
+      top: y,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: width),
+        child: _SelectionActions(controller: controller),
+      ),
+    );
   }
 
   @override
@@ -2547,8 +2562,12 @@ class _SelectionActions extends StatelessWidget {
     final label = CupertinoColors.label.resolveFrom(context);
     // Highlighter alone gets highlighter colours; any ink gets pen colours (marks keep theirs).
     final marks = c.selectionIsHighlight;
-    final hexes = marks ? Tokens.highlightColorHex : Tokens.penColorHex;
-    final names = marks ? Tokens.highlightColorNames : Tokens.penColorNames;
+    final saved = c.colours.of(highlight: marks);
+    final hexes = [...(marks ? Tokens.highlightColorHex : Tokens.penColorHex), ...saved];
+    final names = [
+      ...(marks ? Tokens.highlightColorNames : Tokens.penColorNames),
+      for (final h in saved) 'custom ${ColourField.describe(h)}',
+    ];
     Widget action(String name, IconData icon, Future<void> Function() run) => Semantics(
           button: true,
           label: name,
@@ -2576,26 +2595,33 @@ class _SelectionActions extends StatelessWidget {
         ),
         action('Duplicate', CupertinoIcons.plus_square_on_square, c.duplicateSelection),
         action('Delete', CupertinoIcons.trash, c.deleteSelection),
-        for (var i = 0; i < hexes.length; i++)
-          Semantics(
-            button: true,
-            label: 'Make ${names[i]}',
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => c.recolorSelection(hexes[i]),
-              child: SizedBox(
-                width: 36,
-                height: Tokens.minTarget,
-                child: Center(
-                  child: Container(
-                    width: 20,
-                    height: 20,
-                    decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(hexes[i])),
+        Flexible(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              for (var i = 0; i < hexes.length; i++)
+                Semantics(
+                  button: true,
+                  label: 'Make ${names[i]}',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => c.recolorSelection(hexes[i]),
+                    child: SizedBox(
+                      width: swatch,
+                      height: Tokens.minTarget,
+                      child: Center(
+                        child: Container(
+                          width: 20,
+                          height: 20,
+                          decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(hexes[i])),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
+            ]),
           ),
+        ),
       ]),
     );
   }

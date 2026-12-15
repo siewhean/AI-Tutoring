@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../design/tokens.dart';
+import '../notebook/custom_colours.dart';
 import '../notebook/paper.dart';
 
 class NotebookMeta {
@@ -94,9 +95,13 @@ class DeletedPage {
 /// `<docs>/notebooks/<notebookId>/p*.jsonl`, automatically migrating legacy
 /// flat `p*.jsonl` files into a default notebook with zero data loss.
 class NotebookLibraryStore extends ChangeNotifier {
-  NotebookLibraryStore._(this.rootDir, List<NotebookMeta> notebooks, this._clock) : _notebooks = notebooks;
+  NotebookLibraryStore._(this.rootDir, List<NotebookMeta> notebooks, this._clock, this.colours)
+      : _notebooks = notebooks;
 
   final Directory rootDir;
+
+  /// Custom pen and highlighter colours, shared by every notebook.
+  final CustomColours colours;
   final DateTime Function() _clock;
   List<NotebookMeta> _notebooks;
 
@@ -109,6 +114,7 @@ class NotebookLibraryStore extends ChangeNotifier {
     final now = clock ?? () => DateTime.now().toUtc();
     final root = await Directory('${documentsDir.path}/notebooks').create(recursive: true);
     final indexFile = File('${root.path}/index.json');
+    final colours = await CustomColours.open(File('${root.path}/colours.json'));
     final notebooks = <NotebookMeta>[];
 
     if (await indexFile.exists()) {
@@ -138,7 +144,7 @@ class NotebookLibraryStore extends ChangeNotifier {
           updatedAt: ts,
         ));
       }
-      final store = NotebookLibraryStore._(root, notebooks, now);
+      final store = NotebookLibraryStore._(root, notebooks, now, colours);
       await store._save();
       return store;
     }
@@ -147,7 +153,7 @@ class NotebookLibraryStore extends ChangeNotifier {
     // p*.jsonl files) are never dropped: they become a notebook of their own.
     final recovered =
         await _migrateLegacyPages(root, now(), id: _freeId(root, notebooks, now()), title: recoveredTitle);
-    final store = NotebookLibraryStore._(root, recovered == null ? notebooks : [recovered, ...notebooks], now);
+    final store = NotebookLibraryStore._(root, recovered == null ? notebooks : [recovered, ...notebooks], now, colours);
     if (recovered != null) await store._save();
     return store;
   }
