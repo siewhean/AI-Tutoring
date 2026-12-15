@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
@@ -196,6 +198,34 @@ class _NotebooksLibraryScreenState extends State<NotebooksLibraryScreen> {
     }
   }
 
+  Future<void> _chooseSort() async {
+    final store = widget.store;
+    await showCupertinoModalPopup<void>(
+      context: context,
+      builder: (ctx) => CupertinoActionSheet(
+        title: const Text('Sort Notebooks'),
+        actions: [
+          for (final s in LibrarySort.values)
+            CupertinoActionSheetAction(
+              isDefaultAction: s == store.sort,
+              onPressed: () {
+                Navigator.pop(ctx);
+                unawaited(store.setSort(s));
+              },
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Text(s.label),
+                if (s == store.sort) ...[
+                  const SizedBox(width: 8),
+                  const Icon(CupertinoIcons.checkmark_alt, size: 18),
+                ],
+              ]),
+            ),
+        ],
+        cancelButton: CupertinoActionSheetAction(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+      ),
+    );
+  }
+
   Future<void> _showNotebookMenu(NotebookMeta nb) async {
     await showCupertinoModalPopup<void>(
       context: context,
@@ -261,7 +291,8 @@ class _NotebooksLibraryScreenState extends State<NotebooksLibraryScreen> {
       context: context,
       builder: (ctx) => CupertinoAlertDialog(
         title: const Text('Delete Notebook?'),
-        content: Text('Delete "${nb.title}" and all ${nb.pageIds.length} page(s)? This cannot be undone.'),
+        content: Text('"${nb.title}" and its ${nb.pageIds.length == 1 ? 'page' : '${nb.pageIds.length} pages'} '
+            'will be deleted from this iPad. This can\'t be undone.'),
         actions: [
           CupertinoDialogAction(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           CupertinoDialogAction(
@@ -288,7 +319,7 @@ class _NotebooksLibraryScreenState extends State<NotebooksLibraryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final all = widget.store.notebooks;
+    final all = widget.store.sorted;
     final q = _query.trim().toLowerCase();
     final filtered = q.isEmpty
         ? all
@@ -374,12 +405,26 @@ class _NotebooksLibraryScreenState extends State<NotebooksLibraryScreen> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                  child: CupertinoSearchTextField(
-                    controller: _search,
-                    placeholder: 'Search notebooks and writing',
-                    onChanged: _queryChanged,
-                  ),
+                  padding: const EdgeInsets.fromLTRB(16, 0, 8, 12),
+                  child: Row(children: [
+                    Expanded(
+                      child: CupertinoSearchTextField(
+                        controller: _search,
+                        placeholder: 'Search notebooks and writing',
+                        onChanged: _queryChanged,
+                      ),
+                    ),
+                    Semantics(
+                      button: true,
+                      label: 'Sort, ${widget.store.sort.label}',
+                      child: CupertinoButton(
+                        minimumSize: const Size(Tokens.minTarget, Tokens.minTarget),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        onPressed: _chooseSort,
+                        child: const ExcludeSemantics(child: Icon(CupertinoIcons.arrow_up_arrow_down, size: 20)),
+                      ),
+                    ),
+                  ]),
                 ),
                 Expanded(
                   child: CustomScrollView(slivers: [
@@ -399,6 +444,8 @@ class _NotebooksLibraryScreenState extends State<NotebooksLibraryScreen> {
                               final nb = filtered[index];
                               return _NotebookCard(
                                 notebook: nb,
+                                cover: widget.store.coverFile(nb.id),
+                                coverVersion: widget.store.coverVersion(nb.id),
                                 subtitle: '${nb.pageIds.length} ${nb.pageIds.length == 1 ? 'page' : 'pages'} · '
                                     '${_relativeTime(nb.updatedAt)}',
                                 onTap: () => widget.onOpenNotebook(nb),
@@ -502,19 +549,25 @@ class _SearchHitRow extends StatelessWidget {
 class _NotebookCard extends StatelessWidget {
   const _NotebookCard({
     required this.notebook,
+    required this.cover,
+    required this.coverVersion,
     required this.subtitle,
     required this.onTap,
     required this.onMore,
   });
 
   final NotebookMeta notebook;
+
+  /// A picture of page 1 (when the notebook has been opened and closed on this build).
+  final File cover;
+  final int coverVersion;
   final String subtitle;
   final VoidCallback onTap;
   final VoidCallback onMore;
 
   @override
   Widget build(BuildContext context) {
-    final cover = strokeColor(notebook.coverColorHex);
+    final spine = strokeColor(notebook.coverColorHex);
     final label = CupertinoColors.label.resolveFrom(context);
     final secondary = CupertinoColors.secondaryLabel.resolveFrom(context);
 
@@ -539,11 +592,15 @@ class _NotebookCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(10),
                     child: Row(
                       children: [
-                        Container(width: 14, color: cover),
+                        Container(width: 14, color: spine),
                         Expanded(
-                          child: CustomPaint(
-                            painter: _MiniRuledPaperPainter(Tokens.rule(context)),
-                            child: const SizedBox.expand(),
+                          child: _Cover(
+                            key: ValueKey((notebook.id, coverVersion)),
+                            file: cover,
+                            placeholder: CustomPaint(
+                              painter: _MiniRuledPaperPainter(Tokens.rule(context)),
+                              child: const SizedBox.expand(),
+                            ),
                           ),
                         ),
                       ],
@@ -577,6 +634,7 @@ class _NotebookCard extends StatelessWidget {
                       ),
                     ),
                     Semantics(
+                      container: true, // its own VoiceOver stop, apart from opening the notebook
                       button: true,
                       label: 'Notebook options for ${notebook.title}',
                       child: CupertinoButton(
@@ -593,6 +651,46 @@ class _NotebookCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Page 1's picture, read once (a new [key] reads it again); ruled paper until then, or
+/// when the notebook has none yet.
+class _Cover extends StatefulWidget {
+  const _Cover({super.key, required this.file, required this.placeholder});
+  final File file;
+  final Widget placeholder;
+
+  @override
+  State<_Cover> createState() => _CoverState();
+}
+
+class _CoverState extends State<_Cover> {
+  Uint8List? _bytes;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      if (!await widget.file.exists()) return;
+      final bytes = await widget.file.readAsBytes();
+      if (mounted) setState(() => _bytes = bytes);
+    } on Object {
+      // Keep the plain cover.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final b = _bytes;
+    if (b == null) return widget.placeholder;
+    return ExcludeSemantics(
+      child: Image.memory(b, fit: BoxFit.cover, alignment: Alignment.topCenter, gaplessPlayback: true),
     );
   }
 }

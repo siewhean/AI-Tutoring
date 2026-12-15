@@ -1,7 +1,11 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart';
 
 import '../library/notebook_library.dart';
 import 'notebook_controller.dart';
+import 'page_export.dart';
 import 'paper.dart';
 
 /// Owns all open pages (`NotebookController`) of a single [NotebookMeta]
@@ -61,6 +65,22 @@ class NotebookDocumentController extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  /// Saves a small picture of page 1 as the notebook's cover in the library.
+  Future<void> saveCover() async {
+    final img = await PageExport.render(_pages.first, scale: coverScale);
+    final png = await img.toByteData(format: ui.ImageByteFormat.png);
+    img.dispose();
+    if (png == null) return;
+    final f = store.coverFile(_meta.id);
+    final tmp = File('${f.path}.tmp');
+    await tmp.writeAsBytes(png.buffer.asUint8List(), flush: true);
+    await tmp.rename(f.path);
+    store.coverSaved(_meta.id);
+  }
+
+  /// Pixels per page unit for the cover: about 270 by 360, sharp on a library card.
+  static const double coverScale = 0.35;
 
   void setActivePage(int index) {
     final clamped = index.clamp(0, _pages.length - 1);

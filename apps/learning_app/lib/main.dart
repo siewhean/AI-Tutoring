@@ -186,6 +186,7 @@ class _NotebookWorkspaceRouteState extends State<_NotebookWorkspaceRoute> {
     NotebookDocumentController? opened;
     try {
       opened = await NotebookDocumentController.open(widget.store, widget.meta);
+      unawaited(widget.store.touchNotebook(widget.meta.id)); // it moves to the front of Recently Opened
       final (evidenceStore, queue, _) = await TutorSetup.openProgress(widget.docs);
       _evidenceStore = evidenceStore;
       _cachedQueue = queue;
@@ -239,6 +240,11 @@ class _NotebookWorkspaceRouteState extends State<_NotebookWorkspaceRoute> {
       t?.dispose();
     }
     _tutors.clear();
+    try {
+      await doc.saveCover();
+    } on Object {
+      // The library keeps the plain cover.
+    }
     await doc.close();
   }
 

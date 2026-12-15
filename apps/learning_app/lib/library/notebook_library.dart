@@ -7,6 +7,16 @@ import '../design/tokens.dart';
 import '../notebook/custom_colours.dart';
 import '../notebook/paper.dart';
 
+/// The orders the library can list notebooks in.
+enum LibrarySort {
+  opened('Recently Opened'),
+  title('Title'),
+  created('Date Created');
+
+  const LibrarySort(this.label);
+  final String label;
+}
+
 class NotebookMeta {
   const NotebookMeta({
     required this.id,
@@ -107,6 +117,43 @@ class NotebookLibraryStore extends ChangeNotifier {
 
   List<NotebookMeta> get notebooks => List.unmodifiable(_notebooks);
 
+  /// How the library lists notebooks; kept in index.json.
+  LibrarySort get sort => _sort;
+  LibrarySort _sort = LibrarySort.opened;
+
+  Future<void> setSort(LibrarySort s) async {
+    if (s == _sort) return;
+    _sort = s;
+    notifyListeners();
+    await _save();
+  }
+
+  /// [notebooks] in the [sort] order.
+  List<NotebookMeta> get sorted {
+    final list = [..._notebooks];
+    switch (_sort) {
+      case LibrarySort.opened:
+        list.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      case LibrarySort.title:
+        list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      case LibrarySort.created:
+        list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    }
+    return list;
+  }
+
+  /// A picture of a notebook's first page, saved when the notebook closes.
+  File coverFile(String notebookId) => File('${rootDir.path}/$notebookId/cover.png');
+
+  /// Goes up each time a cover is saved, so the library shows the new one.
+  int coverVersion(String notebookId) => _coverVersions[notebookId] ?? 0;
+  final Map<String, int> _coverVersions = {};
+
+  void coverSaved(String notebookId) {
+    _coverVersions[notebookId] = coverVersion(notebookId) + 1;
+    notifyListeners();
+  }
+
   static Future<NotebookLibraryStore> open(
     Directory documentsDir, {
     DateTime Function()? clock,
@@ -116,10 +163,12 @@ class NotebookLibraryStore extends ChangeNotifier {
     final indexFile = File('${root.path}/index.json');
     final colours = await CustomColours.open(File('${root.path}/colours.json'));
     final notebooks = <NotebookMeta>[];
+    var sort = LibrarySort.opened;
 
     if (await indexFile.exists()) {
       try {
         final decoded = jsonDecode(await indexFile.readAsString()) as Map<String, dynamic>;
+        sort = LibrarySort.values.firstWhere((s) => s.name == decoded['sort'], orElse: () => LibrarySort.opened);
         for (final item in (decoded['notebooks'] as List?) ?? const []) {
           notebooks.add(NotebookMeta.fromJson((item as Map).cast<String, dynamic>()));
         }
@@ -144,7 +193,7 @@ class NotebookLibraryStore extends ChangeNotifier {
           updatedAt: ts,
         ));
       }
-      final store = NotebookLibraryStore._(root, notebooks, now, colours);
+      final store = NotebookLibraryStore._(root, notebooks, now, colours).._sort = sort;
       await store._save();
       return store;
     }
@@ -153,7 +202,8 @@ class NotebookLibraryStore extends ChangeNotifier {
     // p*.jsonl files) are never dropped: they become a notebook of their own.
     final recovered =
         await _migrateLegacyPages(root, now(), id: _freeId(root, notebooks, now()), title: recoveredTitle);
-    final store = NotebookLibraryStore._(root, recovered == null ? notebooks : [recovered, ...notebooks], now, colours);
+    final store = NotebookLibraryStore._(root, recovered == null ? notebooks : [recovered, ...notebooks], now, colours)
+      .._sort = sort;
     if (recovered != null) await store._save();
     return store;
   }
@@ -436,6 +486,7 @@ class NotebookLibraryStore extends ChangeNotifier {
     final dst = File('${rootDir.path}/index.json');
     final payload = jsonEncode({
       'version': 1,
+      'sort': _sort.name,
       'notebooks': [for (final nb in _notebooks) nb.toJson()],
     });
     await tmp.writeAsString(payload, flush: true);
