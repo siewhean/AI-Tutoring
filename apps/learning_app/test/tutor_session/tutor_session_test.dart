@@ -78,7 +78,8 @@ void main() {
       final req = call.request;
       final labels = ((req['crop']! as Map)['labels'] as Map).cast<String, String>();
       final region = ((req['offered_regions']! as List).first as Map)['id'] as String;
-      final env = fixture(name, packSha: pack.sha256, epoch: req['cancel_epoch']! as int, revision: req['page_revision']! as int);
+      final env = fixture(name,
+          packSha: pack.sha256, epoch: req['cancel_epoch']! as int, revision: req['page_revision']! as int);
       env['session_id'] = 's-1';
       for (final a in (env['actions']! as List).cast<Map<String, Object?>>()) {
         if (a.containsKey('target_id')) {
@@ -120,7 +121,10 @@ void main() {
     expect(tutor.player.lastPlay, isA<Waiting>());
     await c.stage.settled;
     final region = c.notebook.byId(offered['id']! as String)!;
-    final ai = [for (final s in c.page.strokes.values) if (s.layer == InkLayer.aiTeaching) s];
+    final ai = [
+      for (final s in c.page.strokes.values)
+        if (s.layer == InkLayer.aiTeaching) s
+    ];
     expect(ai, isNotEmpty);
     for (final s in ai) {
       expect(s.bounds.x0 >= region.bounds.x0 && s.bounds.y1 <= region.bounds.y1, isTrue);
@@ -287,7 +291,11 @@ void main() {
       const TransportResponse(422, {
         'error': 'clarify',
         'lines': [
-          {'label': 'L2', 'candidates': ['3x = 15', '3x = 16'], 'problem': 'disagree'},
+          {
+            'label': 'L2',
+            'candidates': ['3x = 15', '3x = 16'],
+            'problem': 'disagree'
+          },
         ],
       }),
     ]);
@@ -408,7 +416,9 @@ void main() {
         },
       ],
     };
-    server.script('/turn', [TransportResponse(200, {'envelope': transferEnv})]);
+    server.script('/turn', [
+      TransportResponse(200, {'envelope': transferEnv})
+    ]);
     await tutor.mark();
     await c.stage.settled;
     expect(tutor.notice, isNull);
@@ -418,7 +428,10 @@ void main() {
     await tutor.focusTransferItem();
     expect(server.to('/cancel'), isEmpty);
     expect(tutor.activeQuestionText, '2y + 4 = 12');
-    await c.commitStroke([InkPoint(exRegion.bounds.x0 + 10, exRegion.bounds.y0 + 20, 0), InkPoint(exRegion.bounds.x0 + 80, exRegion.bounds.y0 + 24, 16)], tool: 'stylus');
+    await c.commitStroke([
+      InkPoint(exRegion.bounds.x0 + 10, exRegion.bounds.y0 + 20, 0),
+      InkPoint(exRegion.bounds.x0 + 80, exRegion.bounds.y0 + 24, 16)
+    ], tool: 'stylus');
     answerNextTurnWith('ok_acknowledge');
     await tutor.mark();
     await c.stage.settled;
@@ -470,14 +483,13 @@ void main() {
     await tester.tap(find.bySemanticsLabel('More'));
     await tester.pumpAndSettle();
     expect(find.text('Review'), findsOneWidget);
-    expect(find.text('Hide Tutor Ink'), findsWidgets);
-    await tester.tap(find.text('Hide Tutor Ink').last);
+    await tester.ensureVisible(find.text('Tutor Ink'));
+    await tester.tap(find.text('Tutor Ink'));
     await tester.pumpAndSettle();
-    expect(c.showTutorInk, isFalse);
+    expect(c.showTutorInk, isFalse, reason: 'the switch changes in place');
 
-    // Open Review via More
-    await tester.tap(find.bySemanticsLabel('More'));
-    await tester.pumpAndSettle();
+    // Open Review from the same panel
+    await tester.ensureVisible(find.text('Review'));
     await tester.tap(find.text('Review'));
     await tester.pumpAndSettle();
     expect(find.text('Nothing to review today.'), findsOneWidget);
@@ -565,7 +577,9 @@ void main() {
         },
       ],
     };
-    server.script('/turn', [TransportResponse(200, {'envelope': returnEnv})]);
+    server.script('/turn', [
+      TransportResponse(200, {'envelope': returnEnv})
+    ]);
     await tutor.mark();
     await c.stage.settled;
     expect(tutor.phase, TutorPhase.yourTurn);
@@ -602,10 +616,8 @@ void main() {
     // Fresh region must not overlap any student ink stroke and should be placed near y=510.
     for (final s in c.page.strokes.values) {
       final sb = s.bounds;
-      final overlaps = fresh.bounds.x0 < sb.x1 &&
-          sb.x0 < fresh.bounds.x1 &&
-          fresh.bounds.y0 < sb.y1 &&
-          sb.y0 < fresh.bounds.y1;
+      final overlaps =
+          fresh.bounds.x0 < sb.x1 && sb.x0 < fresh.bounds.x1 && fresh.bounds.y0 < sb.y1 && sb.y0 < fresh.bounds.y1;
       expect(overlaps, isFalse);
     }
     expect(fresh.bounds.y0, greaterThanOrEqualTo(350));

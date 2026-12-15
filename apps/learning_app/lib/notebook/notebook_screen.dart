@@ -31,6 +31,7 @@ import 'eraser.dart';
 import 'finger_taps.dart';
 import 'highlighter.dart';
 import 'lasso.dart';
+import 'notebook_panel.dart';
 import 'notebook_prefs.dart';
 import 'notebook_controller.dart';
 import 'notebook_document.dart';
@@ -628,211 +629,161 @@ class _NotebookScreenState extends State<NotebookScreen> {
   }
 
   /// Paper for this page (blank, ruled, grid or dots), or the same for every page.
-  Future<void> _choosePaper() async {
-    final doc = widget.document;
-    final page = c;
-    await showCupertinoModalPopup<void>(
-      context: context,
-      builder: (ctx) => CupertinoActionSheet(
-        title: const Text('Paper'),
-        message: Text(doc == null ? 'For this page' : 'For this page. New pages use the notebook\'s paper.'),
-        actions: [
-          for (final style in PaperStyle.values)
-            CupertinoActionSheetAction(
-              isDefaultAction: style == page.paper,
-              onPressed: () async {
-                Navigator.pop(ctx);
+  Future<void> _more() async {
+    final importer = widget.pdfImporter ?? (Platform.isIOS ? IosPdfImporter() : null);
+    c.closeOptions();
+    await showNotebookPanel(
+      context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, refresh) {
+        final page = c;
+        final doc = widget.document;
+        final t = tutor;
+        // Run [action] after the panel closes (for anything that opens its own screen or sheet).
+        VoidCallback close(FutureOr<void> Function() action) => () {
+              Navigator.pop(ctx);
+              unawaited(Future<void>.sync(action));
+            };
+        // Change something in place and show it on the switch.
+        void flip(void Function() change) {
+          change();
+          refresh(() {});
+          if (mounted) setState(() {});
+        }
+
+        return PanelBody(title: 'Notebook', children: [
+          PanelTiles(tiles: [
+            if (_photoPicker != null) ...[
+              (CupertinoIcons.photo, 'Insert Photo', close(() => _insertPhoto(camera: false))),
+              (CupertinoIcons.camera, 'Take Photo', close(() => _insertPhoto(camera: true))),
+            ],
+            if (page.canPaste) (CupertinoIcons.doc_on_clipboard, 'Paste', close(_pasteInView)),
+            if (importer != null) (CupertinoIcons.doc_text, 'Import PDF Worksheet', close(_importPdfWorksheet)),
+          ]),
+          PanelSection(title: 'Page', children: [
+            PaperPicker(
+              value: page.paper,
+              onChanged: (style) async {
                 if (doc != null) {
                   await doc.setPaper(style);
                 } else {
                   page.paper = style;
                 }
-              },
-              child: Text(style == page.paper ? '${style.label}  ✓' : style.label),
-            ),
-          if (doc != null)
-            CupertinoActionSheetAction(
-              onPressed: () async {
-                Navigator.pop(ctx);
-                await doc.setPaper(page.paper, allPages: true);
-              },
-              child: Text('Use ${page.paper.label} for Every Page'),
-            ),
-        ],
-        cancelButton: CupertinoActionSheetAction(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-      ),
-    );
-  }
-
-  Future<void> _more() async {
-    final importer = widget.pdfImporter ?? (Platform.isIOS ? IosPdfImporter() : null);
-    await showCupertinoModalPopup<void>(
-      context: context,
-      builder: (ctx) => CupertinoActionSheet(
-        actions: [
-          if (widget.reviewQueue != null && widget.reviewBank != null)
-            CupertinoActionSheetAction(
-              onPressed: () {
-                Navigator.pop(ctx);
-                unawaited(_openReview());
-              },
-              child:
-                  Text(widget.reviewQueue!.due.isEmpty ? 'Review' : 'Review (${widget.reviewQueue!.due.length} due)'),
-            ),
-          if (c.questionRegion != null)
-            CupertinoActionSheetAction(
-              onPressed: () async {
-                Navigator.pop(ctx);
-                await c.setQuestionRegion(null);
-              },
-              child: const Text('Clear Question Selection'),
-            ),
-          if (widget.document != null)
-            CupertinoActionSheetAction(
-              onPressed: () {
-                Navigator.pop(ctx);
-                unawaited(_openPages());
-              },
-              child: const Text('Pages'),
-            ),
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.pop(ctx);
-              unawaited(_choosePaper());
-            },
-            child: const Text('Paper'),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.pop(ctx);
-              unawaited(_exportPdf(print: false));
-            },
-            child: const Text('Export PDF'),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.pop(ctx);
-              unawaited(_exportPdf(print: true));
-            },
-            child: const Text('Print'),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _toggleZoomWriting();
-            },
-            child: Text(c.stripOpen ? 'Hide Zoom Writing' : 'Zoom Writing'),
-          ),
-          if (c.canPaste)
-            CupertinoActionSheetAction(
-              onPressed: () {
-                Navigator.pop(ctx);
-                unawaited(_pasteInView());
-              },
-              child: const Text('Paste'),
-            ),
-          if (_photoPicker != null) ...[
-            CupertinoActionSheetAction(
-              onPressed: () {
-                Navigator.pop(ctx);
-                unawaited(_insertPhoto(camera: false));
-              },
-              child: const Text('Insert Photo'),
-            ),
-            CupertinoActionSheetAction(
-              onPressed: () {
-                Navigator.pop(ctx);
-                unawaited(_insertPhoto(camera: true));
-              },
-              child: const Text('Take Photo'),
-            ),
-          ],
-          CupertinoActionSheetAction(
-            onPressed: () {
-              c.fingerDraws = !c.fingerDraws;
-              Navigator.pop(ctx);
-              setState(() {});
-            },
-            child: Text(c.fingerDraws ? 'Stop Drawing with Finger' : 'Draw with Finger'),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () {
-              c.toggleLines();
-              Navigator.pop(ctx);
-            },
-            child: Text(c.showLines ? 'Hide Line Labels' : 'Show Line Labels'),
-          ),
-          CupertinoActionSheetAction(
-            onPressed: () {
-              c.toggleTutorInk();
-              Navigator.pop(ctx);
-            },
-            child: Text(c.showTutorInk ? 'Hide Tutor Ink' : 'Show Tutor Ink'),
-          ),
-          if (importer != null)
-            CupertinoActionSheetAction(
-              onPressed: () {
-                Navigator.pop(ctx);
-                unawaited(_importPdfWorksheet());
-              },
-              child: const Text('Import PDF Worksheet'),
-            ),
-          if (c.hasBackground)
-            CupertinoActionSheetAction(
-              isDestructiveAction: true,
-              onPressed: () async {
-                Navigator.pop(ctx);
-                await c.clearBackground();
-              },
-              child: const Text('Remove Worksheet Background'),
-            ),
-          if (tutor != null && tutor!.canRedeemInvite)
-            CupertinoActionSheetAction(
-              onPressed: () {
-                Navigator.pop(ctx);
-                unawaited(_enterInviteCode());
-              },
-              child: Text(tutor!.isSignedIn ? 'Tutor Access (Connected)' : 'Enter Invite Code'),
-            ),
-          if (tutor != null && tutor!.hasSpeech)
-            CupertinoActionSheetAction(
-              onPressed: () {
-                tutor!.toggleSpeech();
-                Navigator.pop(ctx);
-                setState(() {});
-              },
-              child: Text(tutor!.speechEnabled ? 'Mute Tutor Voice' : 'Unmute Tutor Voice'),
-            ),
-          if (tutor?.datasetRecorder != null)
-            CupertinoActionSheetAction(
-              onPressed: () async {
-                final rec = tutor!.datasetRecorder!;
-                await rec.setEnabled(!rec.enabled);
-                if (ctx.mounted) Navigator.pop(ctx);
+                refresh(() {});
                 if (mounted) setState(() {});
               },
-              child: Text(
-                tutor!.datasetRecorder!.enabled
-                    ? 'Stop Recording OCR Samples (${tutor!.datasetRecorder!.sampleCount})'
-                    : 'Record OCR Samples (${tutor!.datasetRecorder!.sampleCount})',
+            ),
+            if (doc != null)
+              PanelRow(
+                icon: CupertinoIcons.square_stack_3d_up,
+                label: 'Use ${page.paper.label} for Every Page',
+                onTap: () async {
+                  await doc.setPaper(page.paper, allPages: true);
+                  refresh(() {});
+                },
               ),
+            if (doc != null)
+              PanelRow(icon: CupertinoIcons.square_grid_2x2, label: 'Pages', opens: true, onTap: close(_openPages)),
+            PanelSwitch(
+              icon: CupertinoIcons.zoom_in,
+              label: 'Zoom Writing',
+              value: page.stripOpen,
+              onChanged: (_) => flip(_toggleZoomWriting),
             ),
-          if (tutor?.datasetRecorder != null && tutor!.datasetRecorder!.sampleCount > 0)
-            CupertinoActionSheetAction(
-              isDestructiveAction: true,
-              onPressed: () async {
-                await tutor!.datasetRecorder!.clearAll();
-                if (ctx.mounted) Navigator.pop(ctx);
-                if (mounted) setState(() {});
+            if (page.questionRegion != null)
+              PanelRow(
+                icon: CupertinoIcons.clear_circled,
+                label: 'Clear Question Selection',
+                onTap: close(() => page.setQuestionRegion(null)),
+              ),
+            if (page.hasBackground)
+              PanelRow(
+                icon: CupertinoIcons.trash,
+                label: 'Remove Worksheet Background',
+                destructive: true,
+                onTap: close(page.clearBackground),
+              ),
+          ]),
+          PanelSection(title: 'Share', children: [
+            PanelRow(icon: CupertinoIcons.share, label: 'Export PDF', onTap: close(() => _exportPdf(print: false))),
+            PanelRow(icon: CupertinoIcons.printer, label: 'Print', onTap: close(() => _exportPdf(print: true))),
+          ]),
+          PanelSection(title: 'Tools', children: [
+            ToolPlacePicker(
+              value: page.prefs.toolPlace,
+              onChanged: (p) async {
+                await _setToolPlace(p);
+                refresh(() {});
               },
-              child: const Text('Clear Recorded OCR Samples'),
             ),
-          if (BakeoffProbe.enabled)
-            CupertinoActionSheetAction(
-              onPressed: () async {
-                Navigator.pop(ctx);
-                final f = await BakeoffProbe.instance.save(device: 'iPad Air 5', note: 'G0 Flutter run');
-                if (mounted) {
+            PanelSwitch(
+              icon: CupertinoIcons.hand_draw,
+              label: 'Draw with Finger',
+              value: page.fingerDraws,
+              onChanged: (on) => flip(() => page.fingerDraws = on),
+            ),
+          ]),
+          PanelSection(title: 'Tutor', children: [
+            if (widget.reviewQueue != null && widget.reviewBank != null)
+              PanelRow(
+                icon: CupertinoIcons.book,
+                label: 'Review',
+                detail: widget.reviewQueue!.due.isEmpty ? null : '${widget.reviewQueue!.due.length} due',
+                opens: true,
+                onTap: close(_openReview),
+              ),
+            PanelSwitch(
+              icon: CupertinoIcons.pencil_outline,
+              label: 'Tutor Ink',
+              value: page.showTutorInk,
+              onChanged: (_) => flip(page.toggleTutorInk),
+            ),
+            if (t != null && t.hasSpeech)
+              PanelSwitch(
+                icon: CupertinoIcons.speaker_2,
+                label: 'Tutor Voice',
+                value: t.speechEnabled,
+                onChanged: (_) => flip(t.toggleSpeech),
+              ),
+            PanelSwitch(
+              icon: CupertinoIcons.list_number,
+              label: 'Line Labels',
+              value: page.showLines,
+              onChanged: (_) => flip(page.toggleLines),
+            ),
+            if (t != null && t.canRedeemInvite)
+              PanelRow(
+                icon: CupertinoIcons.person_badge_plus,
+                label: t.isSignedIn ? 'Tutor Access (Connected)' : 'Enter Invite Code',
+                opens: true,
+                onTap: close(_enterInviteCode),
+              ),
+            if (t?.datasetRecorder != null)
+              PanelSwitch(
+                icon: CupertinoIcons.waveform,
+                label: 'Record OCR Samples (${t!.datasetRecorder!.sampleCount})',
+                value: t.datasetRecorder!.enabled,
+                onChanged: (on) async {
+                  await t.datasetRecorder!.setEnabled(on);
+                  refresh(() {});
+                },
+              ),
+            if (t?.datasetRecorder != null && t!.datasetRecorder!.sampleCount > 0)
+              PanelRow(
+                icon: CupertinoIcons.trash,
+                label: 'Clear Recorded OCR Samples',
+                destructive: true,
+                onTap: () async {
+                  await t.datasetRecorder!.clearAll();
+                  refresh(() {});
+                },
+              ),
+            if (BakeoffProbe.enabled)
+              PanelRow(
+                icon: CupertinoIcons.chart_bar,
+                label: 'Save G0 Results',
+                onTap: close(() async {
+                  final f = await BakeoffProbe.instance.save(device: 'iPad Air 5', note: 'G0 Flutter run');
+                  if (!mounted) return;
                   await showCupertinoDialog<void>(
                     context: context,
                     builder: (d) => CupertinoAlertDialog(
@@ -841,14 +792,13 @@ class _NotebookScreenState extends State<NotebookScreen> {
                       actions: [CupertinoDialogAction(onPressed: () => Navigator.pop(d), child: const Text('OK'))],
                     ),
                   );
-                }
-              },
-              child: const Text('Save G0 Results'),
-            ),
-        ],
-        cancelButton: CupertinoActionSheetAction(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-      ),
+                }),
+              ),
+          ]),
+        ]);
+      }),
     );
+    if (mounted) setState(() {});
   }
 
   @override

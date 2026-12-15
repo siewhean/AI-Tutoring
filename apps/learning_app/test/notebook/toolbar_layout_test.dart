@@ -207,4 +207,26 @@ void main() {
     expect(find.bySemanticsLabel('Move Tools'), findsNothing);
     expect(tester.getRect(pen()).top, lessThan(80));
   });
+
+  testWidgets('More shows a panel: picking a tool spot and a switch change things in place', (tester) async {
+    await pump(tester, const Size(1180, 820));
+    await tester.tap(find.bySemanticsLabel('More'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.bySemanticsLabel('Tools Bottom Right'));
+    await tester.tap(find.bySemanticsLabel('Tools Bottom Right'));
+    await tester.pumpAndSettle();
+    expect(c.prefs.toolPlace, ToolPlace.bottomRight);
+    expect(find.text('Tools: Bottom Right. You can also drag the tools by their handle.'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Draw with Finger'));
+    await tester.tap(find.text('Draw with Finger'));
+    await tester.pumpAndSettle();
+    expect(c.fingerDraws, isTrue);
+    expect(find.text('Draw with Finger'), findsOneWidget, reason: 'the panel stays open for switches');
+
+    await tester.tapAt(const Offset(40, 700)); // outside the panel
+    await tester.pumpAndSettle();
+    expect(find.text('Draw with Finger'), findsNothing);
+    expect(tester.getRect(pen()).bottom, greaterThan(700), reason: 'the tools went to the bottom right');
+  });
 }

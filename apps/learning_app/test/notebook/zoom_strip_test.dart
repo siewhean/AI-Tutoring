@@ -5,6 +5,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:learning_app/design/tokens.dart';
 import 'package:learning_app/notebook/notebook_controller.dart';
+import 'package:learning_app/notebook/notebook_panel.dart';
 import 'package:learning_app/notebook/notebook_screen.dart';
 import 'package:learning_app/notebook/zoom_strip.dart';
 
@@ -59,6 +60,8 @@ void main() {
       await tester.tap(find.bySemanticsLabel('More'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Zoom Writing'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: find.byType(PanelBody), matching: find.text('Done')));
       await tester.pumpAndSettle();
     }
 

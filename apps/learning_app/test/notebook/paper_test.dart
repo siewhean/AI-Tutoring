@@ -80,18 +80,19 @@ void main() {
     expect(await pixel(PaperStyle.dots, g * 10.5, g * 10.5), white, reason: 'between the dots');
   });
 
-  testWidgets('More, Paper, Grid puts this page on grid paper', (tester) async {
+  testWidgets('More, then the Grid picture, puts this page on grid paper', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1024, 1366));
     final c = (await tester.runAsync(() => NotebookController.open(File('${tmp.path}/p1.jsonl'))))!;
     await tester.pumpWidget(CupertinoApp(home: NotebookScreen(controller: c, title: 'Page 1')));
     await tester.tap(find.bySemanticsLabel('More'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Paper'));
-    await tester.pumpAndSettle();
-    expect(find.text('Ruled  ✓'), findsOneWidget, reason: 'the current paper is ticked');
+    expect(tester.getSemantics(find.bySemanticsLabel('Ruled paper')), isSemantics(isSelected: true),
+        reason: 'the current paper is marked');
     await tester.tap(find.text('Grid'));
     await tester.pumpAndSettle();
     expect(c.paper, PaperStyle.grid);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
     final painter = tester
         .widgetList<CustomPaint>(find.byType(CustomPaint))
         .map((w) => w.painter)

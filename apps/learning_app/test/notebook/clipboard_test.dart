@@ -186,7 +186,7 @@ void main() {
       await tester.tap(find.bySemanticsLabel('More'));
       await tester.pumpAndSettle();
       expect(find.text('Paste'), findsNothing);
-      await tester.tap(find.text('Cancel'));
+      await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
 
       a.select(a.page.strokes.keys.toSet());
