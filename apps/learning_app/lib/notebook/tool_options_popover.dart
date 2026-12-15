@@ -7,12 +7,14 @@ import 'colour_picker.dart';
 import 'custom_colours.dart';
 import 'eraser.dart';
 import 'notebook_controller.dart';
+import 'notebook_prefs.dart';
 import 'page_painters.dart';
 
 /// Options for the active pen, highlighter or eraser, opened by tapping it again (or by a
 /// Pencil double tap set to "Show colour palette"); it hangs just under its own button.
 /// Colours (presets, up to eight saved ones, and + for the colour field), three quick sizes
-/// (the slider fine-tunes the one in use) with a live preview, and the tool's switch. Every
+/// (the slider fine-tunes the one in use) with a live preview, and the tool's switch. The
+/// pen and highlighter open with a favourites row: saved set-ups, one tap each. Every
 /// choice is a 44 point target named for VoiceOver.
 class ToolOptions extends StatefulWidget {
   const ToolOptions({super.key, required this.controller});
@@ -57,9 +59,43 @@ class _ToolOptionsState extends State<ToolOptions> {
     if (remove == true) await colours.remove(hex, highlight: highlight);
   }
 
+  Future<void> _confirmRemoveFavourite(PenFavourite f) async {
+    final prefs = widget.controller.prefs;
+    final remove = await showCupertinoDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (context) => CupertinoAlertDialog(
+        title: const Text('Remove This Favourite?'),
+        content: const Text('Ink already drawn with it stays as it is.'),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (remove == true) await prefs.removeFavourite(f);
+  }
+
+  /// What VoiceOver reads for a favourite: "Highlighter, Yellow, 18.0 pt".
+  static String favouriteName(PenFavourite f) {
+    final presets = f.highlight ? Tokens.highlightColorHex : Tokens.penColorHex;
+    final names = f.highlight ? Tokens.highlightColorNames : Tokens.penColorNames;
+    final i = presets.indexWhere((h) => h.toUpperCase() == f.hex);
+    final colour = i < 0 ? ColourField.describe(f.hex) : names[i];
+    return '${f.highlight ? 'Highlighter' : 'Pen'}, $colour, ${f.width.toStringAsFixed(1)} pt';
+  }
+
   @override
-  Widget build(BuildContext context) =>
-      ListenableBuilder(listenable: widget.controller.colours, builder: (context, _) => _build(context));
+  Widget build(BuildContext context) => ListenableBuilder(
+      listenable: Listenable.merge([widget.controller.colours, widget.controller.prefs]),
+      builder: (context, _) => _build(context));
 
   Widget _build(BuildContext context) {
     final c = widget.controller;
@@ -279,10 +315,85 @@ class _ToolOptionsState extends State<ToolOptions> {
       ];
     }
 
+    // Saved set-ups of either tool (a tap switches to it), then + to save the one in use.
+    Widget favouritesRow() {
+      final favourites = c.prefs.favourites;
+      final current = c.currentSetup;
+      final saved = favourites.contains(current);
+      final full = favourites.length >= NotebookPrefs.maxFavourites;
+      Widget mark(PenFavourite f) {
+        final colour = strokeColor(f.hex);
+        return f.highlight
+            ? Transform.rotate(
+                angle: -0.5,
+                child: Container(
+                  width: 24,
+                  height: (f.width * 0.5).clamp(5.0, 14.0),
+                  decoration: BoxDecoration(color: colour.withAlpha(170), borderRadius: BorderRadius.circular(2)),
+                ),
+              )
+            : Container(
+                width: (f.width * 2.4).clamp(5.0, 26.0),
+                height: (f.width * 2.4).clamp(5.0, 26.0),
+                decoration: BoxDecoration(shape: BoxShape.circle, color: colour),
+              );
+      }
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 2),
+            child: Text('Favourites', style: TextStyle(fontSize: 13, color: secondary)),
+          ),
+          Wrap(
+            spacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final f in favourites)
+                choice(
+                  name: 'Favourite: ${favouriteName(f)}',
+                  hint: 'Press and hold to remove',
+                  selected: c.isCurrentSetup(f),
+                  onTap: () => c.useFavourite(f),
+                  onLongPress: () => _confirmRemoveFavourite(f),
+                  child: mark(f),
+                ),
+              if (!saved && !full)
+                choice(
+                  name: 'Add to Favourites',
+                  hint: favouriteName(current),
+                  selected: false,
+                  onTap: () => c.prefs.addFavourite(current),
+                  child: Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: secondary, width: 1.5),
+                    ),
+                    child: Icon(CupertinoIcons.star, size: 13, color: label),
+                  ),
+                ),
+              if (favourites.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Text(c.tool == Tool.highlighter ? 'Save this highlighter' : 'Save this pen',
+                      style: TextStyle(fontSize: 13, color: secondary)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+        ],
+      );
+    }
+
     final List<Widget> rows;
     if (c.optionsFor == Tool.pen) {
       final activeColor = strokeColor(c.penHex);
       rows = [
+        favouritesRow(),
         ...colourRows(highlight: false),
         const SizedBox(height: 6),
         presetRow(
@@ -305,6 +416,7 @@ class _ToolOptionsState extends State<ToolOptions> {
     } else if (c.optionsFor == Tool.highlighter) {
       final activeColor = strokeColor(c.highlightHex);
       rows = [
+        favouritesRow(),
         ...colourRows(highlight: true),
         const SizedBox(height: 6),
         presetRow(

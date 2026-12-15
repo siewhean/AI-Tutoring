@@ -671,6 +671,44 @@ class NotebookController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The pen or highlighter set-up in use (the highlighter's while it is the tool, else the
+  /// pen's), as the favourites row saves it.
+  PenFavourite get currentSetup => tool == Tool.highlighter
+      ? PenFavourite(highlight: true, hex: highlightHex.toUpperCase(), width: highlightWidth)
+      : PenFavourite(highlight: false, hex: penHex.toUpperCase(), width: penWidth);
+
+  /// Whether [f] is what the pen or highlighter is drawing with now.
+  bool isCurrentSetup(PenFavourite f) =>
+      (f.highlight ? tool == Tool.highlighter : tool == Tool.pen) && currentSetup.matches(f);
+
+  /// Draws with a saved set-up: picks its tool and colour, and the quick size nearest its
+  /// width, set to that width. Open options follow to the favourite's tool.
+  void useFavourite(PenFavourite f) {
+    final presets = f.highlight ? Tokens.highlightColorHex : Tokens.penColorHex;
+    final preset = presets.indexWhere((h) => h.toUpperCase() == f.hex);
+    final widths = f.highlight ? _highlightWidths : _penWidths;
+    var size = 0;
+    for (var i = 1; i < widths.length; i++) {
+      if ((widths[i] - f.width).abs() < (widths[size] - f.width).abs()) size = i;
+    }
+    if (f.highlight) {
+      highlightColor = preset < 0 ? highlightColor : preset;
+      highlightCustom = preset < 0 ? f.hex : null;
+      highlightSize = size;
+      _highlightWidths[size] = f.width.clamp(Tokens.highlightMinWidth, Tokens.highlightMaxWidth).toDouble();
+    } else {
+      penColor = preset < 0 ? penColor : preset;
+      penCustom = preset < 0 ? f.hex : null;
+      penSize = size;
+      _penWidths[size] = f.width.clamp(Tokens.penMinWidth, Tokens.penMaxWidth).toDouble();
+    }
+    final t = f.highlight ? Tool.highlighter : Tool.pen;
+    final keepOpen = optionsFor != null;
+    setTool(t);
+    if (keepOpen) optionsFor = t;
+    notifyListeners();
+  }
+
   void setEraserMode(EraserMode m) {
     eraserMode = m;
     notifyListeners();
