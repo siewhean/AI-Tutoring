@@ -38,6 +38,7 @@ class CropRenderer {
     final lines = <LineObject>[];
     for (final id in plan.labels.values) {
       final o = notebook.byId(id);
+      if (o is TextLineObject) continue; // typed or confirmed text: sent as text, not drawn
       if (o is! LineObject || !o.isLive) throw StateError('line $id is no longer live; plan the crop again');
       lines.add(o);
     }
@@ -46,7 +47,7 @@ class CropRenderer {
     for (final ln in lines) {
       for (final id in ln.strokeIds) {
         final stroke = notebook.page.strokes[id];
-        if (stroke == null || stroke.layer != InkLayer.studentInk) continue;
+        if (stroke == null || stroke.layer != InkLayer.studentInk || stroke.isHighlight) continue;
         final radius = math.max(0.75, stroke.width * s / 2);
         final pts = stroke.points;
         if (pts.length == 1) {

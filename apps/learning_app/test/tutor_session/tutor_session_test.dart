@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 
@@ -11,6 +12,8 @@ import 'package:learning_app/learning_progress/review_queue.dart';
 import 'package:learning_app/lesson_player/lesson_player.dart';
 import 'package:learning_app/notebook/notebook_controller.dart';
 import 'package:learning_app/notebook/notebook_screen.dart';
+import 'package:learning_app/notebook/text_layer.dart';
+import 'package:learning_app/ocr/printed_text.dart';
 import 'package:learning_app/notebook/tutor_caption.dart';
 import 'package:learning_app/tutor/tutor_client.dart';
 import 'package:learning_app/tutor_session/tutor_session.dart';
@@ -18,6 +21,7 @@ import 'package:universal_ink/universal_ink.dart';
 
 import '../lesson_player/lesson_player_test.dart' show fixture, loadRepoPack;
 import '../test_support.dart' show loadFixtures, singaporeLocal;
+import '../notebook/pictures.dart';
 import '../tutor/fake_server.dart';
 
 void main() {
@@ -74,7 +78,8 @@ void main() {
       final req = call.request;
       final labels = ((req['crop']! as Map)['labels'] as Map).cast<String, String>();
       final region = ((req['offered_regions']! as List).first as Map)['id'] as String;
-      final env = fixture(name, packSha: pack.sha256, epoch: req['cancel_epoch']! as int, revision: req['page_revision']! as int);
+      final env = fixture(name,
+          packSha: pack.sha256, epoch: req['cancel_epoch']! as int, revision: req['page_revision']! as int);
       env['session_id'] = 's-1';
       for (final a in (env['actions']! as List).cast<Map<String, Object?>>()) {
         if (a.containsKey('target_id')) {
@@ -116,7 +121,10 @@ void main() {
     expect(tutor.player.lastPlay, isA<Waiting>());
     await c.stage.settled;
     final region = c.notebook.byId(offered['id']! as String)!;
-    final ai = [for (final s in c.page.strokes.values) if (s.layer == InkLayer.aiTeaching) s];
+    final ai = [
+      for (final s in c.page.strokes.values)
+        if (s.layer == InkLayer.aiTeaching) s
+    ];
     expect(ai, isNotEmpty);
     for (final s in ai) {
       expect(s.bounds.x0 >= region.bounds.x0 && s.bounds.y1 <= region.bounds.y1, isTrue);
@@ -124,6 +132,81 @@ void main() {
     expect(tutor.phase, TutorPhase.yourTurn);
     expect(tutor.message, pack.render(pack.ref('example.step_subtract', {'b': 4})));
     expect(tutor.canTypeReply, isTrue); // this WAIT accepts ink and text
+  });
+
+  test('a typed question is read as written, beside handwritten working', () async {
+    await c.putText(const TextBox(id: 'tb1', at: Offset(80, 90), text: '3x + 7 = 22'));
+    await c.commitStroke(const [InkPoint(80, 160, 0), InkPoint(200, 164, 16)], tool: 'stylus');
+    await c.setQuestionRegion(const Region(60, 70, 300, 200));
+    answerNextTurnWith('ok_example');
+    await tutor.mark();
+    final req = server.to('/turn').single.request;
+    final labels = ((req['crop']! as Map)['labels'] as Map).cast<String, String>();
+    expect(labels['L1'], 'tb1.0');
+    expect((req['question']! as Map)['confirmed_text'], '3x + 7 = 22');
+    expect(req['confirmed_lines'], isNull, reason: 'the handwritten line is still read from the picture');
+    expect(server.to('/turn').single.body['image_base64'], isA<String>());
+    expect(c.notebook.byId('tb1.0')?.isLive, isTrue);
+    await c.stage.settled;
+  });
+
+  test('a box of typed lines only sends no picture, and the tutor circles a typed line', () async {
+    await c.putText(const TextBox(id: 'tb1', at: Offset(80, 90), text: '3x + 7 = 22\n3x = 15'));
+    await c.setQuestionRegion(const Region(60, 70, 400, 200));
+    answerNextTurnWith('ok_diagnose');
+    await tutor.mark();
+    final call = server.to('/turn').single;
+    expect(((call.request['crop']! as Map)['labels'] as Map), {'L1': 'tb1.0', 'L2': 'tb1.1'});
+    expect((call.request['question']! as Map)['confirmed_text'], '3x + 7 = 22');
+    expect(call.request['confirmed_lines'], {'L2': '3x = 15'});
+    expect(call.body['image_base64'], isNull);
+    await c.stage.settled;
+    final circle = c.stage.marks.singleWhere((m) => m.type == 'CIRCLE');
+    expect(circle.objectId, 'tb1.1');
+    expect(circle.bounds.y0, greaterThan(100), reason: 'around the second typed line');
+  });
+
+  test('printed equations are found in a line of printed text', () {
+    expect(TutorSession.printedEquation('Q3. Solve 3x + 7 = 22'), '3x + 7 = 22');
+    expect(TutorSession.printedEquation('(a) 2x \u2212 4 = 10'), '2x - 4 = 10');
+    expect(TutorSession.printedEquation('Name: ________'), isNull);
+  });
+
+  test('a worksheet photo under the box is read on the iPad, confirmed, then marked', () async {
+    tutor.dispose();
+    final reader = _FakePrintedReader([
+      (text: 'Name: ______', box: const Rect.fromLTWH(0.05, 0.05, 0.5, 0.1)),
+      (text: 'Q3. Solve 3x + 7 = 22', box: const Rect.fromLTWH(0.05, 0.2, 0.6, 0.15)),
+    ]);
+    tutor = TutorSession(
+      controller: c,
+      client: client,
+      pack: pack,
+      sleep: (_) async {},
+      printedReader: reader,
+      authorize: (cl) async {
+        if (client.sessionId == null) await client.startSession(pageId: 'p1', packSha256: pack.sha256);
+      },
+    )..player.reducedMotion = true;
+    await c.insertPhoto(await picture(200, 100), area: const Rect.fromLTWH(60, 60, 260, 130));
+    await c.commitStroke(const [InkPoint(80, 260, 0), InkPoint(200, 264, 16)], tool: 'stylus');
+    await c.setQuestionRegion(const Region(40, 40, 400, 300));
+
+    await tutor.mark();
+    expect(reader.calls, 1);
+    expect(server.to('/turn'), isEmpty, reason: 'nothing goes to the tutor before the student confirms');
+    expect(tutor.clarifyIsPrinted, isTrue);
+    expect(tutor.clarify!.entries.single.line.candidates, ['3x + 7 = 22']);
+    expect(tutor.clarify!.complete, isTrue, reason: 'the reading is picked already; Send confirms it');
+
+    answerNextTurnWith('ok_diagnose');
+    await tutor.sendClarify(tutor.clarify!.answers());
+    final req = server.to('/turn').single.request;
+    final labels = ((req['crop']! as Map)['labels'] as Map).cast<String, String>();
+    expect(labels['L1'], endsWith('.printed.0'));
+    expect((req['question']! as Map)['confirmed_text'], '3x + 7 = 22');
+    expect(reader.calls, 1, reason: 'read once per question box');
+    await c.stage.settled;
   });
 
   test('a typed reply answers the open question', () async {
@@ -208,7 +291,11 @@ void main() {
       const TransportResponse(422, {
         'error': 'clarify',
         'lines': [
-          {'label': 'L2', 'candidates': ['3x = 15', '3x = 16'], 'problem': 'disagree'},
+          {
+            'label': 'L2',
+            'candidates': ['3x = 15', '3x = 16'],
+            'problem': 'disagree'
+          },
         ],
       }),
     ]);
@@ -329,7 +416,9 @@ void main() {
         },
       ],
     };
-    server.script('/turn', [TransportResponse(200, {'envelope': transferEnv})]);
+    server.script('/turn', [
+      TransportResponse(200, {'envelope': transferEnv})
+    ]);
     await tutor.mark();
     await c.stage.settled;
     expect(tutor.notice, isNull);
@@ -339,7 +428,10 @@ void main() {
     await tutor.focusTransferItem();
     expect(server.to('/cancel'), isEmpty);
     expect(tutor.activeQuestionText, '2y + 4 = 12');
-    await c.commitStroke([InkPoint(exRegion.bounds.x0 + 10, exRegion.bounds.y0 + 20, 0), InkPoint(exRegion.bounds.x0 + 80, exRegion.bounds.y0 + 24, 16)], tool: 'stylus');
+    await c.commitStroke([
+      InkPoint(exRegion.bounds.x0 + 10, exRegion.bounds.y0 + 20, 0),
+      InkPoint(exRegion.bounds.x0 + 80, exRegion.bounds.y0 + 24, 16)
+    ], tool: 'stylus');
     answerNextTurnWith('ok_acknowledge');
     await tutor.mark();
     await c.stage.settled;
@@ -391,14 +483,13 @@ void main() {
     await tester.tap(find.bySemanticsLabel('More'));
     await tester.pumpAndSettle();
     expect(find.text('Review'), findsOneWidget);
-    expect(find.text('Hide Tutor Ink'), findsWidgets);
-    await tester.tap(find.text('Hide Tutor Ink').last);
+    await tester.ensureVisible(find.text('Tutor Ink'));
+    await tester.tap(find.text('Tutor Ink'));
     await tester.pumpAndSettle();
-    expect(c.showTutorInk, isFalse);
+    expect(c.showTutorInk, isFalse, reason: 'the switch changes in place');
 
-    // Open Review via More
-    await tester.tap(find.bySemanticsLabel('More'));
-    await tester.pumpAndSettle();
+    // Open Review from the same panel
+    await tester.ensureVisible(find.text('Review'));
     await tester.tap(find.text('Review'));
     await tester.pumpAndSettle();
     expect(find.text('Nothing to review today.'), findsOneWidget);
@@ -486,7 +577,9 @@ void main() {
         },
       ],
     };
-    server.script('/turn', [TransportResponse(200, {'envelope': returnEnv})]);
+    server.script('/turn', [
+      TransportResponse(200, {'envelope': returnEnv})
+    ]);
     await tutor.mark();
     await c.stage.settled;
     expect(tutor.phase, TutorPhase.yourTurn);
@@ -523,10 +616,8 @@ void main() {
     // Fresh region must not overlap any student ink stroke and should be placed near y=510.
     for (final s in c.page.strokes.values) {
       final sb = s.bounds;
-      final overlaps = fresh.bounds.x0 < sb.x1 &&
-          sb.x0 < fresh.bounds.x1 &&
-          fresh.bounds.y0 < sb.y1 &&
-          sb.y0 < fresh.bounds.y1;
+      final overlaps =
+          fresh.bounds.x0 < sb.x1 && sb.x0 < fresh.bounds.x1 && fresh.bounds.y0 < sb.y1 && sb.y0 < fresh.bounds.y1;
       expect(overlaps, isFalse);
     }
     expect(fresh.bounds.y0, greaterThanOrEqualTo(350));
@@ -537,4 +628,15 @@ void main() {
     final secondRegions = server.to('/turn').last.request['offered_regions'] as List;
     expect((secondRegions.single as Map)['id'], offeredId);
   });
+}
+
+class _FakePrintedReader implements PrintedTextReader {
+  _FakePrintedReader(this.lines);
+  final List<PrintedLine> lines;
+  int calls = 0;
+  @override
+  Future<List<PrintedLine>?> read(Uint8List png) async {
+    calls++;
+    return lines;
+  }
 }

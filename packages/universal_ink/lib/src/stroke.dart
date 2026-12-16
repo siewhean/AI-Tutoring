@@ -98,6 +98,10 @@ class Stroke {
   final InkLayer layer;
   final String tool;
   final String brushVersion;
+
+  /// Whether this is a highlighter mark: translucent colour behind the ink, never handwriting,
+  /// so it never joins a line object, a crop or a mark request.
+  bool get isHighlight => brushVersion.startsWith('highlighter');
   final double width;
   final String color;
   final List<InkPoint> points;

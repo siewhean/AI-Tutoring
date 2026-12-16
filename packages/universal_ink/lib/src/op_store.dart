@@ -133,11 +133,27 @@ class OpStore {
   }
 
   /// Checks the operation against the page first; only an accepted operation is written.
-  Future<void> append(NotebookOp op) async {
-    page.apply(op);
-    await _raf.writeString('${jsonEncode(op.toJson())}\n');
-    await _raf.flush(); // RandomAccessFile.flush asks the OS to write the bytes to disk
+  ///
+  /// The page changes at once (synchronously); the write joins a queue, so quick edits in a row
+  /// (fast Undo taps) are each written in order instead of colliding on the open file, which
+  /// allows only one pending operation and used to drop the second edit from the log.
+  Future<void> append(NotebookOp op) {
+    try {
+      page.apply(op);
+    } on OpError catch (e) {
+      return Future<void>.error(e); // refused: nothing changes and nothing is written
+    }
+    final line = '${jsonEncode(op.toJson())}\n';
+    final write = _tail.then((_) async {
+      await _raf.writeString(line);
+      await _raf.flush(); // RandomAccessFile.flush asks the OS to write the bytes to disk
+    });
+    _tail = write.catchError((Object _) {}); // a failed write is reported to its caller only
+    return write;
   }
 
-  Future<void> close() => _raf.close();
+  Future<void> _tail = Future<void>.value();
+
+  /// Waits for queued writes, then closes the file.
+  Future<void> close() => _tail.then((_) => _raf.close());
 }

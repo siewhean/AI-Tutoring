@@ -57,9 +57,11 @@ void main() {
 
     PencilSample at(Offset g, int us) => PencilSample(g.dx, g.dy, us.toDouble(), 0.5, 1.2, 0.3);
 
-    testWidgets('a Pencil stroke commits the 240 Hz samples, not the 60 Hz pointer events', (tester) async {
+    Future<void> drawWithSamples(WidgetTester tester, Tool tool) async {
       await tester.binding.setSurfaceSize(const Size(1024, 1366));
       await tester.pumpWidget(CupertinoApp(home: NotebookScreen(controller: c, title: 'Page 1')));
+      c.setTool(tool);
+      await tester.pump();
       const start = Offset(300, 500);
       const t0 = 1000000; // microseconds
 
@@ -80,12 +82,22 @@ void main() {
       }
       native.add(PencilSamples('ended', [at(start + const Offset(66, 20), t0 + 66000)], const []));
       await liftAndSettle(
-          tester, () => g.up(timeStamp: const Duration(microseconds: t0 + 66000)), () => c.page.strokes.isNotEmpty, c: c);
+          tester, () => g.up(timeStamp: const Duration(microseconds: t0 + 66000)), () => c.page.strokes.isNotEmpty,
+          c: c);
 
       final strokes = c.page.strokes.values.toList();
       expect(strokes, hasLength(1));
       expect(strokes.single.points.length, 18, reason: '1 began + 16 moved + 1 ended native samples');
-      expect(strokes.single.brushVersion, 'pen-2');
+    }
+
+    testWidgets('a Pencil stroke commits the 240 Hz samples, not the 60 Hz pointer events', (tester) async {
+      await drawWithSamples(tester, Tool.pen);
+      expect(c.page.strokes.values.single.brushVersion, 'pen-2');
+    });
+
+    testWidgets('the highlighter commits the 240 Hz samples too', (tester) async {
+      await drawWithSamples(tester, Tool.highlighter);
+      expect(c.page.strokes.values.single.isHighlight, isTrue);
     });
 
     testWidgets('a stroke the native side never reports still commits Flutter\'s own points', (tester) async {

@@ -49,7 +49,7 @@ def test_revoke_tool_makes_the_next_request_403(tmp_path):
     t = T(tmp_path)
     t.app.state.store._db.execute("PRAGMA wal_checkpoint")
     env = dict(os.environ, TUTOR_DATA_DIR=str(tmp_path))
-    out = subprocess.run([sys.executable, "-I", str(ROOT / "backend" / "tools" / "revoke_token.py"), "--token", t.token],
+    out = subprocess.run([sys.executable, "-I", str(ROOT / "backend" / "tools" / "revoke_token.py"), f"--token={t.token}"],
                          env=env, capture_output=True, text=True, check=True)
     assert "revoked 1" in out.stdout
     r = t.c.post("/v1/sessions", json={"page_id": "p1", "pack_sha256": t.app.state.pack.sha256}, headers=t.h)

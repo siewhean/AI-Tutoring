@@ -15,7 +15,12 @@ class ClarifySheet extends StatefulWidget {
     required this.prompt,
     required this.onSend,
     required this.onCancel,
+    this.printed = false,
   });
+
+  /// The lines were read from a picture (a worksheet photo or document), not the student's
+  /// writing, so the wording speaks of what the picture says.
+  final bool printed;
 
   final ClarifyForm form;
 
@@ -80,7 +85,7 @@ class _ClarifySheetState extends State<ClarifySheet> {
                       child: Row(children: [
                         Icon(e.chosen == i ? CupertinoIcons.check_mark_circled_solid : CupertinoIcons.circle, size: 22),
                         const SizedBox(width: Tokens.gap),
-                        Flexible(child: Text(e.line.candidates[i], semanticsLabel: 'I wrote ${e.line.candidates[i]}')),
+                        Flexible(child: Text(e.line.candidates[i], semanticsLabel: '${widget.printed ? 'It says' : 'I wrote'} ${e.line.candidates[i]}')),
                       ]),
                     ),
                   CupertinoButton(
@@ -89,13 +94,13 @@ class _ClarifySheetState extends State<ClarifySheet> {
                     padding: const EdgeInsets.symmetric(horizontal: Tokens.gap),
                     alignment: Alignment.centerLeft,
                     onPressed: () => form.notWhatIWrote(e.label),
-                    child: const Text("That's Not What I Wrote"),
+                    child: Text(widget.printed ? "That's Not What It Says" : "That's Not What I Wrote"),
                   ),
                 ] else
                   CupertinoTextField(
                     key: ValueKey('type-${e.label}'),
                     controller: _field(e.label),
-                    placeholder: 'Line ${e.position}, as you wrote it',
+                    placeholder: widget.printed ? 'Line ${e.position}, as printed' : 'Line ${e.position}, as you wrote it',
                     maxLength: maxConfirmedLength,
                     autocorrect: false,
                     enableSuggestions: false,

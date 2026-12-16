@@ -111,9 +111,13 @@ double _r3(double v) => (v * 1000).roundToDouble() / 1000;
 /// Same rule as plan_crop in tools/reference_ink.py: live lines whose centre lies
 /// inside [region] (inclusive), ordered by top, then left, then object ID.
 /// The crop is capped so its longest side is at most [maxPixels] at [scale].
-CropPlan planCrop(LineIndex index, Bounds region, {double scale = 2.0, int maxPixels = 2048}) {
-  final chosen = <LineObject>[];
-  for (final o in index.liveLines()) {
+///
+/// [extra] adds lines that are not ink ([TextLineObject]); they take their place by the same
+/// rule. With none, the plan is exactly the reference one.
+CropPlan planCrop(LineIndex index, Bounds region,
+    {double scale = 2.0, int maxPixels = 2048, Iterable<SemanticObject> extra = const []}) {
+  final chosen = <SemanticObject>[];
+  for (final o in [...index.liveLines(), ...extra]) {
     final b = o.bounds;
     final cx = b.x0 + b.width / 2, cy = b.y0 + b.height / 2;
     if (region.x0 <= cx && cx <= region.x1 && region.y0 <= cy && cy <= region.y1) chosen.add(o);
@@ -136,6 +140,57 @@ CropPlan planCrop(LineIndex index, Bounds region, {double scale = 2.0, int maxPi
   final longest = math.max(bounds.width, bounds.height);
   final s = longest * scale > maxPixels ? maxPixels / longest : scale;
   return CropPlan({for (var i = 0; i < chosen.length; i++) 'L${i + 1}': chosen[i].objectId}, bounds, s);
+}
+
+/// Text on the page that is not ink: a line the student typed, or printed text (on a photo or
+/// an imported document) read on the device and confirmed by the student. The app supplies
+/// these from its own files; they are not in the op log and never change the Python replay.
+/// The tutor names them like any line, and reads [text] as given, never from a picture.
+class TextLineObject implements SemanticObject {
+  TextLineObject({
+    required this.objectId,
+    required this.pageId,
+    required this.bounds,
+    required this.text,
+    this.printed = false,
+  });
+
+  @override
+  final String objectId;
+  @override
+  final String pageId;
+  @override
+  final Bounds bounds;
+
+  /// What the line says.
+  final String text;
+
+  /// Read from a picture (true) rather than typed (false).
+  final bool printed;
+
+  @override
+  SemanticKind get kind => SemanticKind.line;
+  @override
+  int get createdRev => 0;
+  @override
+  int? get invalidatedRev => null;
+  @override
+  List<String> get strokeIds => const [];
+  @override
+  bool get isLive => true;
+
+  @override
+  Map<String, dynamic> toJson() => {
+        'schema_version': '2.1',
+        'object_id': objectId,
+        'kind': 'line',
+        'page_id': pageId,
+        'created_rev': 0,
+        'invalidated_rev': null,
+        'bounds': {'x': bounds.x0, 'y': bounds.y0, 'w': bounds.width, 'h': bounds.height},
+        'stroke_ids': const <String>[],
+        'transcription': text,
+      };
 }
 
 bool _overlaps(Bounds a, Bounds b, double pad) =>
@@ -281,15 +336,31 @@ class SemanticNotebook {
     lines.refresh(page);
   }
 
+  /// Typed lines and confirmed printed text, supplied by the app (see [TextLineObject]).
+  List<TextLineObject> textLines = const [];
+
+  /// Other areas the tutor must not write over, such as photos and typed notes.
+  List<Bounds> blocked = const [];
+
   Iterable<SemanticObject> live({SemanticKind? kind}) sync* {
-    if (kind == null || kind == SemanticKind.line) yield* lines.liveLines();
+    if (kind == null || kind == SemanticKind.line) {
+      yield* lines.liveLines();
+      yield* textLines;
+    }
     for (final r in _regions.values) {
       if (r.isLive && (kind == null || r.kind == kind)) yield r;
     }
   }
 
   /// Invalidated objects too.
-  SemanticObject? byId(String objectId) => lines.objects[objectId] ?? _regions[objectId];
+  SemanticObject? byId(String objectId) => lines.objects[objectId] ?? _regions[objectId] ?? _textLine(objectId);
+
+  TextLineObject? _textLine(String id) {
+    for (final t in textLines) {
+      if (t.objectId == id) return t;
+    }
+    return null;
+  }
 
   Set<String> liveIds() => {for (final o in live()) o.objectId};
 
@@ -333,6 +404,8 @@ class SemanticNotebook {
         for (final s in page.strokes.values) s.bounds,
         for (final r in _regions.values)
           if (r.isLive) r.bounds,
+        for (final t in textLines) t.bounds,
+        ...blocked,
       ],
       minW: minW,
       minH: minH,
@@ -355,7 +428,7 @@ class SemanticNotebook {
     if (r == null || r.kind != SemanticKind.questionRegion || !r.isLive) {
       throw StateError('no live question region $questionRegionId');
     }
-    return _planCrop(lines, r.bounds, scale: scale);
+    return _planCrop(lines, r.bounds, scale: scale, extra: textLines);
   }
 
   Future<RegionObject> _create(SemanticKind kind, Bounds b) async {
@@ -395,4 +468,6 @@ class SemanticNotebook {
   }
 }
 
-CropPlan _planCrop(LineIndex index, Bounds region, {required double scale}) => planCrop(index, region, scale: scale);
+CropPlan _planCrop(LineIndex index, Bounds region,
+        {required double scale, Iterable<SemanticObject> extra = const []}) =>
+    planCrop(index, region, scale: scale, extra: extra);

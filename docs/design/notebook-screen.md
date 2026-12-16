@@ -67,7 +67,7 @@ sizes`): the strip grows downward and wraps; it never truncates the tutor's ques
 ```
 Regular width (iPad portrait or landscape, full screen)
 +--------------------------------------------------------------------------+
-| < Notebooks   Linear equations, page 3 |  Pen  Eraser  Lasso | Undo Redo |  Hint  Ask  [ Mark ] |
+| < Notebooks  Linear equations  Undo Redo  Pen Highlighter Eraser Lasso  |   (empty)   |  Hint  Ask  Conversation  [ Mark ] ... |
 +--------------------------------------------------------------------------+
 |  (o) AI tutor   What made you choose addition here?        [Type reply] [Stop] |   <- caption strip, only while the tutor is active
 +--------------------------------------------------------------------------+
@@ -79,13 +79,21 @@ Regular width (iPad portrait or landscape, full screen)
 |   |  | 2y + 4 = 12              |                                        |
 |   |  +--------------------------+                                        |
 |   |   (margin line)                                                       |
+|   ------------------------------ page gap ------------------------------  |
+|   |  page 2 ...  (pages scroll as one continuous notebook)    [ + Add page ] |
 +--------------------------------------------------------------------------+
+  Conversation opens a side pane with the tutor's turns; the page stays writable beside it.
 
 Compact width (Split View or Slide Over)
 +------------------------------------+
 | <  Page 3        Undo Redo  [Mark] |
-| Pen Eraser Lasso    Hint Ask  ...  |   <- second toolbar row; nothing is removed
+| Pen Hl Eraser Lasso    Hint Ask ...|   <- second toolbar row; nothing is removed
 +------------------------------------+
+
+The middle 160 points of every toolbar row stay empty. iPadOS keeps the top centre for its
+multitasking control and cancels every second quick tap there (measured on iPad Air 5, 9 Dec).
+A tool's options popover hangs just under its own button. The touch that closes it (a tap
+anywhere outside) does nothing else: it never draws, erases or selects.
 | (o) AI tutor  What made you ...    |
 | [Type reply] [Stop]                |
 +------------------------------------+
@@ -102,9 +110,35 @@ Decisions and their sources:
 | Toolbar symbols stay monochrome; indigo appears in the toolbar only on Mark. | `toolbars.md`: "Avoid applying a similar color to toolbar item labels and content layer backgrounds." |
 | Pencil marks the page the moment it touches; there is no "draw mode". A finger scrolls and zooms; a setting lets a finger draw. | `apple-pencil-and-scribble.md`: "Let people make a mark the moment Apple Pencil touches the screen", and "Let people choose when to switch between Apple Pencil and finger input." |
 | Every toolbar control responds to the Pencil as well as a finger. | Same page: a control that ignores Apple Pencil "might seem to be unresponsive". |
-| Undo and Redo get toolbar buttons with the standard symbols, labelled for VoiceOver as "Undo stroke", "Undo erase" and so on. Three finger undo is left to the system. | `undo-and-redo.md`: "use the standard system-provided symbols and put the buttons in a toolbar", "Avoid redefining standard gestures", "Briefly and precisely describe the operation". |
+| Undo and Redo get toolbar buttons with the standard symbols. A two-finger tap undoes and a three-finger tap redoes, as in other iPad notebooks; the brief note names the action ("Undo Erase", "Redo Move"). | `undo-and-redo.md`: "use the standard system-provided symbols and put the buttons in a toolbar", "Avoid redefining standard gestures", "Briefly and precisely describe the operation". |
 | Compact width keeps every function and moves tools to a second toolbar row. | `layout.md`: "Keep functionality the same as size classes change", and "Determine layout based on size classes, not device type or orientation." |
 | All targets at least 44 by 44 pt. | `accessibility.md`, iOS and iPadOS: 44x44 pt default, 28x28 pt minimum. |
+
+### Notebook library and pages (merged from PR 27, 13 Dec)
+
+- The app opens on a notebook library: covers with a title and colour. Back from a notebook
+  returns there. Loose pages from older builds move into a "Recovered pages" notebook on
+  launch, never over an existing file.
+- Inside a notebook, every page sits in one vertical scroll (pan with momentum, pinch to zoom,
+  a zoom badge while zoomed). Each page keeps its own ink file; the Pencil writes on whichever
+  page it touches, and that page's tools and undo apply.
+
+### Writing tools
+
+| Tool | Behaviour |
+| --- | --- |
+| Pen | Three quick sizes, each fine-tuned with a slider; six colours. Draw and hold snaps a line, arrow, triangle, rectangle, ellipse or circle, then keeps following the Pencil (a line's end, a box's corner, or size and turn) until it lifts. Lines snap only to level, upright and 45 degrees; a level line near a rule sits on it. |
+| Highlighter | Even, see-through marks under the ink. Same-colour marks do not darken where they overlap. Hold to straighten. |
+| Eraser | Partial or whole-stroke; an option erases highlighter only. |
+| Lasso | Loop to select, or tap a stroke. Drag to move, corner handle to resize, top handle to turn. Actions: Set as Question, Duplicate, Delete, recolour (highlighter colours when only marks are selected). |
+
+### Alignment guides
+
+While a lasso selection moves or resizes, or a held shape follows the Pencil, its edges,
+centre and line ends lock onto the edges, centres and straight-line ends of other ink, and the
+page centre, within 4 screen points. A thin blue guide spans both items, a light tick plays, and
+the guide goes when the Pencil lifts. Handwriting (under 40 page units each way) is never a
+target, so guides do not flicker across a page of working.
 
 ## The tutor as an AI feature
 

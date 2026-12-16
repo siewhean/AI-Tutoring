@@ -94,8 +94,7 @@ void main() {
       expect(session.needsInvite, isTrue);
 
       expect(await session.submitInviteCode('   '), 'Enter your invite code.');
-      expect(await session.submitInviteCode('BAD'),
-          'That invite code was not accepted. Check it and try again.');
+      expect(await session.submitInviteCode('BAD'), 'That invite code was not accepted. Check it and try again.');
       expect(session.isSignedIn, isFalse);
 
       expect(await session.submitInviteCode('  ALPHA-42  '), isNull);
@@ -135,6 +134,7 @@ void main() {
       await tester.tap(find.bySemanticsLabel('More'));
       await tester.pumpAndSettle();
       expect(find.text('Enter Invite Code'), findsOneWidget);
+      await tester.ensureVisible(find.text('Enter Invite Code'));
       await tester.tap(find.text('Enter Invite Code'));
       await tester.pumpAndSettle();
 

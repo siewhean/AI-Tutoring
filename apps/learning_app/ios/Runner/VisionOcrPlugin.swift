@@ -27,6 +27,10 @@ final class VisionOcrPlugin: NSObject, FlutterPlugin {
       ])
       return
     }
+    if call.method == "recognizeText" {
+      recognizeText(call, result: result)
+      return
+    }
     guard call.method == "recognizeLine" else {
       result(FlutterMethodNotImplemented)
       return
@@ -89,6 +93,53 @@ final class VisionOcrPlugin: NSObject, FlutterPlugin {
       DispatchQueue.main.async {
         result(joined)
       }
+    }
+  }
+
+  /// Printed text in a picture (a worksheet photo or an imported PDF), line by line, each
+  /// with its box as fractions of the picture (top-left origin), top to bottom.
+  private func recognizeText(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard
+      let args = call.arguments as? [String: Any],
+      let typedData = args["png"] as? FlutterStandardTypedData
+    else {
+      result(FlutterError(code: "bad_args", message: "missing png bytes", details: nil))
+      return
+    }
+    let pngData = typedData.data
+    DispatchQueue.global(qos: .userInitiated).async {
+      guard let cgImage = UIImage(data: pngData)?.cgImage else {
+        DispatchQueue.main.async { result([[String: Any]]()) }
+        return
+      }
+      let request = VNRecognizeTextRequest()
+      request.recognitionLevel = .accurate
+      request.usesLanguageCorrection = false
+      request.recognitionLanguages = ["en-US"]
+      let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+      do {
+        try handler.perform([request])
+      } catch {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "vision_error", message: error.localizedDescription, details: nil))
+        }
+        return
+      }
+      // Vision's boxes are normalised with the origin at the bottom left.
+      let lines: [[String: Any]] = (request.results ?? [])
+        .sorted { $0.boundingBox.maxY > $1.boundingBox.maxY }
+        .compactMap { obs in
+          guard let text = obs.topCandidates(1).first?.string else { return nil }
+          let b = obs.boundingBox
+          return [
+            "text": text,
+            "x": Double(b.minX),
+            "y": Double(1 - b.maxY),
+            "w": Double(b.width),
+            "h": Double(b.height),
+          ]
+        }
+      DispatchQueue.main.async { result(lines) }
     }
   }
 }

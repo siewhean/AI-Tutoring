@@ -206,8 +206,8 @@ def group_lines(strokes: list[dict], region: tuple[float, float, float, float] |
     """
     items = []
     for s in strokes:
-        if s["layer"] != "student_ink":
-            continue
+        if s["layer"] != "student_ink" or s.get("brush_version", "").startswith("highlighter"):
+            continue  # highlighter marks are never handwriting (Dart: Stroke.isHighlight)
         x0, y0, x1, y1 = stroke_bounds(s)
         cy = (y0 + y1) / 2
         if region is not None:
