@@ -177,6 +177,29 @@ class Lasso {
   /// [r] under [m], a move or a resize (no turn): the box of its mapped corners.
   static Rect mapRect(List<double> m, Rect r) => Rect.fromPoints(mapPoint(m, r.topLeft), mapPoint(m, r.bottomRight));
 
+  /// A photo's frame under [m]: its middle follows [m] and it grows by [m]'s scale. Photos
+  /// stay upright, so a turn moves them without turning them.
+  static Rect mapFrame(List<double> m, Rect r) {
+    final s = math.sqrt(m[0] * m[0] + m[1] * m[1]);
+    return Rect.fromCenter(center: mapPoint(m, r.center), width: r.width * s, height: r.height * s);
+  }
+
+  /// The move, turn and scale that takes two fingers from [a0], [b0] to [a1], [b1] (page
+  /// units): the point between them follows, the gap between them sets the scale (0.2x to
+  /// 5x) and the line between them sets the turn, pulled square as [snapTurn] does (none
+  /// when [turns] is false).
+  static List<double> twoFinger(Offset a0, Offset b0, Offset a1, Offset b1, {bool turns = true}) {
+    final v0 = b0 - a0, v1 = b1 - a1;
+    if (v0.distance < 1 || v1.distance < 1) return translate((a1 + b1) / 2 - (a0 + b0) / 2);
+    final s = (v1.distance / v0.distance).clamp(0.2, 5.0).toDouble();
+    final turn = !turns
+        ? 0.0
+        : snapTurn(math.atan2(math.sin(v1.direction - v0.direction), math.cos(v1.direction - v0.direction)));
+    final c = s * math.cos(turn), n = s * math.sin(turn);
+    final from = (a0 + b0) / 2, to = (a1 + b1) / 2;
+    return [c, n, -n, c, to.dx - (c * from.dx - n * from.dy), to.dy - (n * from.dx + c * from.dy)];
+  }
+
   static List<double> scaleAbout(Offset anchor, double s) =>
       [s, 0, 0, s, anchor.dx - s * anchor.dx, anchor.dy - s * anchor.dy];
 

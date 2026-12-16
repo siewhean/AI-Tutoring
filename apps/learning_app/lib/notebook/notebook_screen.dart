@@ -760,6 +760,15 @@ class _NotebookScreenState extends State<NotebookScreen> {
               },
             ),
             PanelSwitch(
+              icon: CupertinoIcons.pencil,
+              label: 'Pressure Sensitivity',
+              value: page.prefs.pressure,
+              onChanged: (on) async {
+                await page.prefs.setPressure(on);
+                refresh(() {});
+              },
+            ),
+            PanelSwitch(
               icon: CupertinoIcons.hand_draw,
               label: 'Draw with Finger',
               value: page.fingerDraws,
@@ -1950,7 +1959,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           () {
             final p = t.toPage(box.globalToLocal(Offset(s.x, s.y)));
             return InkPoint(p.dx, p.dy, math.max(0, ((s.timeUs - startUs) / 1000).round()),
-                pressure: s.force, tiltRad: s.tilt, azimuthRad: s.azimuth);
+                pressure: c.prefs.pressure ? s.force : 0.5, tiltRad: s.tilt, azimuthRad: s.azimuth);
           }(),
     ];
   }
@@ -1970,9 +1979,12 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   InkPoint _point(PointerEvent e, PageTransform t) {
     final p = t.toPage(e.localPosition);
     final hasPressure = e.pressureMax > e.pressureMin;
-    final double? pressure = hasPressure
-        ? ((e.pressure - e.pressureMin) / (e.pressureMax - e.pressureMin)).clamp(0.0, 1.0).toDouble()
-        : null;
+    // Pressure Sensitivity off: every point at the same middle pressure, so the line is even.
+    final double? pressure = !c.prefs.pressure
+        ? 0.5
+        : hasPressure
+            ? ((e.pressure - e.pressureMin) / (e.pressureMax - e.pressureMin)).clamp(0.0, 1.0).toDouble()
+            : null;
     final double? tilt = e.kind == PointerDeviceKind.stylus ? e.tilt.clamp(0.0, 1.571).toDouble() : null;
     final double? azimuth = e.kind == PointerDeviceKind.stylus
         ? ((e.orientation + 2 * math.pi) % (2 * math.pi)).clamp(0.0, 6.284).toDouble()
@@ -2538,6 +2550,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   }
 
   double _turn = 0; // radians, while the turn handle is dragged
+  int _pinchSeen = 0; // the controller's two-finger moves already applied to [_region]
 
   /// The kept loop follows the selection it surrounds.
   void _moveRegion(List<double> m) {
@@ -2694,10 +2707,17 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
       if (c.tool != Tool.text && _editing != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_commitTyping()));
       }
+      // Two fingers holding the selection move the region around it too once they lift.
+      if (c.pinchCount != _pinchSeen) {
+        _pinchSeen = c.pinchCount;
+        final m = c.lastPinch;
+        if (m != null) _moveRegion(m);
+      }
+      final live = _dragMatrix ?? c.pinchMatrix;
       final selected = c.selection;
       final itemsBox = _itemsBox;
-      final box = selectionBox(c.page, selected, _dragMatrix, extra: itemsBox);
-      final riding = _dragMatrix != null && c.selectionHasItems;
+      final box = selectionBox(c.page, selected, live, extra: itemsBox);
+      final riding = live != null && c.selectionHasItems;
       final ridingTexts = riding ? {for (final b in c.selectedTexts) b.id} : const <String>{};
       final ridingPhotos = riding ? {for (final ph in c.selectedPhotos) ph.id} : const <String>{};
       final pickedId = c.tool == Tool.lasso ? c.selectedPhoto : null;
@@ -2733,7 +2753,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                         backgroundImage: c.backgroundImage,
                         backgroundVersion: c.backgroundVersion,
                         selection: selected,
-                        selectionMatrix: _dragMatrix,
+                        selectionMatrix: live,
                         selectionVersion: Object.hash(_selVersion, c.revision, c.text.version, c.photos.version),
                         selectionExtra: itemsBox,
                         selectionRegion: _liveRegion,
@@ -2747,7 +2767,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                             if (ph.id == _photoLive?.id)
                               _photoLive!
                             else if (ridingPhotos.contains(ph.id))
-                              ph.copyWith(frame: Lasso.mapRect(_dragMatrix!, ph.frame))
+                              ph.copyWith(frame: Lasso.mapFrame(live!, ph.frame))
                             else
                               ph,
                         ],
@@ -2773,7 +2793,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                       moving: _textMoving,
                       moveBy: _textMoveBy,
                       riding: ridingTexts,
-                      ridingMatrix: _dragMatrix,
+                      ridingMatrix: live,
                     ),
                   ),
                   if (_editing != null) _editor(_editing!, fitted),

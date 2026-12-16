@@ -59,6 +59,7 @@ class _DocumentCanvasState extends State<DocumentCanvas> with SingleTickerProvid
   /// A page started writing. A touch already down was the hand landing just before the
   /// Pencil: it stops scrolling and is never a tap.
   void _pencilDown() {
+    if (_selPage != null) _dropSelection(keep: false);
     if (_touches.isEmpty) return;
     _taps.reset();
     _stopFling();
@@ -67,6 +68,64 @@ class _DocumentCanvasState extends State<DocumentCanvas> with SingleTickerProvid
   }
 
   bool get _pinching => _touches.length >= 2;
+
+  // Two fingers on a lasso selection move, turn and scale it instead of the pages (as in
+  // Notability). Where the two fingers started, in the selected page's units.
+  int? _selPage;
+  Offset _selA = Offset.zero, _selB = Offset.zero;
+  List<double>? _selLast; // the newest matrix that keeps the ink on the page
+
+  /// [screen] (this canvas's coordinates) in page [i]'s units.
+  Offset _toPage(int i, Offset screen) {
+    final s = _fittedBase.scale, z = _view.zoom, pan = _view.pan;
+    final fx = _fittedBase.offset.dx, fy = _fittedBase.offset.dy + i * _pitch;
+    return Offset(((screen.dx - pan.dx) / z - fx) / s, ((screen.dy - pan.dy) / z - fy) / s);
+  }
+
+  /// When a second finger lands, starts moving the selection if either finger is on it.
+  void _maybeHoldSelection() {
+    final c = activeC;
+    if (_touches.length != 2 || c.tool != Tool.lasso || !c.hasSelection) return;
+    final box = c.selectionBounds;
+    if (box == null) return;
+    final i = doc.activePageIndex;
+    final pts = _touches.values.map((p) => _toPage(i, p)).toList();
+    final reach = 24 / (_fittedBase.scale * _view.zoom); // 24 screen points around it
+    if (!pts.any((p) => box.inflate(reach).contains(p))) return;
+    _selPage = i;
+    _selA = pts[0];
+    _selB = pts[1];
+    _selLast = null;
+  }
+
+  void _moveSelectionByFingers() {
+    final i = _selPage!;
+    final now = _touches.values.take(2).map((p) => _toPage(i, p)).toList();
+    final c = activeC;
+    // Notes and photos stay upright, so a selection holding them only moves and scales.
+    final m = Lasso.twoFinger(_selA, _selB, now[0], now[1], turns: !c.selectionHasItems);
+    if (!c.selectionFits(m)) return; // held where it is while any ink would leave the page
+    _selLast = m;
+    c.previewPinch(m);
+    setState(() {});
+  }
+
+  /// The fingers lifted (or one did): the selection stays where they left it, one Undo.
+  void _dropSelection({bool keep = true}) {
+    final m = _selLast;
+    _selPage = null;
+    _selLast = null;
+    _touches.clear();
+    _panning = false;
+    final c = activeC;
+    if (keep && m != null) {
+      unawaited(c.transformSelection(m).then((_) {
+        if (mounted) setState(() {});
+      }));
+    } else {
+      c.previewPinch(null);
+    }
+  }
 
   VelocityTracker _velocity = VelocityTracker.withKind(PointerDeviceKind.touch);
   late final Ticker _flingTicker = createTicker(_flingTick);
@@ -210,14 +269,20 @@ class _DocumentCanvasState extends State<DocumentCanvas> with SingleTickerProvid
     }
     _taps.down(e.pointer, e.localPosition, e.timeStamp);
     _touches[e.pointer] = e.localPosition;
+    if (_selPage != null) return; // a third finger on a held selection changes nothing
     _rebaseline();
     _velocity.addPosition(e.timeStamp, _focal);
+    _maybeHoldSelection();
   }
 
   void _move(PointerMoveEvent e) {
     if (!_touches.containsKey(e.pointer)) return;
     _touches[e.pointer] = e.localPosition;
     _taps.move(e.pointer, e.localPosition);
+    if (_selPage != null) {
+      if (!_taps.candidate) _moveSelectionByFingers();
+      return;
+    }
     // One finger scrolls only once it has moved past the touch slop, as in any iPad scroll
     // view, so a hand settling on the glass before the Pencil lands never shifts the pages.
     if (_pinching) {
@@ -248,6 +313,13 @@ class _DocumentCanvasState extends State<DocumentCanvas> with SingleTickerProvid
       tap = _taps.up(e.pointer, e.timeStamp);
     } else {
       _taps.cancel(e.pointer);
+    }
+    if (_selPage != null) {
+      // A two-finger tap on the selection is still Undo; a real move keeps the selection where
+      // it was left. The other finger then does nothing until it lifts.
+      _dropSelection(keep: tap == null);
+      if (tap != null) unawaited(_fingerTap(tap));
+      return;
     }
     if (tap != null) {
       unawaited(_fingerTap(tap));

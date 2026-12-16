@@ -942,7 +942,7 @@ class NotebookController extends ChangeNotifier {
         await putText(b.copyWith(at: Lasso.mapPoint(m, b.at)));
       }
       for (final ph in pics) {
-        await putPhoto(ph.copyWith(frame: Lasso.mapRect(m, ph.frame)));
+        await putPhoto(ph.copyWith(frame: Lasso.mapFrame(m, ph.frame)));
       }
     });
   }
@@ -955,6 +955,43 @@ class NotebookController extends ChangeNotifier {
     final m = Lasso.rotateAbout(anchor, angle);
     if (!Lasso.fitsPage(selectedStrokes, m, Tokens.pageWidth, Tokens.pageHeight)) return;
     await _append(TransformStrokes(ids, m), label: 'Rotate');
+  }
+
+  /// The selection as two fingers are moving it (page matrix), shown until they lift.
+  List<double>? get pinchMatrix => _pinchMatrix;
+  List<double>? _pinchMatrix;
+
+  /// Counts finished two-finger moves; [lastPinch] is the newest one's matrix, so a page can
+  /// move what it draws around the selection with it.
+  int pinchCount = 0;
+  List<double>? lastPinch;
+
+  /// Shows the selection moved by [m] while two fingers hold it; null hides the preview.
+  void previewPinch(List<double>? m) {
+    if (_pinchMatrix == m) return;
+    _pinchMatrix = m;
+    notifyListeners();
+  }
+
+  /// Whether every stroke of the selection stays on the page under [m].
+  bool selectionFits(List<double> m) => Lasso.fitsPage(selectedStrokes, m, Tokens.pageWidth, Tokens.pageHeight);
+
+  /// Moves, turns and scales the selection by [m] (two fingers on it), notes and photos
+  /// riding along. Nothing happens if any ink would leave the page. One undo step.
+  Future<void> transformSelection(List<double> m) async {
+    _pinchMatrix = null;
+    final ids = selection.toList();
+    final still = (m[0] - 1).abs() < 0.002 && m[1].abs() < 0.002 && m[4].abs() < 0.3 && m[5].abs() < 0.3;
+    if (!hasSelection || still || !selectionFits(m)) {
+      notifyListeners();
+      return;
+    }
+    lastPinch = m;
+    pinchCount++;
+    await _transformItems(m, () async {
+      if (ids.isNotEmpty) await _append(TransformStrokes(ids, m), label: 'Transform');
+    });
+    notifyListeners();
   }
 
   /// Scales the selection about [anchor], kept inside the page. One undo step.

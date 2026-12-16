@@ -57,8 +57,10 @@ class PenFavourite {
 
 /// Notebook settings shared by every page and notebook, kept in `notebooks/settings.json`.
 class NotebookPrefs extends ChangeNotifier {
-  NotebookPrefs._(this._file, this._toolPlace, {bool pinchZoom = true, List<PenFavourite> favourites = const []})
+  NotebookPrefs._(this._file, this._toolPlace,
+      {bool pinchZoom = true, bool pressure = true, List<PenFavourite> favourites = const []})
       : _pinchZoom = pinchZoom,
+        _pressure = pressure,
         _favourites = [...favourites];
 
   /// Kept in memory only (tests, and a page opened outside a library).
@@ -67,6 +69,7 @@ class NotebookPrefs extends ChangeNotifier {
   final File? _file;
   ToolPlace _toolPlace;
   bool _pinchZoom;
+  bool _pressure;
   final List<PenFavourite> _favourites;
 
   /// How many set-ups the favourites row holds.
@@ -104,16 +107,28 @@ class NotebookPrefs extends ChangeNotifier {
     await _save();
   }
 
+  /// Whether pressing harder with the Pencil makes the pen line thicker; off, every line
+  /// keeps one even width.
+  bool get pressure => _pressure;
+
+  Future<void> setPressure(bool on) async {
+    if (on == _pressure) return;
+    _pressure = on;
+    notifyListeners();
+    await _save();
+  }
+
   /// Reads the saved settings; a missing or damaged file means the defaults.
   static Future<NotebookPrefs> open(File file) async {
     var place = ToolPlace.topLeft;
-    var pinch = true;
+    var pinch = true, pressure = true;
     final favourites = <PenFavourite>[];
     try {
       if (await file.exists()) {
         final json = (jsonDecode(await file.readAsString()) as Map).cast<String, dynamic>();
         place = ToolPlace.values.firstWhere((p) => p.name == json['toolPlace'], orElse: () => ToolPlace.topLeft);
         pinch = json['pinchZoom'] != false;
+        pressure = json['pressure'] != false;
         for (final f in (json['favourites'] as List?) ?? const []) {
           final fav = PenFavourite.fromJson(f);
           if (fav != null && !favourites.contains(fav) && favourites.length < maxFavourites) favourites.add(fav);
@@ -122,7 +137,7 @@ class NotebookPrefs extends ChangeNotifier {
     } on Object {
       // Defaults rather than fail to open the notebook.
     }
-    return NotebookPrefs._(file, place, pinchZoom: pinch, favourites: favourites);
+    return NotebookPrefs._(file, place, pinchZoom: pinch, pressure: pressure, favourites: favourites);
   }
 
   Future<void> setToolPlace(ToolPlace place) async {
@@ -141,6 +156,7 @@ class NotebookPrefs extends ChangeNotifier {
           'version': 1,
           'toolPlace': _toolPlace.name,
           'pinchZoom': _pinchZoom,
+          'pressure': _pressure,
           'favourites': [for (final f in _favourites) f.toJson()],
         }),
         flush: true);
