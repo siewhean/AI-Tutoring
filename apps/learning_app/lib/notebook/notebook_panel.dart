@@ -1,4 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import '../design/tokens.dart';
 import 'notebook_prefs.dart';
@@ -406,6 +407,90 @@ class ToolPlacePicker extends StatelessWidget {
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 13, color: CupertinoColors.secondaryLabel.resolveFrom(context))),
       ]),
+    );
+  }
+}
+
+/// One tool in [ToolListEditor]: its name in settings, what it is called, and its picture.
+typedef ToolEntry = ({String id, String label, Widget glyph});
+
+/// The toolbar's tools in their order, each with a switch to show or hide it and a handle
+/// to drag it up or down. VoiceOver users move a tool with the Move Up and Move Down actions.
+class ToolListEditor extends StatelessWidget {
+  const ToolListEditor({
+    super.key,
+    required this.tools,
+    required this.hidden,
+    required this.onReorder,
+    required this.onHidden,
+  });
+
+  final List<ToolEntry> tools;
+  final Set<String> hidden;
+  final ValueChanged<List<String>> onReorder;
+  final void Function(String id, bool hidden) onHidden;
+
+  void _move(int from, int to) {
+    final ids = [for (final t in tools) t.id];
+    final id = ids.removeAt(from);
+    ids.insert(to.clamp(0, ids.length), id);
+    onReorder(ids);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = tools.length - hidden.length;
+    return ReorderableList(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: tools.length,
+      onReorderItem: _move,
+      itemBuilder: (context, i) {
+        final t = tools[i];
+        final on = !hidden.contains(t.id);
+        return Semantics(
+          key: ValueKey(t.id),
+          container: true,
+          customSemanticsActions: {
+            if (i > 0) const CustomSemanticsAction(label: 'Move Up'): () => _move(i, i - 1),
+            if (i < tools.length - 1) const CustomSemanticsAction(label: 'Move Down'): () => _move(i, i + 1),
+          },
+          child: Container(
+            color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+            constraints: const BoxConstraints(minHeight: Tokens.minTarget),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            child: Row(children: [
+              SizedBox(width: 26, height: 26, child: t.glyph),
+              const SizedBox(width: 12),
+              Expanded(
+                  child:
+                      Text(t.label, style: TextStyle(fontSize: 17, color: CupertinoColors.label.resolveFrom(context)))),
+              Semantics(
+                container: true,
+                label: 'Show ${t.label}',
+                child: CupertinoSwitch(
+                  value: on,
+                  // The last tool shown stays: there is always something to write with.
+                  onChanged: on && shown <= 1 ? null : (v) => onHidden(t.id, !v),
+                ),
+              ),
+              ReorderableDragStartListener(
+                index: i,
+                child: Semantics(
+                  container: true,
+                  label: 'Reorder ${t.label}',
+                  child: SizedBox(
+                    width: Tokens.minTarget,
+                    height: Tokens.minTarget,
+                    child: Icon(CupertinoIcons.line_horizontal_3,
+                        color: CupertinoColors.tertiaryLabel.resolveFrom(context)),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        );
+      },
     );
   }
 }

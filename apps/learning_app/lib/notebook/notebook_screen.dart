@@ -759,6 +759,29 @@ class _NotebookScreenState extends State<NotebookScreen> {
                 refresh(() {});
               },
             ),
+            ToolListEditor(
+              tools: [
+                for (final name in page.prefs.toolOrder)
+                  (
+                    id: name,
+                    label: Tokens.toolNames[Tool.values.byName(name).index],
+                    glyph: _toolGlyph(page, Tool.values.byName(name)),
+                  ),
+              ],
+              hidden: page.prefs.hiddenTools,
+              onReorder: (order) async {
+                await page.prefs.setToolOrder(order);
+                refresh(() {});
+                if (mounted) setState(() {});
+              },
+              onHidden: (name, hide) async {
+                await page.prefs.setToolHidden(name, hide);
+                // A hidden tool cannot stay in hand: take the first one still shown.
+                if (hide && page.tool.name == name) page.setTool(page.shownTools.first);
+                refresh(() {});
+                if (mounted) setState(() {});
+              },
+            ),
             PanelSwitch(
               icon: CupertinoIcons.pencil,
               label: 'Pressure Sensitivity',
@@ -927,6 +950,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
                 area: area,
                 finger: at,
                 liftAbove: nav != null,
+                tools: c.shownTools.length,
               );
             }),
           ),
@@ -2966,23 +2990,30 @@ class _ZoomBadgeState extends State<_ZoomBadge> {
   }
 }
 
-/// The five drawing tool buttons, each a target its options popover can follow.
+/// [t]'s toolbar picture, in the colour it writes in.
+Widget _toolGlyph(NotebookController c, Tool t) => switch (t) {
+      Tool.pen => ToolGlyph.pen(ink: strokeColor(c.penHex)),
+      Tool.highlighter => ToolGlyph.highlighter(ink: strokeColor(c.highlightHex)),
+      Tool.eraser => const ToolGlyph.eraser(),
+      Tool.lasso => const ToolGlyph.lasso(),
+      Tool.text => const ToolGlyph.text(),
+    };
+
+/// The drawing tool buttons the student keeps, in their order (More > Tools > Edit Tools),
+/// each a target its options popover can follow.
 List<Widget> _toolButtons(NotebookController c, Map<Tool, LayerLink> links) {
   Widget tool(Tool t, {required Widget glyph, required String label}) => CompositedTransformTarget(
         link: links[t]!,
         child: _IconButton(glyph: glyph, label: label, selected: c.tool == t, onPressed: () => c.tapTool(t)),
       );
-  return [
-    tool(Tool.pen,
-        glyph: ToolGlyph.pen(ink: strokeColor(c.penHex)),
-        label: 'Pen, ${c.penColorName}, ${Tokens.sizeNames[c.penSize]}'),
-    tool(Tool.highlighter,
-        glyph: ToolGlyph.highlighter(ink: strokeColor(c.highlightHex)),
-        label: 'Highlighter, ${c.highlightColorName}, ${Tokens.sizeNames[c.highlightSize]}'),
-    tool(Tool.eraser, glyph: const ToolGlyph.eraser(), label: 'Eraser'),
-    tool(Tool.lasso, glyph: const ToolGlyph.lasso(), label: 'Lasso'),
-    tool(Tool.text, glyph: const ToolGlyph.text(), label: 'Text'),
-  ];
+  String label(Tool t) => switch (t) {
+        Tool.pen => 'Pen, ${c.penColorName}, ${Tokens.sizeNames[c.penSize]}',
+        Tool.highlighter => 'Highlighter, ${c.highlightColorName}, ${Tokens.sizeNames[c.highlightSize]}',
+        Tool.eraser => 'Eraser',
+        Tool.lasso => 'Lasso',
+        Tool.text => 'Text',
+      };
+  return [for (final t in c.shownTools) tool(t, glyph: _toolGlyph(c, t), label: label(t))];
 }
 
 /// The drawing tools floating over the page at [place]: a row in a corner, or a column down
@@ -3020,10 +3051,12 @@ class _ToolPaletteState extends State<_ToolPalette> {
   final GlobalKey _box = GlobalKey();
 
   // The palette's size: a handle and five 44-point buttons, inside 4 points of padding.
-  static const double _thick = Tokens.minTarget + 8, _long = 28 + 5 * Tokens.minTarget + 8;
+  static const double _thick = Tokens.minTarget + 8;
+  static double _long(int tools) => 28 + tools * Tokens.minTarget + 8;
 
   /// The palette's size at [p].
-  static Size sizeAt(ToolPlace p) => p.vertical ? const Size(_thick, _long) : const Size(_long, _thick);
+  /// The palette's size at [p] holding [tools] buttons.
+  static Size sizeAt(ToolPlace p, int tools) => p.vertical ? Size(_thick, _long(tools)) : Size(_long(tools), _thick);
 
   /// Where the palette sits for [p] in an area of [size], given its own [box] size.
   Offset _origin(ToolPlace p, Size size, Size box) => origin(p, size, box, liftAbove: widget.liftAbove);
@@ -3111,7 +3144,7 @@ class _ToolPaletteState extends State<_ToolPalette> {
     );
     return LayoutBuilder(builder: (context, box) {
       final size = Size(box.maxWidth, box.maxHeight);
-      final mine = vertical ? const Size(_thick, _long) : const Size(_long, _thick);
+      final mine = sizeAt(widget.place, buttons.length);
       final at = _dragAt ?? _origin(widget.place, size, mine);
       return Stack(children: [
         Positioned(left: at.dx, top: at.dy, child: palette),
@@ -3208,9 +3241,11 @@ class _ToolsMoverState extends State<_ToolsMover> {
 
 /// While the tools move: an outline where they will land, and a small pill under the finger.
 class _ToolsDropPreview extends StatelessWidget {
-  const _ToolsDropPreview({required this.place, required this.area, required this.finger, required this.liftAbove});
+  const _ToolsDropPreview(
+      {required this.place, required this.area, required this.finger, required this.liftAbove, required this.tools});
 
   final ToolPlace place;
+  final int tools; // how many tool buttons are shown
   final Size area;
   final Offset finger;
   final bool liftAbove;
@@ -3219,7 +3254,7 @@ class _ToolsDropPreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final blue = CupertinoColors.systemBlue.resolveFrom(context);
     // In the top bar, the tools sit along its left; preview them at the top left of the page.
-    final shape = _ToolPaletteState.sizeAt(place);
+    final shape = _ToolPaletteState.sizeAt(place, tools);
     final at = place == ToolPlace.topLeft
         ? const Offset(Tokens.gap, Tokens.gap)
         : _ToolPaletteState.origin(place, area, shape, liftAbove: liftAbove);

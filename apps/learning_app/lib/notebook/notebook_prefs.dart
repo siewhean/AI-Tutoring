@@ -58,9 +58,15 @@ class PenFavourite {
 /// Notebook settings shared by every page and notebook, kept in `notebooks/settings.json`.
 class NotebookPrefs extends ChangeNotifier {
   NotebookPrefs._(this._file, this._toolPlace,
-      {bool pinchZoom = true, bool pressure = true, List<PenFavourite> favourites = const []})
+      {bool pinchZoom = true,
+      bool pressure = true,
+      List<PenFavourite> favourites = const [],
+      List<String> toolOrder = toolNames,
+      Set<String> hiddenTools = const {}})
       : _pinchZoom = pinchZoom,
         _pressure = pressure,
+        _toolOrder = [...toolOrder],
+        _hiddenTools = {...hiddenTools},
         _favourites = [...favourites];
 
   /// Kept in memory only (tests, and a page opened outside a library).
@@ -70,6 +76,8 @@ class NotebookPrefs extends ChangeNotifier {
   ToolPlace _toolPlace;
   bool _pinchZoom;
   bool _pressure;
+  final List<String> _toolOrder;
+  final Set<String> _hiddenTools;
   final List<PenFavourite> _favourites;
 
   /// How many set-ups the favourites row holds.
@@ -107,6 +115,56 @@ class NotebookPrefs extends ChangeNotifier {
     await _save();
   }
 
+  /// The drawing tools by name, in their first order (the names of `Tool`).
+  static const toolNames = ['pen', 'highlighter', 'eraser', 'lasso', 'text'];
+
+  /// Every tool, in the order the student set (More > Tools > Edit Tools).
+  List<String> get toolOrder => List.unmodifiable(_toolOrder);
+
+  /// Tools the student took out of the toolbar.
+  Set<String> get hiddenTools => Set.unmodifiable(_hiddenTools);
+
+  Future<void> setToolOrder(List<String> order) async {
+    final next = _cleanOrder(order);
+    if (_sameList(next, _toolOrder)) return;
+    _toolOrder
+      ..clear()
+      ..addAll(next);
+    notifyListeners();
+    await _save();
+  }
+
+  /// Shows or hides [tool]. Returns false, changing nothing, when it is the last one shown:
+  /// the toolbar always keeps a tool to write with.
+  Future<bool> setToolHidden(String tool, bool hidden) async {
+    if (!toolNames.contains(tool)) return false;
+    if (hidden && !_hiddenTools.contains(tool) && _hiddenTools.length >= toolNames.length - 1) return false;
+    if (hidden ? !_hiddenTools.add(tool) : !_hiddenTools.remove(tool)) return true;
+    notifyListeners();
+    await _save();
+    return true;
+  }
+
+  /// [order] kept to known tools, each once, with any missing one added at the end.
+  static List<String> _cleanOrder(Iterable<String> order) {
+    final out = <String>[];
+    for (final t in order) {
+      if (toolNames.contains(t) && !out.contains(t)) out.add(t);
+    }
+    for (final t in toolNames) {
+      if (!out.contains(t)) out.add(t);
+    }
+    return out;
+  }
+
+  static bool _sameList(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
   /// Whether pressing harder with the Pencil makes the pen line thicker; off, every line
   /// keeps one even width.
   bool get pressure => _pressure;
@@ -122,6 +180,8 @@ class NotebookPrefs extends ChangeNotifier {
   static Future<NotebookPrefs> open(File file) async {
     var place = ToolPlace.topLeft;
     var pinch = true, pressure = true;
+    var order = toolNames;
+    var hidden = <String>{};
     final favourites = <PenFavourite>[];
     try {
       if (await file.exists()) {
@@ -129,6 +189,12 @@ class NotebookPrefs extends ChangeNotifier {
         place = ToolPlace.values.firstWhere((p) => p.name == json['toolPlace'], orElse: () => ToolPlace.topLeft);
         pinch = json['pinchZoom'] != false;
         pressure = json['pressure'] != false;
+        order = _cleanOrder([for (final t in (json['toolOrder'] as List?) ?? const []) '$t']);
+        hidden = {
+          for (final t in (json['hiddenTools'] as List?) ?? const [])
+            if (toolNames.contains('$t')) '$t'
+        };
+        if (hidden.length >= toolNames.length) hidden = {}; // never an empty toolbar
         for (final f in (json['favourites'] as List?) ?? const []) {
           final fav = PenFavourite.fromJson(f);
           if (fav != null && !favourites.contains(fav) && favourites.length < maxFavourites) favourites.add(fav);
@@ -137,7 +203,8 @@ class NotebookPrefs extends ChangeNotifier {
     } on Object {
       // Defaults rather than fail to open the notebook.
     }
-    return NotebookPrefs._(file, place, pinchZoom: pinch, pressure: pressure, favourites: favourites);
+    return NotebookPrefs._(file, place,
+        pinchZoom: pinch, pressure: pressure, favourites: favourites, toolOrder: order, hiddenTools: hidden);
   }
 
   Future<void> setToolPlace(ToolPlace place) async {
@@ -157,6 +224,11 @@ class NotebookPrefs extends ChangeNotifier {
           'toolPlace': _toolPlace.name,
           'pinchZoom': _pinchZoom,
           'pressure': _pressure,
+          'toolOrder': _toolOrder,
+          'hiddenTools': [
+            for (final t in toolNames)
+              if (_hiddenTools.contains(t)) t
+          ],
           'favourites': [for (final f in _favourites) f.toJson()],
         }),
         flush: true);

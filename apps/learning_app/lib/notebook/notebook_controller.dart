@@ -829,6 +829,12 @@ class NotebookController extends ChangeNotifier {
   Set<String> _texts = {}, _photos = {};
 
   /// Whether the lasso has picked anything that moves as a group.
+  /// The tools in the toolbar: the student's order, without the ones they hid.
+  List<Tool> get shownTools => [
+        for (final name in prefs.toolOrder)
+          if (!prefs.hiddenTools.contains(name)) Tool.values.byName(name)
+      ];
+
   bool get hasSelection => selection.isNotEmpty || selectedTexts.isNotEmpty || selectedPhotos.isNotEmpty;
 
   /// Whether notes or photos ride with the ink (which then cannot be turned).
