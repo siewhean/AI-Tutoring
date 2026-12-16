@@ -15,7 +15,7 @@ import 'package:universal_ink/universal_ink.dart';
 import 'settle.dart';
 
 List<InkPoint> hLine(double x0, double x1, double y) => [
-      for (var x = x0; x <= x1; x += 10) InkPoint(x, y, ((x - x0) * 2).round(), pressure: 0.5),
+      for (var x = x0; x <= x1; x += 10) InkPoint(x, y, ((x - x0) * 2).round(), pressure: 0.4 + (x % 30) / 100),
     ];
 
 List<Offset> square(double x0, double y0, double x1, double y1) =>

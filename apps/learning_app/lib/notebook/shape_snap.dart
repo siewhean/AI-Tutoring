@@ -282,6 +282,41 @@ class ShapeSnap {
   }
 
   /// Even ink: a steady mid pressure, so the pen draws the shape at its normal width.
+  /// The handles a snapped line or shape is edited by: a straight line's two ends, or a
+  /// closed polygon's corners (3 to 6). Null for anything else (handwriting, an ellipse, an
+  /// arrow), which keeps the box handles. Works after a move, resize or turn, which keep a
+  /// snapped shape's points exactly on its sides.
+  static List<Offset>? editableCorners(List<InkPoint> pts, {double tolerance = 1.5}) {
+    if (pts.length < 2) return null;
+    // A snapped shape is drawn at one even pressure; a hand-drawn stroke never is.
+    final pressure = pts.first.pressure;
+    if (pts.any((p) => p.pressure != pressure)) return null;
+    final ps = [for (final p in pts) Offset(p.x, p.y)];
+    final a = ps.first, b = ps.last;
+    if ((b - a).distance >= minLine / 2) {
+      return ps.every((p) => _distToSegment(p, a, b) <= tolerance) ? [a, b] : null;
+    }
+    if ((b - a).distance > tolerance * 2 || ps.length < 8) return null;
+    final closed = _simplify(ps, tolerance);
+    final corners = closed.sublist(0, closed.length - 1);
+    if (corners.length < 3 || corners.length > 6) return null;
+    for (var i = 0; i < corners.length; i++) {
+      if ((corners[(i + 1) % corners.length] - corners[i]).distance < 12) return null;
+    }
+    bool onSides(Offset p) {
+      for (var i = 0; i < corners.length; i++) {
+        if (_distToSegment(p, corners[i], corners[(i + 1) % corners.length]) <= tolerance) return true;
+      }
+      return false;
+    }
+
+    return ps.every(onSides) ? corners : null;
+  }
+
+  /// Clean points for a shape edited by its [corners]: a line for two, else a closed polygon.
+  static List<InkPoint> fromCorners(List<Offset> corners, int t0) =>
+      corners.length == 2 ? line(_pt(corners[0], t0), _pt(corners[1], t0)) : polygon(corners, t0);
+
   static const double _pressure = 0.5;
 
   static InkPoint _pt(Offset p, int t) => InkPoint(p.dx, p.dy, t, pressure: _pressure);

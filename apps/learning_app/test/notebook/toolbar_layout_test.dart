@@ -208,6 +208,43 @@ void main() {
     expect(tester.getRect(pen()).top, lessThan(80));
   });
 
+  testWidgets('press and hold the tools in the top bar, then drag them to the right side and back', (tester) async {
+    const size = Size(1180, 820);
+    await pump(tester, size);
+    await tester.pump();
+    c.tapTool(Tool.eraser);
+    await tester.pump();
+
+    // Hold the Lasso button still, then drag: the lasso is not picked, the tools move.
+    final g = await tester.startGesture(tester.getCenter(find.bySemanticsLabel('Lasso')));
+    await tester.pump(const Duration(milliseconds: 450));
+    await g.moveTo(Offset(size.width - 40, size.height / 2));
+    await tester.pump();
+    expect(find.text('Right Side'), findsOneWidget, reason: 'the landing spot is shown');
+    await g.up();
+    await tester.pump();
+    await tester.pump();
+    expect(c.prefs.toolPlace, ToolPlace.right);
+    expect(c.tool, Tool.eraser, reason: 'a hold is not a tap');
+    expect(tester.getRect(pen()).right, greaterThan(size.width - 80));
+
+    // From the palette's buttons, back up into the top bar.
+    final g2 = await tester.startGesture(tester.getCenter(highlighter()));
+    await tester.pump(const Duration(milliseconds: 450));
+    await g2.moveTo(const Offset(80, 30));
+    await tester.pump();
+    await g2.up();
+    await tester.pump();
+    await tester.pump();
+    expect(c.prefs.toolPlace, ToolPlace.topLeft);
+    expect(c.tool, Tool.eraser);
+
+    // A quick tap still picks a tool.
+    await tester.tap(find.bySemanticsLabel('Lasso'));
+    await tester.pump();
+    expect(c.tool, Tool.lasso);
+  });
+
   testWidgets('More shows a panel: picking a tool spot and a switch change things in place', (tester) async {
     await pump(tester, const Size(1180, 820));
     await tester.tap(find.bySemanticsLabel('More'));

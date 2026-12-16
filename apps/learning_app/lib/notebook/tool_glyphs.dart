@@ -14,7 +14,8 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 ///   21 long, laid on the same 45 degree diagonal with the tip at the lower left. Only the tip
 ///   differs, so none of them looks bigger or heavier than the others.
 /// - Each tip is filled: with the current ink for the pen and highlighter (so the colour shows
-///   without opening the options), and with a light tint for the eraser's rubber.
+///   without opening the options). The eraser is a wider rubber block with a pink end on a
+///   rubbed-out line, so it never reads as a pen.
 /// - Text is a "T" in a rounded square on the square keyline (18 points), drawn with the same
 ///   stroke, so its outline carries as much ink as the tool bodies.
 /// - The lasso is a dashed loop. A dashed line carries less ink than a solid one, so the loop
@@ -78,6 +79,10 @@ class ToolGlyphPainter extends CustomPainter {
       canvas.drawLine(const Offset(12, 8.5), const Offset(12, 16.5), outline);
       return;
     }
+    if (kind == ToolGlyphKind.eraser) {
+      _eraser(canvas, outline);
+      return;
+    }
     // The body lies along x, tip at -x, then turns 45 degrees so the tip points lower left.
     canvas.translate(12, 12);
     canvas.rotate(-math.pi / 4);
@@ -122,18 +127,30 @@ class ToolGlyphPainter extends CustomPainter {
         canvas.drawPath(body, outline);
         canvas.drawLine(const Offset(neck, -h), const Offset(neck, h), outline);
       case ToolGlyphKind.eraser:
-        // A block with a rubber end.
-        const band = -3.0;
-        final rubber = RRect.fromLTRBAndCorners(-l, -h, band, h,
-            topLeft: const Radius.circular(2), bottomLeft: const Radius.circular(2));
-        canvas.drawRRect(rubber, fill..color = line.withValues(alpha: 0.3));
-        canvas.drawRRect(RRect.fromLTRBR(-l, -h, l, h, const Radius.circular(2)), outline);
-        canvas.drawLine(const Offset(band, -h), const Offset(band, h), outline);
       case ToolGlyphKind.lasso:
       case ToolGlyphKind.text:
         break;
     }
   }
+
+  /// A chunky rubber block, tilted, its pink end resting on a short line it has just rubbed
+  /// out: wider than the pen and highlighter bodies, so it reads as an eraser, not a pen.
+  void _eraser(Canvas canvas, Paint outline) {
+    canvas.save();
+    canvas.translate(13, 10.5);
+    canvas.rotate(-math.pi / 4);
+    const l = 8.5, h = 5.0, band = -1.5;
+    final rubber = RRect.fromLTRBAndCorners(-l, -h, band, h,
+        topLeft: const Radius.circular(2.5), bottomLeft: const Radius.circular(2.5));
+    canvas.drawRRect(rubber, Paint()..color = eraserPink);
+    canvas.drawRRect(RRect.fromLTRBR(-l, -h, l, h, const Radius.circular(2.5)), outline);
+    canvas.drawLine(const Offset(band, -h), const Offset(band, h), outline);
+    canvas.restore();
+    canvas.drawLine(const Offset(11.5, 21.5), const Offset(21, 21.5), outline);
+  }
+
+  /// The rubber's colour: a soft pink that reads on light and dark bars alike.
+  static const Color eraserPink = Color(0xFFF4899E);
 
   /// A dashed loop 20 points wide with a short tail from its lower left.
   void _lasso(Canvas canvas, Paint outline) {

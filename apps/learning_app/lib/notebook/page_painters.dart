@@ -99,6 +99,8 @@ class CommittedInkPainter extends CustomPainter {
     this.selectionExtra,
     this.selectionRegion,
     this.selectionTurns = true,
+    this.reshape,
+    this.vertexHandles,
     this.showTutorInk = true,
     this.backgroundImage,
     this.backgroundVersion = 0,
@@ -148,6 +150,14 @@ class CommittedInkPainter extends CustomPainter {
   /// Whether the turn handle shows (not when notes or photos ride along).
   final bool selectionTurns;
 
+  /// A snapped line or shape being edited: its stroke id and the points it will have, drawn
+  /// in place of its own.
+  final (String, List<InkPoint>)? reshape;
+
+  /// The ends or corners a selected snapped line or shape is edited by (page units). They
+  /// replace the box's corner handles; a line also has no box and no turn handle.
+  final List<Offset>? vertexHandles;
+
   @override
   void paint(Canvas canvas, Size size) {
     final t = PageTransform.fit(size);
@@ -190,8 +200,9 @@ class CommittedInkPainter extends CustomPainter {
         continue;
       }
       final opacity = pendingErase.contains(s.strokeId) ? 0.12 : Tokens.highlightOpacity;
+      final edited = reshape != null && reshape!.$1 == s.strokeId ? reshape!.$2 : null;
       (marks[(color, opacity)] ??= [])
-          .add((s.points, s.width, selection.contains(s.strokeId) ? selectionMatrix : null));
+          .add((edited ?? s.points, s.width, selection.contains(s.strokeId) ? selectionMatrix : null));
     }
     for (final MapEntry(key: (color, opacity), value: group) in marks.entries) {
       canvas.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, opacity));
@@ -211,7 +222,8 @@ class CommittedInkPainter extends CustomPainter {
         }
         continue;
       }
-      _fillInPage(canvas, t, _outlineOf(s), color,
+      final edited = reshape != null && reshape!.$1 == s.strokeId ? reshape!.$2 : null;
+      _fillInPage(canvas, t, edited != null ? StrokeOutline.path(edited, s.width) : _outlineOf(s), color,
           opacity: pendingErase.contains(s.strokeId) ? 0.25 : 1,
           m: selection.contains(s.strokeId) ? selectionMatrix : null);
     }
@@ -224,7 +236,16 @@ class CommittedInkPainter extends CustomPainter {
           for (final p in loop) selectionMatrix == null ? p : Lasso.mapPoint(selectionMatrix!, p),
         ]);
       }
-      _paintSelection(canvas, t, box, outline: loop == null, turns: selectionTurns);
+      final vertices = vertexHandles;
+      final line = vertices != null && vertices.length == 2;
+      if (!line) {
+        _paintSelection(canvas, t, box, outline: loop == null, turns: selectionTurns, corners: vertices == null);
+      }
+      if (vertices != null) {
+        for (final v in vertices) {
+          _paintVertex(canvas, t.toScreen(v.dx, v.dy));
+        }
+      }
     }
 
     if (region != null) {
@@ -267,6 +288,7 @@ class CommittedInkPainter extends CustomPainter {
       old.lines != lines ||
       old.region != region ||
       old.selectionVersion != selectionVersion ||
+      old.reshape != reshape ||
       old.showTutorInk != showTutorInk ||
       old.backgroundVersion != backgroundVersion ||
       old.photoVersion != photoVersion ||
@@ -453,8 +475,10 @@ Rect? selectionBox(PageLog page, Set<String> ids, List<double>? m, {Rect? extra}
 /// Sizes for the lasso selection's box and resize handle.
 class SelectionStyle {
   static const double margin = 6; // page units around the ink
-  static const double handleRadius = 7; // screen points
-  static const double rotateReach = 26; // screen points from the box's top edge to the turn handle
+  static const double handleRadius = 7; // screen points: half a corner handle's side
+  static const double knobRadius = 13; // screen points: the turn button
+  static const double vertexRadius = 8; // screen points: a line end or shape corner
+  static const double rotateReach = 32; // screen points from the box's top edge to the turn button
 
   /// Where the turn handle sits on screen for a box whose top edge runs [topLeft] to [topRight].
   static Offset rotateHandle(Offset topLeft, Offset topRight) =>
@@ -465,7 +489,9 @@ class SelectionStyle {
 /// The lasso loop kept around a selection: lightly shaded, with a dashed edge.
 void _paintRegion(Canvas canvas, PageTransform t, List<Offset> loop) {
   final pts = [for (final p in loop) t.toScreen(p.dx, p.dy)];
-  final path = Path()..addPolygon(pts, true);
+  final path = Path()
+    ..fillType = PathFillType.nonZero
+    ..addPolygon(pts, true);
   canvas.drawPath(path, Paint()..color = SelectionStyle.color.withAlpha(22));
   final dash = Paint()
     ..color = SelectionStyle.color
@@ -478,7 +504,21 @@ void _paintRegion(Canvas canvas, PageTransform t, List<Offset> loop) {
   }
 }
 
-void _paintSelection(Canvas canvas, PageTransform t, Rect box, {bool outline = true, bool turns = true}) {
+/// A line end or shape corner to drag: a white dot ringed in blue.
+void _paintVertex(Canvas canvas, Offset at) {
+  canvas.drawCircle(at, SelectionStyle.vertexRadius + 1, Paint()..color = const Color(0x33000000));
+  canvas.drawCircle(at, SelectionStyle.vertexRadius, Paint()..color = const Color(0xFFFFFFFF));
+  canvas.drawCircle(
+      at,
+      SelectionStyle.vertexRadius,
+      Paint()
+        ..color = SelectionStyle.color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5);
+}
+
+void _paintSelection(Canvas canvas, PageTransform t, Rect box,
+    {bool outline = true, bool turns = true, bool corners = true}) {
   final r = Rect.fromPoints(t.toScreen(box.left, box.top), t.toScreen(box.right, box.bottom));
   final dash = Paint()
     ..color = SelectionStyle.color
@@ -498,14 +538,48 @@ void _paintSelection(Canvas canvas, PageTransform t, Rect box, {bool outline = t
     dashed(r.bottomRight, r.bottomLeft);
     dashed(r.bottomLeft, r.topLeft);
   }
-  canvas.drawCircle(r.bottomRight, SelectionStyle.handleRadius, Paint()..color = const Color(0xFFFFFFFF));
-  canvas.drawCircle(r.bottomRight, SelectionStyle.handleRadius, dash);
+  final white = Paint()..color = const Color(0xFFFFFFFF);
+  final ring = Paint()
+    ..color = SelectionStyle.color
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2;
+  final shadow = Paint()..color = const Color(0x33000000);
+  if (corners) {
+    // A square handle at each corner: drag any of them to resize from the opposite corner.
+    for (final c in [r.topLeft, r.topRight, r.bottomLeft, r.bottomRight]) {
+      final sq = RRect.fromRectAndRadius(
+          Rect.fromCenter(center: c, width: SelectionStyle.handleRadius * 2, height: SelectionStyle.handleRadius * 2),
+          const Radius.circular(2.5));
+      canvas.drawRRect(sq.inflate(1), shadow);
+      canvas.drawRRect(sq, white);
+      canvas.drawRRect(sq, ring);
+    }
+  }
   if (!turns) return;
-  // The turn handle: a short stalk up from the top edge to a round knob.
+  // The turn button: a stalk up from the top edge to a round button with a turning arrow.
   final knob = SelectionStyle.rotateHandle(r.topLeft, r.topRight);
-  canvas.drawLine(Offset(knob.dx, r.top), knob + const Offset(0, SelectionStyle.handleRadius), dash);
-  canvas.drawCircle(knob, SelectionStyle.handleRadius, Paint()..color = const Color(0xFFFFFFFF));
-  canvas.drawCircle(knob, SelectionStyle.handleRadius, dash);
+  const k = SelectionStyle.knobRadius;
+  canvas.drawLine(Offset(knob.dx, r.top), knob + const Offset(0, k), dash);
+  canvas.drawCircle(knob, k + 1, shadow);
+  canvas.drawCircle(knob, k, white);
+  canvas.drawCircle(knob, k, ring);
+  final arrow = Paint()
+    ..color = SelectionStyle.color
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  final arc = Rect.fromCircle(center: knob, radius: k * 0.5);
+  canvas.drawArc(arc, -math.pi * 0.35, math.pi * 1.5, false, arrow);
+  // The arrowhead at the arc's start, pointing along the turn.
+  const a = -math.pi * 0.35;
+  final tip = knob + Offset(math.cos(a), math.sin(a)) * (k * 0.5);
+  canvas.drawPath(
+      Path()
+        ..moveTo(tip.dx - 4.5, tip.dy - 1)
+        ..lineTo(tip.dx, tip.dy)
+        ..lineTo(tip.dx + 0.5, tip.dy - 4.5),
+      arrow);
 }
 
 /// The lasso loop while it is being drawn.
@@ -518,17 +592,29 @@ class LassoLoopPainter extends CustomPainter {
     final pts = loop.value;
     if (pts.length < 2) return;
     final t = PageTransform.fit(size);
-    final path = Path()..moveTo(t.toScreen(pts.first.dx, pts.first.dy).dx, t.toScreen(pts.first.dx, pts.first.dy).dy);
-    for (final p in pts.skip(1)) {
-      final o = t.toScreen(p.dx, p.dy);
-      path.lineTo(o.dx, o.dy);
+    final screen = [for (final p in pts) t.toScreen(p.dx, p.dy)];
+    final path = Path()..addPolygon(screen, false);
+    final line = Paint()
+      ..color = SelectionStyle.color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    // The loop always closes on lift: the area it will take is shaded as it is drawn, and a
+    // dashed line runs from the pen back to the start.
+    if (pts.length >= 3) {
+      canvas.drawPath(
+          Path()
+            ..fillType = PathFillType.nonZero
+            ..addPolygon(screen, true),
+          Paint()..color = SelectionStyle.color.withAlpha(22));
+      final a = screen.last, b = screen.first, len = (b - a).distance;
+      if (len > 1) {
+        final dir = (b - a) / len;
+        for (var d = 0.0; d < len; d += 10) {
+          canvas.drawLine(a + dir * d, a + dir * math.min(d + 5, len), line);
+        }
+      }
     }
-    canvas.drawPath(
-        path,
-        Paint()
-          ..color = SelectionStyle.color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5);
+    canvas.drawPath(path, line);
   }
 
   @override

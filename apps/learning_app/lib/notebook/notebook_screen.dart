@@ -7,7 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart' show FrictionSimulation;
 import 'package:flutter/scheduler.dart' show Ticker;
-import 'package:flutter/services.dart' show HapticFeedback;
+import 'package:flutter/services.dart' show HapticFeedback, SystemChannels;
 import 'package:universal_ink/universal_ink.dart';
 
 import '../ai_writing/ai_stage_layer.dart';
@@ -210,6 +210,41 @@ class _NotebookScreenState extends State<NotebookScreen> {
     await c.prefs.setToolPlace(p);
     if (mounted) setState(() {});
   }
+
+  // ---- Moving the tools: press and hold them anywhere, then drag to a corner or side.
+  final GlobalKey _pageStackKey = GlobalKey();
+  Offset? _toolsDrag; // the finger, in the page area's coordinates, while the tools move
+
+  Offset? _inPageArea(Offset global) {
+    final box = _pageStackKey.currentContext?.findRenderObject() as RenderBox?;
+    return box?.globalToLocal(global);
+  }
+
+  /// Where tools let go at [at] (page area coordinates) go: into the top bar when let go on
+  /// it or in the top left, else the nearest corner or side.
+  ToolPlace _dropPlace(Offset at, Size area) {
+    if (at.dy < 0) return at.dx < area.width / 2 ? ToolPlace.topLeft : ToolPlace.topRight;
+    return _ToolPaletteState.nearest(at, area);
+  }
+
+  void _toolsMoveStart(Offset global) {
+    c.closeOptions();
+    setState(() => _toolsDrag = _inPageArea(global));
+  }
+
+  void _toolsMoveUpdate(Offset global) => setState(() => _toolsDrag = _inPageArea(global));
+
+  void _toolsMoveEnd(Offset global) {
+    final at = _inPageArea(global);
+    final box = _pageStackKey.currentContext?.findRenderObject() as RenderBox?;
+    setState(() => _toolsDrag = null);
+    if (at == null || box == null) return;
+    HapticFeedback.selectionClick();
+    unawaited(_setToolPlace(_dropPlace(at, box.size)));
+  }
+
+  Widget _toolsMover(Widget child) =>
+      _ToolsMover(onStart: _toolsMoveStart, onMove: _toolsMoveUpdate, onEnd: _toolsMoveEnd, child: child);
 
   /// Where a tool's options open from its button: (button point, popover point, nudge).
   static (Alignment, Alignment, Offset) _optionsAnchor(ToolPlace p) => switch (p) {
@@ -838,7 +873,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
         : widget.pages;
 
     final place = c.prefs.toolPlace;
-    final pageStack = Stack(children: [
+    final pageStack = Stack(key: _pageStackKey, children: [
       Positioned.fill(
         child: doc != null
             ? DocumentCanvas(
@@ -860,12 +895,31 @@ class _NotebookScreenState extends State<NotebookScreen> {
         ),
       if (place.floating)
         Positioned.fill(
-          child: _ToolPalette(
-            controller: c,
-            links: _toolLinks,
-            place: place,
-            liftAbove: nav != null,
-            onPlace: _setToolPlace,
+          child: Opacity(
+            opacity: _toolsDrag == null ? 1 : 0.35,
+            child: _ToolPalette(
+              controller: c,
+              links: _toolLinks,
+              place: place,
+              liftAbove: nav != null,
+              onPlace: _setToolPlace,
+              mover: _toolsMover,
+            ),
+          ),
+        ),
+      if (_toolsDrag case final at?)
+        Positioned.fill(
+          child: IgnorePointer(
+            child: LayoutBuilder(builder: (context, box) {
+              final area = Size(box.maxWidth, box.maxHeight);
+              final target = _dropPlace(at, area);
+              return _ToolsDropPreview(
+                place: target,
+                area: area,
+                finger: at,
+                liftAbove: nav != null,
+              );
+            }),
           ),
         ),
       // The tool just picked, for a moment, so the student knows what is in hand.
@@ -931,6 +985,7 @@ class _NotebookScreenState extends State<NotebookScreen> {
               onMore: _more,
               links: _toolLinks,
               toolsInBar: !place.floating,
+              mover: _toolsMover,
             ),
             if (!_conversationOpen)
               if (tutor == null)
@@ -1072,7 +1127,11 @@ class _Toolbar extends StatelessWidget {
     required this.conversationOpen,
     required this.onToggleConversation,
     this.toolsInBar = true,
+    this.mover,
   });
+
+  /// Wraps the tools so pressing and holding them, then dragging, moves them.
+  final Widget Function(Widget)? mover;
 
   /// Whether the drawing tools stand in this bar (otherwise they float over the page).
   final bool toolsInBar;
@@ -1109,8 +1168,9 @@ class _Toolbar extends StatelessWidget {
       _IconButton(icon: CupertinoIcons.arrow_uturn_right, label: 'Redo', onPressed: c.canRedo ? c.redo : null),
     ]);
 
-    final tools =
-        toolsInBar ? Row(mainAxisSize: MainAxisSize.min, children: _toolButtons(c, links)) : const SizedBox.shrink();
+    final tools = toolsInBar
+        ? (mover ?? (w) => w)(Row(mainAxisSize: MainAxisSize.min, children: _toolButtons(c, links)))
+        : const SizedBox.shrink();
 
     final mark = _MarkButton(active: tutorActive, onPressed: tutorActive ? onStop : onMark);
     final more = _IconButton(icon: CupertinoIcons.ellipsis_circle, label: 'More', onPressed: onMore);
@@ -1241,7 +1301,9 @@ class _IconButtonState extends State<_IconButton> {
     _setDown(false);
     final box = context.findRenderObject() as RenderBox?;
     final inside = box != null && (Offset.zero & box.size).contains(box.globalToLocal(e.position));
-    if (!_moved && inside) widget.onPressed?.call();
+    // A press held this long was the start of moving the tools, not a tap.
+    final held = e.timeStamp - _at >= _ToolsMover.hold;
+    if (!_moved && inside && !held) widget.onPressed?.call();
   }
 
   void _onCancel(PointerCancelEvent e) {
@@ -1391,6 +1453,17 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   List<Offset>? _region;
   List<Offset>? get _liveRegion => c.hasSelection ? _region : null;
 
+  // A snapped line or shape picked alone is edited by its ends or corners.
+  int _vertex = 0; // the end or corner being dragged
+  List<Offset>? _corners, _liveCorners; // before and during the drag (page units)
+
+  /// The ends or corners of the one snapped line or shape selected, or null.
+  List<Offset>? get _editCorners {
+    if (c.selection.length != 1 || c.selectionHasItems) return null;
+    final s = c.page.strokes[c.selection.single];
+    return s == null ? null : ShapeSnap.editableCorners(s.points);
+  }
+
   /// The area the selection's notes and photos cover (page units), for its box.
   Rect? get _itemsBox {
     Rect? r;
@@ -1465,6 +1538,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
   TextBox? _editing; // the note being typed in
   final TextEditingController _typing = TextEditingController();
   final FocusNode _typingFocus = FocusNode(debugLabel: 'text box');
+  Timer? _keyboardTimer;
   String? _textMoving; // the note under the Pencil
   Offset _textFrom = Offset.zero, _textMoveBy = Offset.zero; // page units
   bool _textDragged = false;
@@ -1546,6 +1620,14 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     _typingFocus.requestFocus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _editing?.id == box.id && !_typingFocus.hasFocus) _typingFocus.requestFocus();
+    });
+    // Ask for the keyboard again once the touch is over, as a tap inside the field does: on
+    // the iPad, focus given during the tap itself left the keyboard down (16 Dec).
+    _keyboardTimer?.cancel();
+    _keyboardTimer = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted || _editing?.id != box.id) return;
+      if (!_typingFocus.hasFocus) _typingFocus.requestFocus();
+      unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.show'));
     });
   }
 
@@ -1821,6 +1903,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     _typingFocus.dispose();
     _eraserAt.dispose();
     _loop.dispose();
+    _keyboardTimer?.cancel();
     _flingTicker.dispose();
     _tapNoteTimer?.cancel();
     _holdTimer?.cancel();
@@ -2217,6 +2300,19 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     }
     if (_navEnd(e)) return;
     if (e.pointer != _pointer) return;
+    // A lasso loop that was really drawn still closes and selects when iPadOS cancels the
+    // touch at the lift (it can, near the screen edges): the loop was meant, not stray.
+    if (c.tool == Tool.lasso &&
+        _drag == _LassoDrag.loop &&
+        _loop.value.length >= 3 &&
+        !Lasso.isTap(_loop.value, 10 * _screenPt)) {
+      _pointer = null;
+      widget.embedded?.onWriting(false);
+      unawaited(_lassoUp().then((_) {
+        if (mounted) setState(() => _selVersion++);
+      }));
+      return;
+    }
     _pointer = null;
     widget.embedded?.onWriting(false);
     _endGuides();
@@ -2237,6 +2333,7 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
     setState(() {
       _drag = _LassoDrag.none;
       _dragMatrix = null;
+      _corners = _liveCorners = null;
       _photoLive = null;
       _photoGrab = PhotoHandle.none;
       _selVersion++;
@@ -2261,10 +2358,25 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         return;
       }
     }
+    final corners = _editCorners;
+    if (corners != null) {
+      for (var i = 0; i < corners.length; i++) {
+        if ((t.toScreen(corners[i].dx, corners[i].dy) - e.localPosition).distance <= 22) {
+          setState(() {
+            _drag = _LassoDrag.vertex;
+            _vertex = i;
+            _corners = corners;
+            _liveCorners = corners;
+          });
+          return;
+        }
+      }
+    }
     final box = selectionBox(c.page, c.selection, null, extra: _itemsBox);
     if (box != null) {
       final knob = SelectionStyle.rotateHandle(t.toScreen(box.left, box.top), t.toScreen(box.right, box.top));
-      if (!c.selectionHasItems && (knob - e.localPosition).distance <= 22) {
+      final line = corners != null && corners.length == 2;
+      if (!c.selectionHasItems && !line && (knob - e.localPosition).distance <= 26) {
         final pts = Lasso.pointBounds(c.selectedStrokes)!;
         setState(() {
           _drag = _LassoDrag.rotate;
@@ -2273,16 +2385,27 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         });
         return;
       }
-      final handle = t.toScreen(box.right, box.bottom);
-      if ((handle - e.localPosition).distance <= 22) {
+      // Any corner resizes, from the opposite corner (not for an edited shape: its own
+      // corners are its handles).
+      if (corners == null) {
         final pts = c.selectionBounds!;
-        _startGuides(skip: c.selection);
-        setState(() {
-          _drag = _LassoDrag.resize;
-          _anchor = pts.topLeft;
-          _dragFrom = p;
-        });
-        return;
+        final grips = [
+          (box.topLeft, pts.bottomRight),
+          (box.topRight, pts.bottomLeft),
+          (box.bottomLeft, pts.topRight),
+          (box.bottomRight, pts.topLeft),
+        ];
+        for (final (grip, anchor) in grips) {
+          if ((t.toScreen(grip.dx, grip.dy) - e.localPosition).distance <= 22) {
+            _startGuides(skip: c.selection);
+            setState(() {
+              _drag = _LassoDrag.resize;
+              _anchor = anchor;
+              _dragFrom = p;
+            });
+            return;
+          }
+        }
       }
       final region = _liveRegion;
       if (box.contains(p) || (region != null && Lasso.contains(region, p))) {
@@ -2337,6 +2460,16 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
         }
         setState(() {
           _dragMatrix = Lasso.translate(d);
+          _selVersion++;
+        });
+      case _LassoDrag.vertex:
+        final base = _corners;
+        if (base == null) return;
+        var q = Offset(p.dx.clamp(0.0, Tokens.pageWidth).toDouble(), p.dy.clamp(0.0, Tokens.pageHeight).toDouble());
+        // A line keeps to level, upright and 45 degrees when close to one, as when drawn.
+        if (base.length == 2) q = ShapeSnap.snapAngle(base[1 - _vertex], q);
+        setState(() {
+          _liveCorners = [...base]..[_vertex] = q;
           _selVersion++;
         });
       case _LassoDrag.resize:
@@ -2461,6 +2594,18 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           _moveRegion(m);
         }
         _turn = 0;
+      case _LassoDrag.vertex:
+        final base = _corners, live = _liveCorners;
+        _corners = _liveCorners = null;
+        if (base != null && live != null && c.selection.length == 1) {
+          var moved = false;
+          for (var i = 0; i < base.length; i++) {
+            if ((base[i] - live[i]).distance > 0.5) moved = true;
+          }
+          final id = c.selection.single;
+          final t0 = c.page.strokes[id]?.points.first.tMs ?? 0;
+          if (moved) await c.reshapeStroke(id, ShapeSnap.fromCorners(live, t0));
+        }
       case _LassoDrag.photo:
         final live = _photoLive;
         if (live != null && live != c.photos.byId(live.id)) await c.putPhoto(live);
@@ -2587,6 +2732,10 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
                         selectionExtra: itemsBox,
                         selectionRegion: _liveRegion,
                         selectionTurns: !c.selectionHasItems,
+                        vertexHandles: _liveCorners ?? _editCorners,
+                        reshape: _liveCorners == null || c.selection.length != 1
+                            ? null
+                            : (c.selection.single, ShapeSnap.fromCorners(_liveCorners!, 0)),
                         photos: [
                           for (final ph in c.photos.photos)
                             if (ph.id == _photoLive?.id)
@@ -2820,7 +2969,11 @@ class _ToolPalette extends StatefulWidget {
     required this.place,
     required this.onPlace,
     this.liftAbove = false,
+    this.mover,
   });
+
+  /// Wraps the tool buttons so pressing and holding them, then dragging, moves the palette.
+  final Widget Function(Widget)? mover;
 
   final NotebookController controller;
   final Map<Tool, LayerLink> links;
@@ -2843,10 +2996,15 @@ class _ToolPaletteState extends State<_ToolPalette> {
   // The palette's size: a handle and five 44-point buttons, inside 4 points of padding.
   static const double _thick = Tokens.minTarget + 8, _long = 28 + 5 * Tokens.minTarget + 8;
 
+  /// The palette's size at [p].
+  static Size sizeAt(ToolPlace p) => p.vertical ? const Size(_thick, _long) : const Size(_long, _thick);
+
   /// Where the palette sits for [p] in an area of [size], given its own [box] size.
-  Offset _origin(ToolPlace p, Size size, Size box) {
+  Offset _origin(ToolPlace p, Size size, Size box) => origin(p, size, box, liftAbove: widget.liftAbove);
+
+  static Offset origin(ToolPlace p, Size size, Size box, {bool liftAbove = false}) {
     const g = Tokens.gap;
-    final lift = widget.liftAbove && size.width < 2 * box.width + 360 ? 60.0 : 0.0;
+    final lift = liftAbove && size.width < 2 * box.width + 360 ? 60.0 : 0.0;
     return switch (p) {
       ToolPlace.topLeft => const Offset(g, g),
       ToolPlace.topRight => Offset(size.width - box.width - g, g),
@@ -2905,6 +3063,7 @@ class _ToolPaletteState extends State<_ToolPalette> {
         ),
       ),
     );
+    final mover = widget.mover ?? (w) => w;
     final buttons = _toolButtons(c, widget.links);
     final palette = Container(
       key: _box,
@@ -2915,8 +3074,14 @@ class _ToolPaletteState extends State<_ToolPalette> {
         boxShadow: const [BoxShadow(color: Color(0x2A000000), blurRadius: 16, offset: Offset(0, 4))],
       ),
       child: vertical
-          ? Column(mainAxisSize: MainAxisSize.min, children: [handle, ...buttons])
-          : Row(mainAxisSize: MainAxisSize.min, children: [handle, ...buttons]),
+          ? Column(mainAxisSize: MainAxisSize.min, children: [
+              handle,
+              mover(Column(mainAxisSize: MainAxisSize.min, children: buttons)),
+            ])
+          : Row(mainAxisSize: MainAxisSize.min, children: [
+              handle,
+              mover(Row(mainAxisSize: MainAxisSize.min, children: buttons)),
+            ]),
     );
     return LayoutBuilder(builder: (context, box) {
       final size = Size(box.maxWidth, box.maxHeight);
@@ -2938,6 +3103,134 @@ class _ToolPaletteState extends State<_ToolPalette> {
     final next = nearest(at + mine.center(Offset.zero), parent.size);
     HapticFeedback.selectionClick();
     widget.onPlace(next);
+  }
+}
+
+/// Press and hold the tools (finger or Pencil), then drag: they follow, and let go near a
+/// corner or side to put them there. A quick tap still picks a tool, and a slide that starts
+/// before the hold does nothing.
+class _ToolsMover extends StatefulWidget {
+  const _ToolsMover({required this.child, required this.onStart, required this.onMove, required this.onEnd});
+
+  final Widget child;
+  final ValueChanged<Offset> onStart, onMove, onEnd; // global positions
+
+  /// How long a press must hold still before the tools lift.
+  static const Duration hold = Duration(milliseconds: 400);
+  static const double slop = 12;
+
+  @override
+  State<_ToolsMover> createState() => _ToolsMoverState();
+}
+
+class _ToolsMoverState extends State<_ToolsMover> {
+  int? _pointer;
+  Offset _from = Offset.zero;
+  Timer? _timer;
+  bool _moving = false;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _down(PointerDownEvent e) {
+    if (_pointer != null) return;
+    _pointer = e.pointer;
+    _from = e.position;
+    _timer = Timer(_ToolsMover.hold, () {
+      _moving = true;
+      HapticFeedback.mediumImpact();
+      widget.onStart(_from);
+    });
+  }
+
+  void _move(PointerMoveEvent e) {
+    if (e.pointer != _pointer) return;
+    if (_moving) {
+      widget.onMove(e.position);
+    } else if ((e.position - _from).distance > _ToolsMover.slop) {
+      _timer?.cancel();
+      _pointer = null;
+    }
+  }
+
+  void _end(PointerEvent e) {
+    if (e.pointer != _pointer) return;
+    _timer?.cancel();
+    _pointer = null;
+    if (_moving) {
+      _moving = false;
+      widget.onEnd(e.position);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        hint: 'Press and hold, then drag to move the tools',
+        child: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: _down,
+          onPointerMove: _move,
+          onPointerUp: _end,
+          onPointerCancel: _end,
+          child: widget.child,
+        ),
+      );
+}
+
+/// While the tools move: an outline where they will land, and a small pill under the finger.
+class _ToolsDropPreview extends StatelessWidget {
+  const _ToolsDropPreview({required this.place, required this.area, required this.finger, required this.liftAbove});
+
+  final ToolPlace place;
+  final Size area;
+  final Offset finger;
+  final bool liftAbove;
+
+  @override
+  Widget build(BuildContext context) {
+    final blue = CupertinoColors.systemBlue.resolveFrom(context);
+    // In the top bar, the tools sit along its left; preview them at the top left of the page.
+    final shape = _ToolPaletteState.sizeAt(place);
+    final at = place == ToolPlace.topLeft
+        ? const Offset(Tokens.gap, Tokens.gap)
+        : _ToolPaletteState.origin(place, area, shape, liftAbove: liftAbove);
+    return Stack(children: [
+      Positioned(
+        left: at.dx,
+        top: at.dy,
+        width: shape.width,
+        height: shape.height,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: blue.withAlpha(30),
+            border: Border.all(color: blue, width: 2),
+            borderRadius: BorderRadius.circular(16),
+          ),
+        ),
+      ),
+      Positioned(
+        left: finger.dx - 60,
+        top: finger.dy - 56,
+        width: 120,
+        child: Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: CupertinoColors.secondarySystemGroupedBackground.resolveFrom(context),
+              borderRadius: BorderRadius.circular(12),
+              boxShadow: const [BoxShadow(color: Color(0x2A000000), blurRadius: 12, offset: Offset(0, 4))],
+            ),
+            child: Text(
+              place == ToolPlace.topLeft ? 'Top Bar' : place.label,
+              style: TextStyle(fontSize: 13, color: CupertinoColors.label.resolveFrom(context)),
+            ),
+          ),
+        ),
+      ),
+    ]);
   }
 }
 
@@ -3144,7 +3437,7 @@ class _PhotoActions extends StatelessWidget {
 /// Pencil double tap set to "Show colour palette"). It hangs just under its own button. Three colours and three
 /// sizes for the pen; mode and three sizes for the eraser. Every choice is a 44 point target
 /// and is named for VoiceOver.
-enum _LassoDrag { none, loop, move, resize, rotate, photo }
+enum _LassoDrag { none, loop, move, resize, rotate, photo, vertex }
 
 /// Actions for the lasso selection, floating just above it (or below when there is no room).
 class _SelectionActions extends StatelessWidget {
@@ -3158,7 +3451,7 @@ class _SelectionActions extends StatelessWidget {
     final marks = c.selectionIsHighlight;
     if (c.selection.isEmpty) return 160; // notes and photos only: Copy, Duplicate, Delete
     final n = (marks ? Tokens.highlightColorHex : Tokens.penColorHex).length + c.colours.of(highlight: marks).length;
-    return 280 + swatch * n;
+    return 280 + swatch * (n + 3) + 9; // the colours, then three widths after a divider
   }
 
   static Positioned positioned(
@@ -3167,7 +3460,7 @@ class _SelectionActions extends StatelessWidget {
     final top = t.toScreen(box.left, box.top), bottom = t.toScreen(box.right, box.bottom);
     final left = ((top.dx + bottom.dx) / 2 - width / 2).clamp(8.0, math.max(8.0, view.width - width - 8)).toDouble();
     // Above the turn handle, or below the box when there is no room above.
-    var y = top.dy - height - 10 - SelectionStyle.rotateReach - SelectionStyle.handleRadius;
+    var y = top.dy - height - 10 - SelectionStyle.rotateReach - SelectionStyle.knobRadius;
     if (y < 8) y = math.min(bottom.dy + 10, view.height - height - 8);
     return Positioned(
       left: left,
@@ -3241,6 +3534,44 @@ class _SelectionActions extends StatelessWidget {
                             width: 20,
                             height: 20,
                             decoration: BoxDecoration(shape: BoxShape.circle, color: strokeColor(hexes[i])),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                Container(
+                  width: 1,
+                  height: 24,
+                  margin: const EdgeInsets.symmetric(horizontal: 4),
+                  color: CupertinoColors.separator.resolveFrom(context),
+                ),
+                // Fine, Medium and Bold: a line of each width, the current one marked.
+                for (var i = 0; i < 3; i++)
+                  Semantics(
+                    button: true,
+                    selected: c.selectionWidthSize == i,
+                    label: 'Make ${Tokens.sizeNames[i]}',
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => c.setSelectionWidth(i),
+                      child: Container(
+                        width: swatch,
+                        height: Tokens.minTarget,
+                        alignment: Alignment.center,
+                        child: Container(
+                          width: 26,
+                          height: 26,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: c.selectionWidthSize == i
+                                ? CupertinoColors.tertiarySystemFill.resolveFrom(context)
+                                : null,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Container(
+                            width: 18,
+                            height: const [1.5, 3.0, 5.0][i],
+                            decoration: BoxDecoration(color: label, borderRadius: BorderRadius.circular(3)),
                           ),
                         ),
                       ),

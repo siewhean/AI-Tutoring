@@ -1144,11 +1144,56 @@ class NotebookController extends ChangeNotifier {
   /// Recolours the selection (one split per stroke, keeping lineage). One undo step. A pen
   /// colour changes the ink and leaves highlighter marks as they are; when only highlighter
   /// is selected, [hex] is a highlighter colour and changes the marks.
-  Future<void> recolorSelection(String hex) async {
+  Future<void> recolorSelection(String hex) => _restyleSelection(hex: hex, label: 'Colour Change');
+
+  /// Sets the selection's tip width to quick size [size] (Fine, Medium, Bold): pen widths for
+  /// ink, highlighter widths when only highlighter is selected. One undo step.
+  Future<void> setSelectionWidth(int size) {
+    final w = (selectionIsHighlight ? Tokens.highlightWidths : Tokens.penWidths)[size];
+    return _restyleSelection(width: w, label: 'Width Change');
+  }
+
+  /// The quick size every selected stroke has, or null when they differ or none matches.
+  int? get selectionWidthSize {
+    final widths = selectionIsHighlight ? Tokens.highlightWidths : Tokens.penWidths;
+    int? size;
+    for (final s in selectedStrokes) {
+      if (s.isHighlight != selectionIsHighlight) continue;
+      final i = widths.indexWhere((w) => (w - s.width).abs() < 0.05);
+      if (i < 0 || (size != null && size != i)) return null;
+      size = i;
+    }
+    return size;
+  }
+
+  /// Redraws one stroke through new [points] (a snapped line or shape edited by its ends or
+  /// corners), keeping its colour, width and lineage. One undo step; it stays selected.
+  Future<void> reshapeStroke(String id, List<InkPoint> points) async {
+    final s = page.strokes[id];
+    if (s == null || points.length < 2) return;
+    final nid = newId('s');
+    await _append(
+        SplitStroke(id, [
+          Stroke(
+            strokeId: nid,
+            layer: s.layer,
+            tool: s.tool,
+            brushVersion: s.brushVersion,
+            width: s.width,
+            color: s.color,
+            points: points,
+            parentStrokeIds: [id],
+          ),
+        ]),
+        label: 'Edit Shape');
+    select({nid});
+  }
+
+  Future<void> _restyleSelection({String? hex, double? width, required String label}) async {
     final highlights = selectionIsHighlight;
     final strokes = [
       for (final s in selectedStrokes)
-        if (s.color != hex && s.isHighlight == highlights) s
+        if (s.isHighlight == highlights && ((hex != null && s.color != hex) || (width != null && s.width != width))) s
     ];
     if (strokes.isEmpty) return;
     final group = ++_groups;
@@ -1162,14 +1207,14 @@ class NotebookController extends ChangeNotifier {
               layer: s.layer,
               tool: s.tool,
               brushVersion: s.brushVersion,
-              width: s.width,
-              color: hex,
+              width: width ?? s.width,
+              color: hex ?? s.color,
               points: s.points,
               parentStrokeIds: [s.strokeId],
             ),
           ]),
           group: group,
-          label: 'Colour Change');
+          label: label);
       next
         ..remove(s.strokeId)
         ..add(id);

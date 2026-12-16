@@ -79,16 +79,21 @@ class Lasso {
     return (p - (a + ab * t)).distance;
   }
 
-  /// Even-odd point in polygon; the polygon closes itself.
+  /// Whether [p] is inside the loop, which closes itself from its last point back to its
+  /// first. Non-zero winding, so a loop drawn past its start (the ends overlapping, as people
+  /// draw them) still holds everything inside: even-odd would leave the overlap out.
   static bool contains(List<Offset> poly, Offset p) {
-    var inside = false;
+    var winding = 0;
     for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      final a = poly[i], b = poly[j];
-      if ((a.dy > p.dy) != (b.dy > p.dy) && p.dx < (b.dx - a.dx) * (p.dy - a.dy) / (b.dy - a.dy) + a.dx) {
-        inside = !inside;
+      final a = poly[j], b = poly[i];
+      final side = (b.dx - a.dx) * (p.dy - a.dy) - (p.dx - a.dx) * (b.dy - a.dy);
+      if (a.dy <= p.dy) {
+        if (b.dy > p.dy && side > 0) winding++;
+      } else if (b.dy <= p.dy && side < 0) {
+        winding--;
       }
     }
-    return inside;
+    return winding != 0;
   }
 
   /// The ink area of [strokes], including half the pen width, or null for none.
