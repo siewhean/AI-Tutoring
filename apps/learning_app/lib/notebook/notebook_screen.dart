@@ -2447,7 +2447,13 @@ class _PageCanvasState extends State<_PageCanvas> with SingleTickerProviderState
           _pasteTimer!.cancel();
           _pasteTimer = null;
         }
-        _loop.value = [..._loop.value, p];
+        if (c.lassoBoxed) {
+          // A rectangle from where the touch started to where it is now.
+          final a = _loop.value.first;
+          _loop.value = [a, Offset(p.dx, a.dy), p, Offset(a.dx, p.dy)];
+        } else {
+          _loop.value = [..._loop.value, p];
+        }
       case _LassoDrag.move:
         final pts = c.selectionBounds;
         if (pts == null) return;
@@ -3449,9 +3455,9 @@ class _SelectionActions extends StatelessWidget {
   /// Set as Question, Copy, Duplicate and Delete, then a swatch for each colour (saved ones too).
   static double widthFor(NotebookController c) {
     final marks = c.selectionIsHighlight;
-    if (c.selection.isEmpty) return 160; // notes and photos only: Copy, Duplicate, Delete
+    if (c.selection.isEmpty) return 204; // notes and photos only: Cut, Copy, Duplicate, Delete
     final n = (marks ? Tokens.highlightColorHex : Tokens.penColorHex).length + c.colours.of(highlight: marks).length;
-    return 280 + swatch * (n + 3) + 9; // the colours, then three widths after a divider
+    return 324 + swatch * (n + 3) + 9; // the colours, then three widths after a divider
   }
 
   static Positioned positioned(
@@ -3512,6 +3518,7 @@ class _SelectionActions extends StatelessWidget {
             child: Text('Set as Question', style: TextStyle(color: Tokens.tutorAccent.resolveFrom(context))),
           ),
         _CopyButton(onCopy: c.copySelection, color: label),
+        action('Cut', CupertinoIcons.scissors, c.cutSelection),
         action('Duplicate', CupertinoIcons.plus_square_on_square, c.duplicateSelection),
         action('Delete', CupertinoIcons.trash, c.deleteSelection),
         if (ink)

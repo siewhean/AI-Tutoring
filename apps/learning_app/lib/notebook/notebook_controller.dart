@@ -618,7 +618,15 @@ class NotebookController extends ChangeNotifier {
     notifyListeners();
   }
 
-  static bool _hasOptions(Tool t) => t == Tool.pen || t == Tool.highlighter || t == Tool.eraser;
+  static bool _hasOptions(Tool t) => t == Tool.pen || t == Tool.highlighter || t == Tool.eraser || t == Tool.lasso;
+
+  /// The lasso picks by a drawn loop (freeform) or by a dragged rectangle.
+  bool lassoBoxed = false;
+
+  void setLassoBoxed(bool boxed) {
+    lassoBoxed = boxed;
+    notifyListeners();
+  }
 
   void closeOptions() {
     if (optionsFor == null) return;
@@ -791,6 +799,7 @@ class NotebookController extends ChangeNotifier {
     eraserSize = other.eraserSize;
     _eraserRadii.setAll(0, other._eraserRadii);
     eraseHighlightOnly = other.eraseHighlightOnly;
+    lassoBoxed = other.lassoBoxed;
     showLines = other.showLines;
     showTutorInk = other.showTutorInk;
     stripOpen = other.stripOpen;
@@ -959,6 +968,11 @@ class NotebookController extends ChangeNotifier {
     await _transformItems(m, () async {
       if (ids.isNotEmpty) await _append(TransformStrokes(ids, m), label: 'Resize');
     });
+  }
+
+  /// Copies the selection, then deletes it.
+  Future<void> cutSelection() async {
+    if (await copySelection()) await deleteSelection();
   }
 
   Future<void> deleteSelection() async {

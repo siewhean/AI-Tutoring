@@ -110,6 +110,40 @@ void main() {
       expect(c.page.strokes.values.single.points.last.x, closeTo(400, 0.5), reason: 'each edit is one undo');
     });
 
+    testWidgets('Rectangle lasso: drag a box to select, then Cut', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1024, 1366));
+      final hand = [
+        for (var i = 0; i <= 20; i++)
+          InkPoint(300.0 + i * 5, 300 + 10 * math.sin(i / 2), i * 8, pressure: 0.3 + i / 100),
+      ];
+      await tester.runAsync(() => c.commitStroke(hand, tool: 'stylus'));
+      await tester.pumpWidget(CupertinoApp(home: NotebookScreen(controller: c, title: 'Page 1')));
+      c.setTool(Tool.lasso);
+      c.tapTool(Tool.lasso); // the lasso again: its options
+      await tester.pump();
+      await tester.tap(find.text('Rectangle'));
+      await tester.pump();
+      expect(c.lassoBoxed, isTrue);
+      c.closeOptions();
+      await tester.pump();
+
+      final area = tester.getRect(find.byType(ClipRect).last);
+      final t = PageTransform.fit(area.size);
+      final g = await tester.createGesture(kind: PointerDeviceKind.stylus, pointer: 93);
+      await g.down(area.topLeft + t.toScreen(280, 270));
+      await g.moveTo(area.topLeft + t.toScreen(350, 300));
+      await g.moveTo(area.topLeft + t.toScreen(420, 330));
+      await g.up();
+      await tester.pump();
+      expect(c.selection, hasLength(1));
+
+      await tester.ensureVisible(find.bySemanticsLabel('Cut'));
+      await liftAndSettle(tester, () async => tester.tap(find.bySemanticsLabel('Cut')), () => c.page.strokes.isEmpty,
+          c: c);
+      expect(c.page.strokes, isEmpty);
+      expect(c.canPaste, isTrue, reason: 'what was cut can be pasted');
+    });
+
     testWidgets('a top-left corner handle resizes from the bottom right', (tester) async {
       await tester.binding.setSurfaceSize(const Size(1024, 1366));
       final hand = [

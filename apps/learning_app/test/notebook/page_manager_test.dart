@@ -110,18 +110,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('4 Pages'), findsOneWidget);
 
-    await tester.runAsync(() async {
-      await tester.tap(find.bySemanticsLabel('Delete Page 2'));
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
+    // Wait for the file work to finish rather than a fixed time: CI machines are slower.
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 300 && !done(); i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump();
+      }
+    }
+
+    await tester.runAsync(() => tester.tap(find.bySemanticsLabel('Delete Page 2')));
+    await until(() => doc.pageCount == 3 && find.text('Page 2 deleted').evaluate().isNotEmpty);
     await tester.pump();
     expect(find.text('Page 2 deleted'), findsOneWidget);
     expect(doc.pageCount, 3);
 
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Undo'));
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
+    await tester.runAsync(() => tester.tap(find.text('Undo')));
+    await until(() => doc.pageCount == 4 && find.text('Add Page').evaluate().isNotEmpty);
     await tester.pump();
     expect(doc.pageCount, 4);
     expect(find.text('Add Page'), findsOneWidget);

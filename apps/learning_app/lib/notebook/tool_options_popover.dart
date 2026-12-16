@@ -435,6 +435,20 @@ class _ToolOptionsState extends State<ToolOptions> {
           translucent: true,
         ),
       ];
+    } else if (c.optionsFor == Tool.lasso) {
+      // Freeform: draw a loop. Rectangle: drag a box, quicker for a whole block of working.
+      rows = [
+        CupertinoSlidingSegmentedControl<bool>(
+          groupValue: c.lassoBoxed,
+          onValueChanged: (v) {
+            if (v != null) c.setLassoBoxed(v);
+          },
+          children: const {
+            false: Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('Freeform')),
+            true: Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('Rectangle')),
+          },
+        ),
+      ];
     } else {
       rows = [
         CupertinoSlidingSegmentedControl<EraserMode>(

@@ -118,7 +118,9 @@ void main() {
       c.tapTool(Tool.highlighter);
       expect(c.optionsFor, Tool.highlighter);
       c.tapTool(Tool.lasso);
-      expect(c.optionsFor, isNull, reason: 'the lasso has no options');
+      expect(c.optionsFor, Tool.lasso, reason: 'the lasso has options too (Freeform or Rectangle)');
+      c.tapTool(Tool.text);
+      expect(c.optionsFor, isNull, reason: 'the text tool has none');
     });
   });
 
